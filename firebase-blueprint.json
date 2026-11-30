@@ -1,0 +1,302 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Authenticated INVO GEN user profile",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "photoUrl": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "BusinessProfile": {
+      "title": "BusinessProfile",
+      "description": "Freelancer or agency business identity for invoices",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "businessName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "logoDataUrl": { "type": "string", "maxLength": 200000 },
+        "email": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "address": { "type": "string", "maxLength": 400 },
+        "website": { "type": "string", "maxLength": 200 },
+        "country": { "type": "string", "maxLength": 80 },
+        "taxNumber": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "businessName", "createdAt", "updatedAt"]
+    },
+    "Client": {
+      "title": "Client",
+      "description": "Client contact and billing record",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "company": { "type": "string", "maxLength": 160 },
+        "email": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "billingAddress": { "type": "string", "maxLength": 400 },
+        "country": { "type": "string", "maxLength": 80 },
+        "taxNumber": { "type": "string", "maxLength": 80 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "archived": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "archived", "createdAt", "updatedAt"]
+    },
+    "Project": {
+      "title": "Project",
+      "description": "Freelance project linked to a client",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientName": { "type": "string", "maxLength": 160 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "category": { "type": "string", "maxLength": 80 },
+        "amount": { "type": "number" },
+        "currency": { "type": "string", "minLength": 3, "maxLength": 3 },
+        "status": {
+          "type": "string",
+          "enum": ["Not Started", "In Progress", "Completed", "Sent", "Paid", "Pending", "Ghosted", "On Hold", "Cancelled"]
+        },
+        "startDate": { "type": "string", "maxLength": 20 },
+        "deadline": { "type": "string", "maxLength": 20 },
+        "deliveryDate": { "type": "string", "maxLength": 20 },
+        "paymentTerms": { "type": "string", "maxLength": 160 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "clientId", "name", "amount", "currency", "status", "createdAt", "updatedAt"]
+    },
+    "Invoice": {
+      "title": "Invoice",
+      "description": "Invoice header with immutable client/business snapshots and computed financial totals",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "invoiceNumber": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "templateId": { "type": "string", "enum": ["bold-statement", "minimal-editorial", "modern-card", "creative-agency"] },
+        "accentColor": { "type": "string", "maxLength": 16 },
+        "colorTheme": { "type": "object" },
+        "status": { "type": "string", "enum": ["Draft", "Sent", "Viewed", "Partially Paid", "Paid", "Overdue", "Cancelled"] },
+        "issueDate": { "type": "string", "maxLength": 20 },
+        "dueDate": { "type": "string", "maxLength": 20 },
+        "currency": { "type": "string", "minLength": 3, "maxLength": 3 },
+        "paymentTerms": { "type": "string", "maxLength": 160 },
+        "referenceNumber": { "type": "string", "maxLength": 80 },
+        "taxEnabled": { "type": "boolean" },
+        "taxLabel": { "type": "string", "maxLength": 40 },
+        "taxMode": { "type": "string", "enum": ["exclusive", "inclusive"] },
+        "discountType": { "type": "string", "enum": ["percentage", "fixed"] },
+        "discountValue": { "type": "number" },
+        "invoiceTaxRate": { "type": "number" },
+        "additionalCharges": { "type": "number" },
+        "subtotal": { "type": "number" },
+        "totalDiscounts": { "type": "number" },
+        "totalTaxes": { "type": "number" },
+        "grandTotal": { "type": "number" },
+        "amountPaid": { "type": "number" },
+        "outstandingBalance": { "type": "number" },
+        "paymentInstructions": { "type": "string", "maxLength": 1000 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "terms": { "type": "string", "maxLength": 2000 },
+        "signatureName": { "type": "string", "maxLength": 120 },
+        "customFields": { "type": "array", "maxItems": 10 },
+        "upiSnapshot": { "type": "object" },
+        "businessSnapshot": { "type": "object" },
+        "clientSnapshot": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "clientId", "invoiceNumber", "templateId", "status", "issueDate", "dueDate", "currency", "grandTotal", "amountPaid", "outstandingBalance", "createdAt", "updatedAt"]
+    },
+    "InvoiceItem": {
+      "title": "InvoiceItem",
+      "description": "Line item belonging to a parent invoice subcollection",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "invoiceId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sortOrder": { "type": "number" },
+        "description": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "quantity": { "type": "number" },
+        "unit": { "type": "string", "maxLength": 40 },
+        "unitPrice": { "type": "number" },
+        "discountType": { "type": "string", "enum": ["percentage", "fixed"] },
+        "discountValue": { "type": "number" },
+        "taxRate": { "type": "number" },
+        "lineTotal": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "invoiceId", "sortOrder", "description", "quantity", "unitPrice", "lineTotal", "createdAt", "updatedAt"]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Recorded payment against an invoice",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "invoiceId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "invoiceNumber": { "type": "string", "maxLength": 40 },
+        "clientId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientName": { "type": "string", "maxLength": 160 },
+        "amount": { "type": "number" },
+        "currency": { "type": "string", "minLength": 3, "maxLength": 3 },
+        "paymentDate": { "type": "string", "maxLength": 20 },
+        "method": { "type": "string", "enum": ["Bank Transfer", "UPI", "Cash", "PayPal", "Stripe", "Wise", "Other"] },
+        "referenceNumber": { "type": "string", "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "invoiceId", "clientId", "amount", "currency", "paymentDate", "method", "createdAt", "updatedAt"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Financial ledger entry for income, refunds, adjustments, and manual entries",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "maxLength": 20 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "clientName": { "type": "string", "maxLength": 160 },
+        "invoiceId": { "type": "string", "maxLength": 128 },
+        "invoiceNumber": { "type": "string", "maxLength": 40 },
+        "paymentId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["Income", "Refund", "Adjustment", "Manual Entry"] },
+        "amount": { "type": "number" },
+        "currency": { "type": "string", "minLength": 3, "maxLength": 3 },
+        "method": { "type": "string", "enum": ["Bank Transfer", "UPI", "Cash", "PayPal", "Stripe", "Wise", "Other"] },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "date", "description", "type", "amount", "currency", "method", "createdAt", "updatedAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "In-app notification item for user",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "message": { "type": "string", "maxLength": 400 },
+        "type": { "type": "string", "enum": ["info", "success", "warning", "error"] },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "message", "type", "read", "createdAt"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Audit trail of client, project, invoice, and payment events",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "action": { "type": "string", "maxLength": 80 },
+        "entityType": { "type": "string", "enum": ["client", "project", "invoice", "payment", "transaction", "settings"] },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "entityLabel": { "type": "string", "maxLength": 160 },
+        "summary": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "action", "entityType", "entityId", "summary", "createdAt"]
+    },
+    "ApplicationSettings": {
+      "title": "ApplicationSettings",
+      "description": "Per-user invoicing defaults and UI appearance preferences",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "invoicePrefix": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "nextInvoiceNumber": { "type": "number" },
+        "defaultCurrency": { "type": "string", "minLength": 3, "maxLength": 3 },
+        "defaultTaxEnabled": { "type": "boolean" },
+        "defaultTaxLabel": { "type": "string", "maxLength": 40 },
+        "defaultTaxRate": { "type": "number" },
+        "taxMode": { "type": "string", "enum": ["exclusive", "inclusive"] },
+        "defaultPaymentTerms": { "type": "string", "maxLength": 160 },
+        "defaultNotes": { "type": "string", "maxLength": 2000 },
+        "defaultPaymentInstructions": { "type": "string", "maxLength": 1000 },
+        "bankDetails": { "type": "string", "maxLength": 1000 },
+        "upiEnabled": { "type": "boolean" },
+        "upiId": { "type": "string", "maxLength": 120 },
+        "upiPayeeName": { "type": "string", "maxLength": 120 },
+        "upiQrMode": { "type": "string", "enum": ["dynamic", "static"] },
+        "upiStaticQrDataUrl": { "type": "string", "maxLength": 200000 },
+        "upiInstructions": { "type": "string", "maxLength": 300 },
+        "paymentLink": { "type": "string", "maxLength": 300 },
+        "defaultTemplate": { "type": "string", "enum": ["bold-statement", "minimal-editorial", "modern-card", "creative-agency"] },
+        "defaultAccentColor": { "type": "string", "maxLength": 16 },
+        "defaultColorTheme": { "type": "object" },
+        "customThemes": { "type": "array", "maxItems": 12 },
+        "theme": { "type": "string", "enum": ["dark", "light"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "invoicePrefix", "nextInvoiceNumber", "defaultCurrency", "defaultTemplate", "theme", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "User account profiles keyed by UID"
+    },
+    "/business_profiles/{userId}": {
+      "schema": { "$ref": "#/entities/BusinessProfile" },
+      "description": "Business identity profile per user"
+    },
+    "/clients/{clientId}": {
+      "schema": { "$ref": "#/entities/Client" },
+      "description": "Private client records scoped by ownerId"
+    },
+    "/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/Project" },
+      "description": "Private project records scoped by ownerId and linked to clientId"
+    },
+    "/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/Invoice" },
+      "description": "Invoices scoped by ownerId"
+    },
+    "/invoices/{invoiceId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/InvoiceItem" },
+      "description": "Line items subcollection under each invoice"
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Payment records scoped by ownerId and linked to invoiceId"
+    },
+    "/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "Financial ledger entries scoped by ownerId"
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "In-app notifications scoped by ownerId"
+    },
+    "/activity_logs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "User activity audit logs scoped by ownerId"
+    },
+    "/application_settings/{userId}": {
+      "schema": { "$ref": "#/entities/ApplicationSettings" },
+      "description": "User invoicing and appearance settings keyed by UID"
+    }
+  }
+}

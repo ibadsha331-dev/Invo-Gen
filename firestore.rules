@@ -1,0 +1,623 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidCurrency(c) {
+      return c is string && c.size() == 3 && c.matches('^[A-Z]{3}$');
+    }
+
+    function isValidDateStr(d) {
+      return d is string && d.size() <= 20;
+    }
+
+    function isValidOwner(data) {
+      return data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId);
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidUser(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoUrl', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 1000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBusinessProfile(data, userId) {
+      return data.keys().hasAll(['ownerId', 'businessName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'businessName', 'logoDataUrl', 'email', 'phone',
+          'address', 'website', 'country', 'taxNumber', 'createdAt', 'updatedAt'
+        ])
+        && isValidOwner(data) && data.ownerId == userId
+        && data.businessName is string && data.businessName.size() >= 1 && data.businessName.size() <= 160
+        && (!('logoDataUrl' in data) || (data.logoDataUrl is string && data.logoDataUrl.size() <= 200000))
+        && (!('email' in data) || (data.email is string && data.email.size() <= 200))
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
+        && (!('address' in data) || (data.address is string && data.address.size() <= 400))
+        && (!('website' in data) || (data.website is string && data.website.size() <= 200))
+        && (!('country' in data) || (data.country is string && data.country.size() <= 80))
+        && (!('taxNumber' in data) || (data.taxNumber is string && data.taxNumber.size() <= 80))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClient(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'archived', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'company', 'email', 'phone',
+          'billingAddress', 'country', 'taxNumber', 'notes', 'archived',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidOwner(data)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && (!('company' in data) || (data.company is string && data.company.size() <= 160))
+        && (!('email' in data) || (data.email is string && data.email.size() <= 200))
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
+        && (!('billingAddress' in data) || (data.billingAddress is string && data.billingAddress.size() <= 400))
+        && (!('country' in data) || (data.country is string && data.country.size() <= 80))
+        && (!('taxNumber' in data) || (data.taxNumber is string && data.taxNumber.size() <= 80))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 2000))
+        && data.archived is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProjectStatus(s) {
+      return s in [
+        'Not Started', 'In Progress', 'Completed', 'Sent',
+        'Paid', 'Pending', 'Ghosted', 'On Hold', 'Cancelled'
+      ];
+    }
+
+    function isValidProject(data) {
+      return data.keys().hasAll(['ownerId', 'clientId', 'name', 'amount', 'currency', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'clientId', 'clientName', 'name', 'description', 'category',
+          'amount', 'currency', 'status', 'startDate', 'deadline', 'deliveryDate',
+          'paymentTerms', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && isValidOwner(data)
+        && isValidId(data.clientId)
+        && (!('clientName' in data) || (data.clientName is string && data.clientName.size() <= 160))
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 180
+        && (!('description' in data) || (data.description is string && data.description.size() <= 2000))
+        && (!('category' in data) || (data.category is string && data.category.size() <= 80))
+        && data.amount is number && data.amount >= 0
+        && isValidCurrency(data.currency)
+        && isValidProjectStatus(data.status)
+        && (!('startDate' in data) || isValidDateStr(data.startDate))
+        && (!('deadline' in data) || isValidDateStr(data.deadline))
+        && (!('deliveryDate' in data) || isValidDateStr(data.deliveryDate))
+        && (!('paymentTerms' in data) || (data.paymentTerms is string && data.paymentTerms.size() <= 160))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 2000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInvoiceTemplate(t) {
+      return t in ['bold-statement', 'minimal-editorial', 'modern-card', 'creative-agency'];
+    }
+
+    function isValidInvoiceStatus(s) {
+      return s in ['Draft', 'Sent', 'Viewed', 'Partially Paid', 'Paid', 'Overdue', 'Cancelled'];
+    }
+
+    function isValidCustomFields(fields) {
+      return fields is list
+        && fields.size() <= 10
+        && (
+          fields.size() == 0
+          || (fields[0] is map
+            && fields[0].keys().hasOnly(['id', 'label', 'value'])
+            && fields[0].label is string && fields[0].label.size() <= 80
+            && fields[0].value is string && fields[0].value.size() <= 240)
+        );
+    }
+
+    function isValidColorTheme(t) {
+      return t is map
+        && t.keys().hasAll([
+          'name', 'primary', 'darkPrimary', 'secondary',
+          'lightBg', 'surface', 'tableHeader', 'totalHighlight',
+          'border', 'textPrimary', 'textInverse'
+        ])
+        && t.keys().hasOnly([
+          'presetId', 'name', 'primary', 'darkPrimary', 'secondary',
+          'lightBg', 'surface', 'tableHeader', 'totalHighlight',
+          'border', 'textPrimary', 'textInverse'
+        ])
+        && (!('presetId' in t) || (t.presetId is string && t.presetId.size() <= 48))
+        && t.name is string && t.name.size() >= 1 && t.name.size() <= 60
+        && t.primary is string && t.primary.size() <= 16
+        && t.darkPrimary is string && t.darkPrimary.size() <= 16
+        && t.secondary is string && t.secondary.size() <= 16
+        && t.lightBg is string && t.lightBg.size() <= 16
+        && t.surface is string && t.surface.size() <= 16
+        && t.tableHeader is string && t.tableHeader.size() <= 16
+        && t.totalHighlight is string && t.totalHighlight.size() <= 16
+        && t.border is string && t.border.size() <= 16
+        && t.textPrimary is string && t.textPrimary.size() <= 16
+        && t.textInverse is string && t.textInverse.size() <= 16;
+    }
+
+    function isValidSavedThemes(listVal) {
+      return listVal is list
+        && listVal.size() <= 12
+        && (
+          listVal.size() == 0
+          || (listVal[0] is map
+            && listVal[0].keys().hasOnly(['id', 'theme'])
+            && isValidId(listVal[0].id)
+            && isValidColorTheme(listVal[0].theme))
+        );
+    }
+
+    function isValidInvoice(data) {
+      return data.keys().hasAll([
+          'ownerId', 'clientId', 'invoiceNumber', 'templateId', 'status',
+          'issueDate', 'dueDate', 'currency', 'grandTotal', 'amountPaid',
+          'outstandingBalance', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'clientId', 'projectId', 'invoiceNumber', 'templateId', 'accentColor', 'colorTheme', 'status',
+          'issueDate', 'dueDate', 'currency', 'paymentTerms', 'referenceNumber',
+          'taxEnabled', 'taxLabel', 'taxMode', 'discountType', 'discountValue',
+          'invoiceTaxRate', 'additionalCharges', 'subtotal', 'totalDiscounts',
+          'totalTaxes', 'grandTotal', 'amountPaid', 'outstandingBalance',
+          'paymentInstructions', 'notes', 'terms', 'signatureName',
+          'customFields', 'upiSnapshot', 'businessSnapshot', 'clientSnapshot',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidOwner(data)
+        && isValidId(data.clientId)
+        && (!('projectId' in data) || (data.projectId is string && data.projectId.size() <= 128))
+        && data.invoiceNumber is string && data.invoiceNumber.size() >= 1 && data.invoiceNumber.size() <= 40
+        && isValidInvoiceTemplate(data.templateId)
+        && (!('accentColor' in data) || (data.accentColor is string && data.accentColor.size() <= 16))
+        && (!('colorTheme' in data) || isValidColorTheme(data.colorTheme))
+        && isValidInvoiceStatus(data.status)
+        && isValidDateStr(data.issueDate)
+        && isValidDateStr(data.dueDate)
+        && isValidCurrency(data.currency)
+        && (!('paymentTerms' in data) || (data.paymentTerms is string && data.paymentTerms.size() <= 160))
+        && (!('referenceNumber' in data) || (data.referenceNumber is string && data.referenceNumber.size() <= 80))
+        && (!('taxEnabled' in data) || data.taxEnabled is bool)
+        && (!('taxLabel' in data) || (data.taxLabel is string && data.taxLabel.size() <= 40))
+        && (!('taxMode' in data) || data.taxMode in ['exclusive', 'inclusive'])
+        && (!('discountType' in data) || data.discountType in ['percentage', 'fixed'])
+        && (!('discountValue' in data) || (data.discountValue is number && data.discountValue >= 0))
+        && (!('invoiceTaxRate' in data) || (data.invoiceTaxRate is number && data.invoiceTaxRate >= 0 && data.invoiceTaxRate <= 100))
+        && (!('additionalCharges' in data) || (data.additionalCharges is number && data.additionalCharges >= 0))
+        && (!('subtotal' in data) || (data.subtotal is number && data.subtotal >= 0))
+        && (!('totalDiscounts' in data) || (data.totalDiscounts is number && data.totalDiscounts >= 0))
+        && (!('totalTaxes' in data) || (data.totalTaxes is number && data.totalTaxes >= 0))
+        && data.grandTotal is number && data.grandTotal >= 0
+        && data.amountPaid is number && data.amountPaid >= 0
+        && data.outstandingBalance is number && data.outstandingBalance >= 0
+        && (!('paymentInstructions' in data) || (data.paymentInstructions is string && data.paymentInstructions.size() <= 1000))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 2000))
+        && (!('terms' in data) || (data.terms is string && data.terms.size() <= 2000))
+        && (!('signatureName' in data) || (data.signatureName is string && data.signatureName.size() <= 120))
+        && (!('customFields' in data) || isValidCustomFields(data.customFields))
+        && (!('upiSnapshot' in data) || (data.upiSnapshot is map && data.upiSnapshot.size() <= 8))
+        && (!('businessSnapshot' in data) || (data.businessSnapshot is map && data.businessSnapshot.size() <= 12))
+        && (!('clientSnapshot' in data) || (data.clientSnapshot is map && data.clientSnapshot.size() <= 12))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInvoiceItem(data, invoiceId) {
+      return data.keys().hasAll([
+          'ownerId', 'invoiceId', 'sortOrder', 'description',
+          'quantity', 'unitPrice', 'lineTotal', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'invoiceId', 'sortOrder', 'description', 'quantity',
+          'unit', 'unitPrice', 'discountType', 'discountValue', 'taxRate',
+          'lineTotal', 'createdAt', 'updatedAt'
+        ])
+        && isValidOwner(data)
+        && data.invoiceId is string && data.invoiceId == invoiceId
+        && data.sortOrder is number && data.sortOrder >= 0
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 400
+        && data.quantity is number && data.quantity > 0
+        && (!('unit' in data) || (data.unit is string && data.unit.size() <= 40))
+        && data.unitPrice is number && data.unitPrice >= 0
+        && (!('discountType' in data) || data.discountType in ['percentage', 'fixed'])
+        && (!('discountValue' in data) || (data.discountValue is number && data.discountValue >= 0))
+        && (!('taxRate' in data) || (data.taxRate is number && data.taxRate >= 0 && data.taxRate <= 100))
+        && data.lineTotal is number && data.lineTotal >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentMethod(m) {
+      return m in ['Bank Transfer', 'UPI', 'Cash', 'PayPal', 'Stripe', 'Wise', 'Other'];
+    }
+
+    function isValidPayment(data) {
+      return data.keys().hasAll([
+          'ownerId', 'invoiceId', 'clientId', 'amount',
+          'currency', 'paymentDate', 'method', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'invoiceId', 'invoiceNumber', 'clientId', 'clientName',
+          'amount', 'currency', 'paymentDate', 'method', 'referenceNumber',
+          'notes', 'createdAt', 'updatedAt'
+        ])
+        && isValidOwner(data)
+        && isValidId(data.invoiceId)
+        && (!('invoiceNumber' in data) || (data.invoiceNumber is string && data.invoiceNumber.size() <= 40))
+        && isValidId(data.clientId)
+        && (!('clientName' in data) || (data.clientName is string && data.clientName.size() <= 160))
+        && data.amount is number && data.amount > 0
+        && isValidCurrency(data.currency)
+        && isValidDateStr(data.paymentDate)
+        && isValidPaymentMethod(data.method)
+        && (!('referenceNumber' in data) || (data.referenceNumber is string && data.referenceNumber.size() <= 120))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTransaction(data) {
+      return data.keys().hasAll([
+          'ownerId', 'date', 'description', 'type',
+          'amount', 'currency', 'method', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'date', 'description', 'clientId', 'clientName',
+          'invoiceId', 'invoiceNumber', 'paymentId', 'type', 'amount',
+          'currency', 'method', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && isValidOwner(data)
+        && isValidDateStr(data.date)
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 300
+        && (!('clientId' in data) || (data.clientId is string && data.clientId.size() <= 128))
+        && (!('clientName' in data) || (data.clientName is string && data.clientName.size() <= 160))
+        && (!('invoiceId' in data) || (data.invoiceId is string && data.invoiceId.size() <= 128))
+        && (!('invoiceNumber' in data) || (data.invoiceNumber is string && data.invoiceNumber.size() <= 40))
+        && (!('paymentId' in data) || (data.paymentId is string && data.paymentId.size() <= 128))
+        && data.type in ['Income', 'Refund', 'Adjustment', 'Manual Entry']
+        && data.amount is number
+        && isValidCurrency(data.currency)
+        && isValidPaymentMethod(data.method)
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['ownerId', 'title', 'message', 'type', 'read', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'title', 'message', 'type', 'read', 'createdAt'])
+        && isValidOwner(data)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.message is string && data.message.size() <= 400
+        && data.type in ['info', 'success', 'warning', 'error']
+        && data.read is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidActivityLog(data) {
+      return data.keys().hasAll(['ownerId', 'action', 'entityType', 'entityId', 'summary', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'action', 'entityType', 'entityId', 'entityLabel', 'summary', 'createdAt'])
+        && isValidOwner(data)
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 80
+        && data.entityType in ['client', 'project', 'invoice', 'payment', 'transaction', 'settings']
+        && isValidId(data.entityId)
+        && (!('entityLabel' in data) || (data.entityLabel is string && data.entityLabel.size() <= 160))
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 400
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSettings(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'invoicePrefix', 'nextInvoiceNumber',
+          'defaultCurrency', 'defaultTemplate', 'theme', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'invoicePrefix', 'nextInvoiceNumber', 'defaultCurrency',
+          'defaultTaxEnabled', 'defaultTaxLabel', 'defaultTaxRate', 'taxMode',
+          'defaultPaymentTerms', 'defaultNotes', 'defaultPaymentInstructions',
+          'bankDetails', 'upiEnabled', 'upiId', 'upiPayeeName', 'upiQrMode',
+          'upiStaticQrDataUrl', 'upiInstructions', 'paymentLink', 'defaultTemplate',
+          'defaultAccentColor', 'defaultColorTheme', 'customThemes', 'theme', 'createdAt', 'updatedAt'
+        ])
+        && isValidOwner(data) && data.ownerId == userId
+        && data.invoicePrefix is string && data.invoicePrefix.size() >= 1 && data.invoicePrefix.size() <= 16
+        && data.nextInvoiceNumber is number && data.nextInvoiceNumber >= 1
+        && isValidCurrency(data.defaultCurrency)
+        && (!('defaultTaxEnabled' in data) || data.defaultTaxEnabled is bool)
+        && (!('defaultTaxLabel' in data) || (data.defaultTaxLabel is string && data.defaultTaxLabel.size() <= 40))
+        && (!('defaultTaxRate' in data) || (data.defaultTaxRate is number && data.defaultTaxRate >= 0 && data.defaultTaxRate <= 100))
+        && (!('taxMode' in data) || data.taxMode in ['exclusive', 'inclusive'])
+        && (!('defaultPaymentTerms' in data) || (data.defaultPaymentTerms is string && data.defaultPaymentTerms.size() <= 160))
+        && (!('defaultNotes' in data) || (data.defaultNotes is string && data.defaultNotes.size() <= 2000))
+        && (!('defaultPaymentInstructions' in data) || (data.defaultPaymentInstructions is string && data.defaultPaymentInstructions.size() <= 1000))
+        && (!('bankDetails' in data) || (data.bankDetails is string && data.bankDetails.size() <= 1000))
+        && (!('upiEnabled' in data) || data.upiEnabled is bool)
+        && (!('upiId' in data) || (data.upiId is string && data.upiId.size() <= 120))
+        && (!('upiPayeeName' in data) || (data.upiPayeeName is string && data.upiPayeeName.size() <= 120))
+        && (!('upiQrMode' in data) || data.upiQrMode in ['dynamic', 'static'])
+        && (!('upiStaticQrDataUrl' in data) || (data.upiStaticQrDataUrl is string && data.upiStaticQrDataUrl.size() <= 200000))
+        && (!('upiInstructions' in data) || (data.upiInstructions is string && data.upiInstructions.size() <= 300))
+        && (!('paymentLink' in data) || (data.paymentLink is string && data.paymentLink.size() <= 300))
+        && isValidInvoiceTemplate(data.defaultTemplate)
+        && (!('defaultAccentColor' in data) || (data.defaultAccentColor is string && data.defaultAccentColor.size() <= 16))
+        && (!('defaultColorTheme' in data) || isValidColorTheme(data.defaultColorTheme))
+        && (!('customThemes' in data) || isValidSavedThemes(data.customThemes))
+        && data.theme in ['dark', 'light']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow create: if isVerified() && isValidId(userId) && request.auth.uid == userId
+        && isValidUser(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(userId) && request.auth.uid == userId
+        && isValidUser(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    match /business_profiles/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow create: if isVerified() && isValidId(userId) && request.auth.uid == userId
+        && isValidBusinessProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(userId) && request.auth.uid == userId
+        && isValidBusinessProfile(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'businessName', 'logoDataUrl', 'email', 'phone',
+          'address', 'website', 'country', 'taxNumber', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    match /application_settings/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow create: if isVerified() && isValidId(userId) && request.auth.uid == userId
+        && isValidSettings(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(userId) && request.auth.uid == userId
+        && isValidSettings(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'invoicePrefix', 'nextInvoiceNumber', 'defaultCurrency',
+          'defaultTaxEnabled', 'defaultTaxLabel', 'defaultTaxRate', 'taxMode',
+          'defaultPaymentTerms', 'defaultNotes', 'defaultPaymentInstructions',
+          'bankDetails', 'upiEnabled', 'upiId', 'upiPayeeName', 'upiQrMode',
+          'upiStaticQrDataUrl', 'upiInstructions', 'paymentLink', 'defaultTemplate',
+          'defaultAccentColor', 'defaultColorTheme', 'customThemes', 'theme', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    match /clients/{clientId} {
+      allow get: if isSignedIn() && isValidId(clientId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(clientId)
+        && isValidClient(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(clientId)
+        && existing().ownerId == request.auth.uid
+        && isValidClient(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'company', 'email', 'phone', 'billingAddress',
+          'country', 'taxNumber', 'notes', 'archived', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(clientId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /projects/{projectId} {
+      allow get: if isSignedIn() && isValidId(projectId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(projectId)
+        && isValidProject(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/clients/$(incoming().clientId))
+        && get(/databases/$(database)/documents/clients/$(incoming().clientId)).data.ownerId == request.auth.uid;
+      allow update: if isVerified() && isValidId(projectId)
+        && existing().ownerId == request.auth.uid
+        && isValidProject(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'deliveryDate', 'updatedAt'])
+          ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'clientId', 'clientName', 'name', 'description', 'category',
+            'amount', 'currency', 'status', 'startDate', 'deadline',
+            'deliveryDate', 'paymentTerms', 'notes', 'updatedAt'
+          ])
+        );
+      allow delete: if isVerified() && isValidId(projectId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /invoices/{invoiceId} {
+      allow get: if isSignedIn() && isValidId(invoiceId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(invoiceId)
+        && isValidInvoice(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/clients/$(incoming().clientId))
+        && get(/databases/$(database)/documents/clients/$(incoming().clientId)).data.ownerId == request.auth.uid;
+      allow update: if isVerified() && isValidId(invoiceId)
+        && existing().ownerId == request.auth.uid
+        && existing().status != 'Cancelled'
+        && isValidInvoice(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'amountPaid', 'outstandingBalance', 'status', 'updatedAt'
+          ])
+          ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'templateId', 'accentColor', 'colorTheme', 'updatedAt'
+          ])
+          ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'clientId', 'projectId', 'invoiceNumber', 'templateId', 'accentColor', 'colorTheme', 'status',
+            'issueDate', 'dueDate', 'currency', 'paymentTerms', 'referenceNumber',
+            'taxEnabled', 'taxLabel', 'taxMode', 'discountType', 'discountValue',
+            'invoiceTaxRate', 'additionalCharges', 'subtotal', 'totalDiscounts',
+            'totalTaxes', 'grandTotal', 'amountPaid', 'outstandingBalance',
+            'paymentInstructions', 'notes', 'terms', 'signatureName',
+            'customFields', 'upiSnapshot', 'businessSnapshot', 'clientSnapshot', 'updatedAt'
+          ])
+        );
+      allow delete: if isVerified() && isValidId(invoiceId)
+        && existing().ownerId == request.auth.uid
+        && existing().status == 'Draft';
+
+      match /items/{itemId} {
+        allow get: if isSignedIn() && isValidId(invoiceId) && isValidId(itemId)
+          && get(/databases/$(database)/documents/invoices/$(invoiceId)).data.ownerId == request.auth.uid;
+        allow list: if isSignedIn() && isValidId(invoiceId)
+          && get(/databases/$(database)/documents/invoices/$(invoiceId)).data.ownerId == request.auth.uid;
+        allow create: if isVerified() && isValidId(invoiceId) && isValidId(itemId)
+          && isValidInvoiceItem(incoming(), invoiceId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && get(/databases/$(database)/documents/invoices/$(invoiceId)).data.ownerId == request.auth.uid;
+        allow update: if isVerified() && isValidId(invoiceId) && isValidId(itemId)
+          && get(/databases/$(database)/documents/invoices/$(invoiceId)).data.ownerId == request.auth.uid
+          && isValidInvoiceItem(incoming(), invoiceId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().invoiceId == existing().invoiceId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'sortOrder', 'description', 'quantity', 'unit', 'unitPrice',
+            'discountType', 'discountValue', 'taxRate', 'lineTotal', 'updatedAt'
+          ]);
+        allow delete: if isVerified() && isValidId(invoiceId) && isValidId(itemId)
+          && get(/databases/$(database)/documents/invoices/$(invoiceId)).data.ownerId == request.auth.uid;
+      }
+    }
+
+    match /{path=**}/items/{itemId} {
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+    }
+
+    match /payments/{paymentId} {
+      allow get: if isSignedIn() && isValidId(paymentId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(paymentId)
+        && isValidPayment(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/invoices/$(incoming().invoiceId))
+        && get(/databases/$(database)/documents/invoices/$(incoming().invoiceId)).data.ownerId == request.auth.uid;
+      allow update: if isVerified() && isValidId(paymentId)
+        && existing().ownerId == request.auth.uid
+        && isValidPayment(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().invoiceId == existing().invoiceId
+        && incoming().clientId == existing().clientId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'amount', 'paymentDate', 'method', 'referenceNumber', 'notes', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(paymentId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /transactions/{transactionId} {
+      allow get: if isSignedIn() && isValidId(transactionId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(transactionId)
+        && isValidTransaction(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(transactionId)
+        && existing().ownerId == request.auth.uid
+        && isValidTransaction(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'date', 'description', 'type', 'amount', 'currency', 'method', 'notes', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(transactionId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isSignedIn() && isValidId(notificationId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(notificationId)
+        && isValidNotification(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if isVerified() && isValidId(notificationId)
+        && existing().ownerId == request.auth.uid
+        && isValidNotification(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+      allow delete: if isVerified() && isValidId(notificationId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /activity_logs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(logId)
+        && isValidActivityLog(incoming())
+        && incoming().createdAt == request.time;
+      allow delete: if isVerified() && isValidId(logId) && existing().ownerId == request.auth.uid;
+    }
+  }
+}

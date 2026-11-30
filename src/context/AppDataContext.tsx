@@ -1,0 +1,1901 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  createUserWithEmailAndPassword,
+  deleteUser,
+  onAuthStateChanged,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updatePassword,
+  updateProfile,
+  type User,
+} from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  onSnapshot,
+  query,
+  runTransaction,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+  type Timestamp,
+} from 'firebase/firestore';
+import {
+  auth,
+  db,
+  generateId,
+  googleProvider,
+  handleFirestoreError,
+  OperationType,
+  testConnection,
+} from '../lib/firebase';
+import { clearSandboxState, loadSandboxState, saveSandboxState } from '../lib/sandboxDb';
+import { createSeedWorkspace, type WorkspaceDataset } from '../lib/seedData';
+import {
+  calculateInvoiceTotals,
+  computeInvoiceStatus,
+  computeNextInvoiceNumber,
+  isInvoiceTaxEnabled,
+  normalizeItemsWithTotals,
+  roundCurrency,
+} from '../lib/finance';
+import { INVOICE_THEME_PRESETS, cleanColorThemeForStorage } from '../lib/invoiceColors';
+import type {
+  ActivityLog,
+  ApplicationSettings,
+  BusinessProfile,
+  Client,
+  Invoice,
+  InvoiceColorTheme,
+  InvoiceItem,
+  InvoiceStatus,
+  InvoiceTemplateId,
+  NotificationItem,
+  Payment,
+  Project,
+  ProjectStatus,
+  Transaction,
+} from '../types/models';
+
+export interface ToastMessage {
+  id: string;
+  title: string;
+  description?: string;
+  variant: 'success' | 'error' | 'info' | 'warning';
+}
+
+export type AuthMode = 'guest' | 'firebase' | 'sandbox';
+
+interface AppDataContextValue {
+  authMode: AuthMode;
+  authReady: boolean;
+  loadingData: boolean;
+  refreshingDashboard: boolean;
+  refreshWorkspaceData: (options?: { showSkeleton?: boolean }) => Promise<void>;
+  firebaseUser: User | null;
+  activeUserName: string;
+  activeUserEmail: string;
+  activeUserPhoto: string;
+  businessProfile: BusinessProfile;
+  settings: ApplicationSettings;
+  clients: Client[];
+  projects: Project[];
+  invoices: Invoice[];
+  payments: Payment[];
+  transactions: Transaction[];
+  notifications: NotificationItem[];
+  activityLogs: ActivityLog[];
+  toasts: ToastMessage[];
+  dismissToast: (id: string) => void;
+  pushToast: (toast: Omit<ToastMessage, 'id'>) => void;
+
+  // Auth Actions
+  signInWithGoogle: () => Promise<void>;
+  signInWithEmail: (email: string, password: string) => Promise<void>;
+  signUpWithEmail: (name: string, email: string, password: string) => Promise<void>;
+  sendPasswordReset: (email: string) => Promise<void>;
+  changePassword: (newPassword: string) => Promise<void>;
+  enterSandboxMode: () => Promise<void>;
+  resetSandboxData: () => Promise<void>;
+  loadSampleDataIntoFirebase: () => Promise<void>;
+  logout: () => Promise<void>;
+  deleteAccount: () => Promise<void>;
+
+  // Business & Settings
+  updateBusinessProfile: (patch: Partial<BusinessProfile>) => Promise<void>;
+  updateSettings: (patch: Partial<ApplicationSettings>) => Promise<void>;
+  updateUserDisplayName: (displayName: string) => Promise<void>;
+
+  // Clients
+  saveClient: (client: Omit<Client, 'id' | 'ownerId'> & { id?: string }) => Promise<Client>;
+  archiveClient: (clientId: string, archived: boolean) => Promise<void>;
+  deleteClient: (clientId: string) => Promise<void>;
+
+  // Projects
+  saveProject: (project: Omit<Project, 'id' | 'ownerId'> & { id?: string }) => Promise<Project>;
+  updateProjectStatus: (projectId: string, status: ProjectStatus) => Promise<void>;
+  deleteProject: (projectId: string) => Promise<void>;
+
+  // Invoices
+  saveInvoice: (
+    invoice: Omit<Invoice, 'id' | 'ownerId'> & { id?: string },
+    items: Omit<InvoiceItem, 'ownerId' | 'invoiceId'>[]
+  ) => Promise<Invoice>;
+  updateInvoiceStatus: (invoiceId: string, status: InvoiceStatus) => Promise<void>;
+  updateInvoiceTemplate: (invoiceId: string, templateId: InvoiceTemplateId) => Promise<void>;
+  updateInvoiceAppearance: (
+    invoiceId: string,
+    patch: { templateId?: InvoiceTemplateId; accentColor?: string; colorTheme?: InvoiceColorTheme }
+  ) => Promise<void>;
+  duplicateInvoice: (invoiceId: string) => Promise<Invoice | null>;
+  deleteDraftInvoice: (invoiceId: string) => Promise<void>;
+
+  // Payments & Transactions
+  recordPayment: (payment: Omit<Payment, 'id' | 'ownerId'>) => Promise<void>;
+  editPayment: (paymentId: string, patch: Partial<Pick<Payment, 'amount' | 'paymentDate' | 'method' | 'referenceNumber' | 'notes'>>) => Promise<void>;
+  saveTransaction: (tx: Omit<Transaction, 'id' | 'ownerId'> & { id?: string }) => Promise<void>;
+  deleteTransaction: (txId: string) => Promise<void>;
+
+  // Notifications
+  markNotificationRead: (id: string) => Promise<void>;
+  markAllNotificationsRead: () => Promise<void>;
+}
+
+const AppDataContext = createContext<AppDataContextValue | null>(null);
+
+function cleanObj<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+function toIsoDate(ts: unknown): string | undefined {
+  if (!ts) return undefined;
+  if (typeof ts === 'string') return ts;
+  if (typeof (ts as Timestamp).toDate === 'function') {
+    return (ts as Timestamp).toDate().toISOString();
+  }
+  return undefined;
+}
+
+const DEFAULT_SEED = createSeedWorkspace('sandbox_user');
+
+export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [authMode, setAuthMode] = useState<AuthMode>('guest');
+  const [authReady, setAuthReady] = useState(false);
+  const [loadingData, setLoadingData] = useState(false);
+  const [refreshingDashboard, setRefreshingDashboard] = useState(false);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+
+  const [dataset, setDataset] = useState<WorkspaceDataset>(DEFAULT_SEED);
+  const [invoiceItemsMap, setInvoiceItemsMap] = useState<Record<string, InvoiceItem[]>>({});
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const sandboxInitialized = useRef(false);
+  const refreshTokenRef = useRef(0);
+  const refreshInFlightRef = useRef<Promise<void> | null>(null);
+
+  const pushToast = useCallback((toast: Omit<ToastMessage, 'id'>) => {
+    const id = generateId('toast');
+    setToasts((prev) => [...prev.filter((t) => t.title !== toast.title), { ...toast, id }].slice(-2));
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 4000);
+  }, []);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  // Apply theme class to document root
+  useEffect(() => {
+    const html = document.documentElement;
+    if (dataset.settings.theme === 'light') {
+      html.classList.remove('dark');
+    } else {
+      html.classList.add('dark');
+    }
+  }, [dataset.settings.theme]);
+
+  // Boot Firestore connection check
+  useEffect(() => {
+    void testConnection();
+  }, []);
+
+  // Persist Sandbox dataset in IndexedDB whenever mutated in sandbox mode
+  const persistSandbox = useCallback((next: WorkspaceDataset) => {
+    setDataset(next);
+    void saveSandboxState(next);
+  }, []);
+
+  const enterSandboxMode = useCallback(async () => {
+    setLoadingData(true);
+    const stored = await loadSandboxState<WorkspaceDataset>();
+    if (stored && stored.businessProfile && stored.settings) {
+      setDataset({
+        ...stored,
+        settings: {
+          ...DEFAULT_SEED.settings,
+          ...stored.settings,
+          theme: stored.settings.theme === 'dark' ? 'dark' : 'light',
+          defaultTaxEnabled: stored.settings.defaultTaxEnabled ?? false,
+          defaultTaxLabel: stored.settings.defaultTaxLabel || 'GST',
+          upiQrMode: stored.settings.upiQrMode || 'dynamic',
+          upiInstructions: stored.settings.upiInstructions || '',
+          customThemes: stored.settings.customThemes || [],
+        },
+      });
+    } else {
+      const seed = createSeedWorkspace('sandbox_user');
+      setDataset(seed);
+      await saveSandboxState(seed);
+    }
+    try {
+      window.localStorage.setItem('invogen_sandbox_active', '1');
+    } catch {
+      // Ignore storage restriction
+    }
+    setAuthMode('sandbox');
+    setLoadingData(false);
+  }, []);
+
+  // Auth listener + ?autostart=1 or persisted local workspace session
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const autoStart = params.get('autostart') === '1';
+    let hasActiveSandbox = false;
+    try {
+      hasActiveSandbox = window.localStorage.getItem('invogen_sandbox_active') === '1';
+    } catch {
+      hasActiveSandbox = false;
+    }
+
+    const unsub = onAuthStateChanged(auth, async (user) => {
+      setFirebaseUser(user);
+      if (user) {
+        setAuthMode('firebase');
+        setAuthReady(true);
+      } else {
+        if ((autoStart || hasActiveSandbox) && !sandboxInitialized.current) {
+          sandboxInitialized.current = true;
+          await enterSandboxMode();
+        } else {
+          setAuthMode((prev) => (prev === 'sandbox' ? 'sandbox' : 'guest'));
+        }
+        setAuthReady(true);
+      }
+    });
+
+    return () => unsub();
+  }, [enterSandboxMode]);
+
+  // Bootstrap new Firebase user profile & settings if absent
+  const ensureFirebaseUserBootstrap = useCallback(async (user: User) => {
+    if (!user.emailVerified) return;
+    const uid = user.uid;
+    try {
+      const userRef = doc(db, 'users', uid);
+      const userSnap = await getDoc(userRef);
+      if (!userSnap.exists()) {
+        await setDoc(userRef, {
+          uid,
+          displayName: user.displayName || user.email?.split('@')[0] || 'Freelancer',
+          email: user.email || '',
+          photoUrl: user.photoURL || '',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      const bizRef = doc(db, 'business_profiles', uid);
+      const bizSnap = await getDoc(bizRef);
+      if (!bizSnap.exists()) {
+        await setDoc(bizRef, {
+          ownerId: uid,
+          businessName: user.displayName ? `${user.displayName} Studio` : 'My Freelance Studio',
+          email: user.email || '',
+          phone: '',
+          address: '',
+          website: '',
+          country: 'India',
+          taxNumber: '',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      const setRef = doc(db, 'application_settings', uid);
+      const setSnap = await getDoc(setRef);
+      if (!setSnap.exists()) {
+        await setDoc(setRef, {
+          ownerId: uid,
+          invoicePrefix: 'INV',
+          nextInvoiceNumber: 1001,
+          defaultCurrency: 'INR',
+          defaultTaxEnabled: false,
+          defaultTaxLabel: 'GST',
+          defaultTaxRate: 18,
+          taxMode: 'exclusive',
+          defaultPaymentTerms: 'Net 15',
+          defaultNotes: 'Thank you for your business.',
+          defaultPaymentInstructions: 'Please remit payment by the due date.',
+          bankDetails: '',
+          upiEnabled: false,
+          upiId: '',
+          upiPayeeName: user.displayName ? `${user.displayName} Studio` : 'My Freelance Studio',
+          upiQrMode: 'dynamic',
+          upiStaticQrDataUrl: '',
+          upiInstructions: '',
+          paymentLink: '',
+          defaultTemplate: 'minimal-editorial',
+          defaultAccentColor: '',
+          defaultColorTheme: INVOICE_THEME_PRESETS[0],
+          customThemes: [],
+          theme: 'light',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `users/${uid}`);
+    }
+  }, []);
+
+  // Firestore real-time subscriptions when authenticated
+  useEffect(() => {
+    if (authMode !== 'firebase' || !firebaseUser) return;
+    const uid = firebaseUser.uid;
+    setLoadingData(true);
+
+    void ensureFirebaseUserBootstrap(firebaseUser);
+
+    const unsubs: (() => void)[] = [];
+
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'business_profiles', uid),
+        (snap) => {
+          if (snap.exists()) {
+            const d = snap.data() as BusinessProfile;
+            setDataset((prev) => ({ ...prev, businessProfile: d }));
+          }
+        },
+        (err) => handleFirestoreError(err, OperationType.GET, `business_profiles/${uid}`)
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'application_settings', uid),
+        (snap) => {
+          if (snap.exists()) {
+            const d = snap.data() as ApplicationSettings;
+            setDataset((prev) => ({
+              ...prev,
+              settings: {
+                ...DEFAULT_SEED.settings,
+                ...d,
+                defaultTaxEnabled: d.defaultTaxEnabled ?? false,
+                defaultTaxLabel: d.defaultTaxLabel || 'GST',
+                upiQrMode: d.upiQrMode || 'dynamic',
+                upiInstructions: d.upiInstructions || '',
+                customThemes: Array.isArray(d.customThemes) ? d.customThemes : [],
+                theme: d.theme === 'dark' ? 'dark' : 'light',
+              },
+            }));
+          }
+          setLoadingData(false);
+        },
+        (err) => handleFirestoreError(err, OperationType.GET, `application_settings/${uid}`)
+      )
+    );
+
+    const watchCollection = <T extends { id: string }>(
+      colName: string,
+      key: keyof Pick<WorkspaceDataset, 'clients' | 'projects' | 'invoices' | 'payments' | 'transactions' | 'notifications' | 'activityLogs'>
+    ) => {
+      const q = query(collection(db, colName), where('ownerId', '==', uid));
+      const u = onSnapshot(
+        q,
+        (snap) => {
+          const rows = snap.docs.map((d) => {
+            const data = d.data() as Record<string, unknown>;
+            return {
+              ...data,
+              id: d.id,
+              createdAt: toIsoDate(data.createdAt),
+              updatedAt: toIsoDate(data.updatedAt),
+            } as unknown as T;
+          });
+          setDataset((prev) => ({ ...prev, [key]: rows }));
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, colName)
+      );
+      unsubs.push(u);
+    };
+
+    watchCollection<Client>('clients', 'clients');
+    watchCollection<Project>('projects', 'projects');
+    watchCollection<Invoice>('invoices', 'invoices');
+    watchCollection<Payment>('payments', 'payments');
+    watchCollection<Transaction>('transactions', 'transactions');
+    watchCollection<NotificationItem>('notifications', 'notifications');
+    watchCollection<ActivityLog>('activity_logs', 'activityLogs');
+
+    return () => {
+      unsubs.forEach((fn) => fn());
+    };
+  }, [authMode, firebaseUser, ensureFirebaseUserBootstrap]);
+
+  // Subscribe to line items per invoice subcollection (avoids needing Collection Group index exemptions)
+  const invoiceIdsKey = useMemo(
+    () => dataset.invoices.map((i) => i.id).sort().join(','),
+    [dataset.invoices]
+  );
+
+  useEffect(() => {
+    if (authMode !== 'firebase' || !firebaseUser || !invoiceIdsKey) {
+      if (authMode === 'firebase') setInvoiceItemsMap({});
+      return;
+    }
+    const ids = invoiceIdsKey.split(',').filter(Boolean);
+    const itemUnsubs = ids.map((invId) =>
+      onSnapshot(
+        collection(db, 'invoices', invId, 'items'),
+        (snap) => {
+          const rows = snap.docs
+            .map((d) => ({ ...(d.data() as InvoiceItem), id: d.id }))
+            .sort((a, b) => a.sortOrder - b.sortOrder);
+          setInvoiceItemsMap((prev) => ({ ...prev, [invId]: rows }));
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, `invoices/${invId}/items`)
+      )
+    );
+    return () => {
+      itemUnsubs.forEach((fn) => fn());
+    };
+  }, [authMode, firebaseUser, invoiceIdsKey]);
+
+  // Merge Firestore invoice items into invoices seamlessly
+  const mergedInvoices = useMemo(() => {
+    if (authMode !== 'firebase') return dataset.invoices;
+    return dataset.invoices.map((inv) => ({
+      ...inv,
+      items: invoiceItemsMap[inv.id] ?? inv.items ?? [],
+    }));
+  }, [authMode, dataset.invoices, invoiceItemsMap]);
+
+  const activeOwnerId = authMode === 'firebase' && firebaseUser ? firebaseUser.uid : 'sandbox_user';
+
+  const appendActivityLog = useCallback(
+    async (entry: Omit<ActivityLog, 'id' | 'ownerId' | 'createdAt'>) => {
+      const id = generateId('act');
+      if (authMode === 'firebase' && firebaseUser) {
+        try {
+          await setDoc(doc(db, 'activity_logs', id), {
+            ownerId: firebaseUser.uid,
+            action: entry.action,
+            entityType: entry.entityType,
+            entityId: entry.entityId,
+            entityLabel: entry.entityLabel || '',
+            summary: entry.summary,
+            createdAt: serverTimestamp(),
+          });
+        } catch (err) {
+          console.warn('Activity log skipped:', err);
+        }
+      } else {
+        setDataset((prev) => {
+          const next = {
+            ...prev,
+            activityLogs: [
+              { id, ownerId: 'sandbox_user', ...entry, createdAt: new Date().toISOString() },
+              ...prev.activityLogs,
+            ].slice(0, 60),
+          };
+          void saveSandboxState(next);
+          return next;
+        });
+      }
+    },
+    [authMode, firebaseUser]
+  );
+
+  const refreshWorkspaceData = useCallback(
+    async (options?: { showSkeleton?: boolean }) => {
+      if (refreshInFlightRef.current) {
+        return refreshInFlightRef.current;
+      }
+
+      const token = ++refreshTokenRef.current;
+      const showSkeleton = options?.showSkeleton ?? false;
+      if (showSkeleton) setRefreshingDashboard(true);
+
+      const run = (async () => {
+        try {
+          if (authMode === 'firebase' && firebaseUser) {
+            const uid = firebaseUser.uid;
+            const fetchList = async <T extends { id: string }>(colName: string): Promise<T[]> => {
+              const snap = await getDocs(query(collection(db, colName), where('ownerId', '==', uid)));
+              return snap.docs.map((d) => {
+                const data = d.data() as Record<string, unknown>;
+                return {
+                  ...data,
+                  id: d.id,
+                  createdAt: toIsoDate(data.createdAt),
+                  updatedAt: toIsoDate(data.updatedAt),
+                } as unknown as T;
+              });
+            };
+
+            const [
+              bizSnap,
+              setSnap,
+              clientsRows,
+              projectsRows,
+              invoicesRows,
+              paymentsRows,
+              transactionsRows,
+              notificationsRows,
+              activityRows,
+            ] = await Promise.all([
+              getDoc(doc(db, 'business_profiles', uid)),
+              getDoc(doc(db, 'application_settings', uid)),
+              fetchList<Client>('clients'),
+              fetchList<Project>('projects'),
+              fetchList<Invoice>('invoices'),
+              fetchList<Payment>('payments'),
+              fetchList<Transaction>('transactions'),
+              fetchList<NotificationItem>('notifications'),
+              fetchList<ActivityLog>('activity_logs'),
+            ]);
+
+            if (token !== refreshTokenRef.current) return;
+
+            const itemPairs = await Promise.all(
+              invoicesRows.map(async (inv) => {
+                const itemSnap = await getDocs(collection(db, 'invoices', inv.id, 'items'));
+                const items = itemSnap.docs
+                  .map((d) => ({ ...(d.data() as InvoiceItem), id: d.id }))
+                  .sort((a, b) => a.sortOrder - b.sortOrder);
+                return [inv.id, items] as const;
+              })
+            );
+
+            if (token !== refreshTokenRef.current) return;
+
+            const nextItemsMap: Record<string, InvoiceItem[]> = {};
+            for (const [id, items] of itemPairs) {
+              nextItemsMap[id] = items;
+            }
+            setInvoiceItemsMap(nextItemsMap);
+
+            setDataset((prev) => {
+              const nextSettings = setSnap.exists()
+                ? (() => {
+                    const d = setSnap.data() as ApplicationSettings;
+                    return {
+                      ...DEFAULT_SEED.settings,
+                      ...d,
+                      defaultTaxEnabled: d.defaultTaxEnabled ?? false,
+                      defaultTaxLabel: d.defaultTaxLabel || 'GST',
+                      upiQrMode: d.upiQrMode || 'dynamic',
+                      upiInstructions: d.upiInstructions || '',
+                      customThemes: Array.isArray(d.customThemes) ? d.customThemes : [],
+                      theme: d.theme === 'dark' ? 'dark' : 'light',
+                    } satisfies ApplicationSettings;
+                  })()
+                : prev.settings;
+
+              return {
+                businessProfile: bizSnap.exists()
+                  ? (bizSnap.data() as BusinessProfile)
+                  : prev.businessProfile,
+                settings: nextSettings,
+                clients: clientsRows,
+                projects: projectsRows,
+                invoices: invoicesRows,
+                payments: paymentsRows,
+                transactions: transactionsRows,
+                notifications: notificationsRows,
+                activityLogs: activityRows,
+              };
+            });
+          } else if (authMode === 'sandbox') {
+            // Preserve latest in-memory mutations and flush safely to IndexedDB
+            await new Promise<void>((resolve) => window.setTimeout(resolve, showSkeleton ? 170 : 0));
+            if (token !== refreshTokenRef.current) return;
+            setDataset((prev) => {
+              void saveSandboxState(prev);
+              return { ...prev };
+            });
+          }
+        } catch (err) {
+          console.warn('Workspace refresh failed:', err);
+        } finally {
+          if (token === refreshTokenRef.current && showSkeleton) {
+            setRefreshingDashboard(false);
+          }
+          refreshInFlightRef.current = null;
+        }
+      })();
+
+      refreshInFlightRef.current = run;
+      return run;
+    },
+    [authMode, firebaseUser]
+  );
+
+  // --- AUTH ACTIONS ---
+  const signInWithGoogle = useCallback(async () => {
+    const cred = await signInWithPopup(auth, googleProvider);
+    await ensureFirebaseUserBootstrap(cred.user);
+    setAuthMode('firebase');
+    pushToast({ title: 'Signed in with Google', description: cred.user.email || undefined, variant: 'success' });
+  }, [ensureFirebaseUserBootstrap, pushToast]);
+
+  const signInWithEmail = useCallback(
+    async (email: string, password: string) => {
+      const cred = await signInWithEmailAndPassword(auth, email, password);
+      if (!cred.user.emailVerified) {
+        await sendEmailVerification(cred.user);
+        pushToast({
+          title: 'Email verification required',
+          description: 'A verification link has been sent to your email address. Verify before writing data.',
+          variant: 'warning',
+        });
+      } else {
+        await ensureFirebaseUserBootstrap(cred.user);
+        pushToast({ title: 'Welcome back', description: cred.user.email || undefined, variant: 'success' });
+      }
+      setAuthMode('firebase');
+    },
+    [ensureFirebaseUserBootstrap, pushToast]
+  );
+
+  const signUpWithEmail = useCallback(
+    async (name: string, email: string, password: string) => {
+      const cred = await createUserWithEmailAndPassword(auth, email, password);
+      await updateProfile(cred.user, { displayName: name });
+      await sendEmailVerification(cred.user);
+      setAuthMode('firebase');
+      pushToast({
+        title: 'Account created',
+        description: 'Verification email sent. Please verify your email to unlock cloud writes.',
+        variant: 'info',
+      });
+    },
+    [pushToast]
+  );
+
+  const sendPasswordReset = useCallback(
+    async (email: string) => {
+      await sendPasswordResetEmail(auth, email);
+      pushToast({ title: 'Reset link sent', description: `Check ${email} for instructions.`, variant: 'success' });
+    },
+    [pushToast]
+  );
+
+  const changePassword = useCallback(
+    async (newPassword: string) => {
+      if (!auth.currentUser) throw new Error('Password changes require an authenticated account.');
+      await updatePassword(auth.currentUser, newPassword);
+      pushToast({ title: 'Password updated', variant: 'success' });
+    },
+    [pushToast]
+  );
+
+  const logout = useCallback(async () => {
+    if (authMode === 'firebase') {
+      await signOut(auth);
+    }
+    try {
+      window.localStorage.removeItem('invogen_sandbox_active');
+    } catch {
+      // Ignore storage restriction
+    }
+    setAuthMode('guest');
+    pushToast({ title: 'Signed out', variant: 'info' });
+  }, [authMode, pushToast]);
+
+  const deleteAccount = useCallback(async () => {
+    if (authMode === 'sandbox') {
+      await clearSandboxState();
+      try {
+        window.localStorage.removeItem('invogen_sandbox_active');
+      } catch {
+        // Ignore storage restriction
+      }
+      setDataset(createSeedWorkspace('sandbox_user'));
+      setAuthMode('guest');
+      pushToast({ title: 'Sandbox workspace cleared', variant: 'info' });
+      return;
+    }
+    if (auth.currentUser) {
+      const uid = auth.currentUser.uid;
+      await deleteDoc(doc(db, 'users', uid));
+      await deleteDoc(doc(db, 'business_profiles', uid));
+      await deleteDoc(doc(db, 'application_settings', uid));
+      await deleteUser(auth.currentUser);
+      setAuthMode('guest');
+      pushToast({ title: 'Account deleted', variant: 'info' });
+    }
+  }, [authMode, pushToast]);
+
+  const resetSandboxData = useCallback(async () => {
+    const fresh = createSeedWorkspace('sandbox_user');
+    persistSandbox(fresh);
+    pushToast({ title: 'Sandbox workspace reset to defaults', variant: 'info' });
+  }, [persistSandbox, pushToast]);
+
+  const loadSampleDataIntoFirebase = useCallback(async () => {
+    if (authMode !== 'firebase' || !firebaseUser) return;
+    if (!firebaseUser.emailVerified) {
+      pushToast({ title: 'Verify your email first', variant: 'warning' });
+      return;
+    }
+    const uid = firebaseUser.uid;
+    const seed = createSeedWorkspace(uid);
+    const batch = writeBatch(db);
+
+    batch.set(doc(db, 'business_profiles', uid), {
+      ...cleanObj(seed.businessProfile as unknown as Record<string, unknown>),
+      ownerId: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'application_settings', uid), {
+      ...cleanObj(seed.settings as unknown as Record<string, unknown>),
+      ownerId: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    for (const c of seed.clients) {
+      batch.set(doc(db, 'clients', c.id), {
+        ownerId: uid,
+        name: c.name,
+        company: c.company || '',
+        email: c.email || '',
+        phone: c.phone || '',
+        billingAddress: c.billingAddress || '',
+        country: c.country || '',
+        taxNumber: c.taxNumber || '',
+        notes: c.notes || '',
+        archived: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    for (const p of seed.projects) {
+      batch.set(doc(db, 'projects', p.id), {
+        ownerId: uid,
+        clientId: p.clientId,
+        clientName: p.clientName || '',
+        name: p.name,
+        description: p.description || '',
+        category: p.category || '',
+        amount: p.amount,
+        currency: p.currency,
+        status: p.status,
+        startDate: p.startDate || '',
+        deadline: p.deadline || '',
+        deliveryDate: p.deliveryDate || '',
+        paymentTerms: p.paymentTerms || '',
+        notes: p.notes || '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    for (const inv of seed.invoices) {
+      const { items, id, ...header } = inv;
+      batch.set(doc(db, 'invoices', id), {
+        ...cleanObj(header as unknown as Record<string, unknown>),
+        ownerId: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      for (const item of items ?? []) {
+        batch.set(doc(db, 'invoices', id, 'items', item.id), {
+          ownerId: uid,
+          invoiceId: id,
+          sortOrder: item.sortOrder,
+          description: item.description,
+          quantity: item.quantity,
+          unit: item.unit || '',
+          unitPrice: item.unitPrice,
+          discountType: item.discountType || 'fixed',
+          discountValue: item.discountValue || 0,
+          taxRate: item.taxRate || 0,
+          lineTotal: item.lineTotal,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+    for (const pay of seed.payments) {
+      const { id, ...rest } = pay;
+      batch.set(doc(db, 'payments', id), {
+        ...cleanObj(rest as unknown as Record<string, unknown>),
+        ownerId: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    for (const tx of seed.transactions) {
+      const { id, ...rest } = tx;
+      batch.set(doc(db, 'transactions', id), {
+        ...cleanObj(rest as unknown as Record<string, unknown>),
+        ownerId: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    try {
+      await batch.commit();
+      pushToast({ title: 'Sample studio data loaded into Firestore', variant: 'success' });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'batch_seed');
+    }
+  }, [authMode, firebaseUser, pushToast]);
+
+  // --- BUSINESS & SETTINGS ---
+  const updateBusinessProfile = useCallback(
+    async (patch: Partial<BusinessProfile>) => {
+      if (authMode === 'firebase' && firebaseUser) {
+        const ref = doc(db, 'business_profiles', firebaseUser.uid);
+        try {
+          await updateDoc(ref, { ...cleanObj(patch as Record<string, unknown>), updatedAt: serverTimestamp() });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.UPDATE, `business_profiles/${firebaseUser.uid}`);
+        }
+      } else {
+        persistSandbox({
+          ...dataset,
+          businessProfile: { ...dataset.businessProfile, ...patch },
+        });
+      }
+      pushToast({ title: 'Business profile saved', variant: 'success' });
+    },
+    [authMode, firebaseUser, dataset, persistSandbox, pushToast]
+  );
+
+  const updateSettings = useCallback(
+    async (patch: Partial<ApplicationSettings>) => {
+      if (authMode === 'firebase' && firebaseUser) {
+        const ref = doc(db, 'application_settings', firebaseUser.uid);
+        try {
+          await updateDoc(ref, { ...cleanObj(patch as Record<string, unknown>), updatedAt: serverTimestamp() });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.UPDATE, `application_settings/${firebaseUser.uid}`);
+        }
+      } else {
+        persistSandbox({
+          ...dataset,
+          settings: { ...dataset.settings, ...patch },
+        });
+      }
+      pushToast({ title: 'Settings updated', variant: 'success' });
+    },
+    [authMode, firebaseUser, dataset, persistSandbox, pushToast]
+  );
+
+  const updateUserDisplayName = useCallback(
+    async (displayName: string) => {
+      if (authMode === 'firebase' && auth.currentUser) {
+        await updateProfile(auth.currentUser, { displayName });
+        await updateDoc(doc(db, 'users', auth.currentUser.uid), {
+          displayName,
+          updatedAt: serverTimestamp(),
+        });
+        pushToast({ title: 'Profile updated', variant: 'success' });
+      }
+    },
+    [authMode, pushToast]
+  );
+
+  // --- CLIENTS ---
+  const saveClient = useCallback(
+    async (input: Omit<Client, 'id' | 'ownerId'> & { id?: string }): Promise<Client> => {
+      const id = input.id || generateId('cli');
+      const isEdit = Boolean(input.id && dataset.clients.some((c) => c.id === input.id));
+      const payload: Client = {
+        id,
+        ownerId: activeOwnerId,
+        name: input.name.trim(),
+        company: input.company?.trim() || '',
+        email: input.email?.trim() || '',
+        phone: input.phone?.trim() || '',
+        billingAddress: input.billingAddress?.trim() || '',
+        country: input.country?.trim() || '',
+        taxNumber: input.taxNumber?.trim() || '',
+        notes: input.notes?.trim() || '',
+        archived: Boolean(input.archived),
+      };
+
+      if (authMode === 'firebase' && firebaseUser) {
+        const ref = doc(db, 'clients', id);
+        try {
+          if (isEdit) {
+            await updateDoc(ref, {
+              name: payload.name,
+              company: payload.company,
+              email: payload.email,
+              phone: payload.phone,
+              billingAddress: payload.billingAddress,
+              country: payload.country,
+              taxNumber: payload.taxNumber,
+              notes: payload.notes,
+              archived: payload.archived,
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            await setDoc(ref, {
+              ...payload,
+              ownerId: firebaseUser.uid,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+        } catch (err) {
+          handleFirestoreError(err, isEdit ? OperationType.UPDATE : OperationType.CREATE, `clients/${id}`);
+        }
+      } else {
+        const now = new Date().toISOString();
+        const nextClients = isEdit
+          ? dataset.clients.map((c) => (c.id === id ? { ...c, ...payload, updatedAt: now } : c))
+          : [{ ...payload, createdAt: now, updatedAt: now }, ...dataset.clients];
+        persistSandbox({ ...dataset, clients: nextClients });
+      }
+
+      await appendActivityLog({
+        action: isEdit ? 'CLIENT_UPDATED' : 'CLIENT_CREATED',
+        entityType: 'client',
+        entityId: id,
+        entityLabel: payload.company || payload.name,
+        summary: `${isEdit ? 'Updated' : 'Added'} client ${payload.company || payload.name}.`,
+      });
+      pushToast({ title: isEdit ? 'Client updated' : 'Client created', description: payload.company || payload.name, variant: 'success' });
+      return payload;
+    },
+    [authMode, firebaseUser, activeOwnerId, dataset, persistSandbox, appendActivityLog, pushToast]
+  );
+
+  const archiveClient = useCallback(
+    async (clientId: string, archived: boolean) => {
+      if (authMode === 'firebase' && firebaseUser) {
+        try {
+          await updateDoc(doc(db, 'clients', clientId), { archived, updatedAt: serverTimestamp() });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.UPDATE, `clients/${clientId}`);
+        }
+      } else {
+        persistSandbox({
+          ...dataset,
+          clients: dataset.clients.map((c) => (c.id === clientId ? { ...c, archived } : c)),
+        });
+      }
+      pushToast({ title: archived ? 'Client archived' : 'Client restored', variant: 'info' });
+    },
+    [authMode, firebaseUser, dataset, persistSandbox, pushToast]
+  );
+
+  const deleteClient = useCallback(
+    async (clientId: string) => {
+      const hasInvoices = mergedInvoices.some((i) => i.clientId === clientId);
+      const hasPayments = dataset.payments.some((p) => p.clientId === clientId);
+      const hasProjects = dataset.projects.some((p) => p.clientId === clientId);
+      if (hasInvoices || hasPayments || hasProjects) {
+        pushToast({
+          title: 'Cannot delete client with records',
+          description: 'Archive this client instead to preserve historical financial records.',
+          variant: 'error',
+        });
+        throw new Error('Client has existing financial or project records.');
+      }
+
+      if (authMode === 'firebase' && firebaseUser) {
+        try {
+          await deleteDoc(doc(db, 'clients', clientId));
+        } catch (err) {
+          handleFirestoreError(err, OperationType.DELETE, `clients/${clientId}`);
+        }
+      } else {
+        persistSandbox({
+          ...dataset,
+          clients: dataset.clients.filter((c) => c.id !== clientId),
+        });
+      }
+      pushToast({ title: 'Client deleted', variant: 'info' });
+    },
+    [authMode, firebaseUser, dataset, mergedInvoices, persistSandbox, pushToast]
+  );
+
+  // --- PROJECTS ---
+  const saveProject = useCallback(
+    async (input: Omit<Project, 'id' | 'ownerId'> & { id?: string }): Promise<Project> => {
+      const id = input.id || generateId('prj');
+      const isEdit = Boolean(input.id && dataset.projects.some((p) => p.id === input.id));
+      const client = dataset.clients.find((c) => c.id === input.clientId);
+      const payload: Project = {
+        id,
+        ownerId: activeOwnerId,
+        clientId: input.clientId,
+        clientName: input.clientName || client?.company || client?.name || '',
+        name: input.name.trim(),
+        description: input.description?.trim() || '',
+        category: input.category?.trim() || '',
+        amount: Math.max(0, Number(input.amount) || 0),
+        currency: input.currency,
+        status: input.status,
+        startDate: input.startDate || '',
+        deadline: input.deadline || '',
+        deliveryDate: input.deliveryDate || '',
+        paymentTerms: input.paymentTerms || '',
+        notes: input.notes || '',
+      };
+
+      if (authMode === 'firebase' && firebaseUser) {
+        const ref = doc(db, 'projects', id);
+        try {
+          if (isEdit) {
+            await updateDoc(ref, {
+              clientId: payload.clientId,
+              clientName: payload.clientName,
+              name: payload.name,
+              description: payload.description,
+              category: payload.category,
+              amount: payload.amount,
+              currency: payload.currency,
+              status: payload.status,
+              startDate: payload.startDate,
+              deadline: payload.deadline,
+              deliveryDate: payload.deliveryDate,
+              paymentTerms: payload.paymentTerms,
+              notes: payload.notes,
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            await setDoc(ref, {
+              ...payload,
+              ownerId: firebaseUser.uid,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+        } catch (err) {
+          handleFirestoreError(err, isEdit ? OperationType.UPDATE : OperationType.CREATE, `projects/${id}`);
+        }
+      } else {
+        const now = new Date().toISOString();
+        const nextProjects = isEdit
+          ? dataset.projects.map((p) => (p.id === id ? { ...p, ...payload, updatedAt: now } : p))
+          : [{ ...payload, createdAt: now, updatedAt: now }, ...dataset.projects];
+        persistSandbox({ ...dataset, projects: nextProjects });
+      }
+
+      await appendActivityLog({
+        action: isEdit ? 'PROJECT_UPDATED' : 'PROJECT_CREATED',
+        entityType: 'project',
+        entityId: id,
+        entityLabel: payload.name,
+        summary: `${isEdit ? 'Updated' : 'Created'} project "${payload.name}" (${payload.status}).`,
+      });
+      pushToast({ title: isEdit ? 'Project updated' : 'Project created', description: payload.name, variant: 'success' });
+      return payload;
+    },
+    [authMode, firebaseUser, activeOwnerId, dataset, persistSandbox, appendActivityLog, pushToast]
+  );
+
+  const updateProjectStatus = useCallback(
+    async (projectId: string, status: ProjectStatus) => {
+      const target = dataset.projects.find((p) => p.id === projectId);
+      const deliveryDate =
+        status === 'Completed' && !target?.deliveryDate
+          ? new Date().toISOString().slice(0, 10)
+          : target?.deliveryDate || '';
+
+      if (authMode === 'firebase' && firebaseUser) {
+        try {
+          await updateDoc(doc(db, 'projects', projectId), {
+            status,
+            deliveryDate,
+            updatedAt: serverTimestamp(),
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.UPDATE, `projects/${projectId}`);
+        }
+      } else {
+        persistSandbox({
+          ...dataset,
+          projects: dataset.projects.map((p) => (p.id === projectId ? { ...p, status, deliveryDate } : p)),
+        });
+      }
+
+      await appendActivityLog({
+        action: 'PROJECT_STATUS',
+        entityType: 'project',
+        entityId: projectId,
+        entityLabel: target?.name || projectId,
+        summary: `Moved project "${target?.name || projectId}" to ${status}.`,
+      });
+      pushToast({ title: `Project marked ${status}`, variant: 'success' });
+    },
+    [authMode, firebaseUser, dataset, persistSandbox, appendActivityLog, pushToast]
+  );
+
+  const deleteProject = useCallback(
+    async (projectId: string) => {
+      if (authMode === 'firebase' && firebaseUser) {
+        try {
+          await deleteDoc(doc(db, 'projects', projectId));
+        } catch (err) {
+          handleFirestoreError(err, OperationType.DELETE, `projects/${projectId}`);
+        }
+      } else {
+        persistSandbox({
+          ...dataset,
+          projects: dataset.projects.filter((p) => p.id !== projectId),
+        });
+      }
+      pushToast({ title: 'Project deleted', variant: 'info' });
+    },
+    [authMode, firebaseUser, dataset, persistSandbox, pushToast]
+  );
+
+  // --- INVOICES ---
+  const saveInvoice = useCallback(
+    async (
+      input: Omit<Invoice, 'id' | 'ownerId'> & { id?: string },
+      rawItems: Omit<InvoiceItem, 'ownerId' | 'invoiceId'>[]
+    ): Promise<Invoice> => {
+      const id = input.id || generateId('inv');
+      const isEdit = Boolean(input.id && mergedInvoices.some((i) => i.id === input.id));
+
+      // Enforce unique invoiceNumber per business
+      const duplicateNum = mergedInvoices.some(
+        (i) => i.id !== id && i.invoiceNumber.trim().toLowerCase() === input.invoiceNumber.trim().toLowerCase()
+      );
+      if (duplicateNum) {
+        pushToast({
+          title: 'Duplicate invoice number',
+          description: `Invoice number ${input.invoiceNumber} already exists.`,
+          variant: 'error',
+        });
+        throw new Error(`Duplicate invoice number: ${input.invoiceNumber}`);
+      }
+
+      const taxEnabled = isInvoiceTaxEnabled(input);
+      const effectiveInvoiceTaxRate = taxEnabled ? input.invoiceTaxRate : 0;
+
+      const normalizedItems: InvoiceItem[] = normalizeItemsWithTotals(
+        rawItems.map((it, idx) => ({
+          ...it,
+          id: it.id || generateId('item'),
+          ownerId: activeOwnerId,
+          invoiceId: id,
+          sortOrder: idx,
+          taxRate: taxEnabled ? it.taxRate : 0,
+        })),
+        input.currency,
+        effectiveInvoiceTaxRate,
+        input.taxMode,
+        taxEnabled
+      );
+
+      const totals = calculateInvoiceTotals({
+        items: normalizedItems,
+        currency: input.currency,
+        taxEnabled,
+        taxMode: input.taxMode,
+        discountType: input.discountType,
+        discountValue: input.discountValue,
+        invoiceTaxRate: effectiveInvoiceTaxRate,
+        additionalCharges: input.additionalCharges,
+        amountPaid: input.amountPaid,
+      });
+
+      const computedStatus = computeInvoiceStatus({
+        currentStatus: input.status,
+        grandTotal: totals.grandTotal,
+        amountPaid: totals.amountPaid,
+        dueDate: input.dueDate,
+        currency: input.currency,
+      });
+
+      const cleanedTheme = cleanColorThemeForStorage(input.colorTheme);
+
+      const invoiceRecord: Invoice = {
+        ...input,
+        id,
+        ownerId: activeOwnerId,
+        taxEnabled,
+        taxLabel: taxEnabled ? (input.taxLabel || 'Tax') : '',
+        invoiceTaxRate: effectiveInvoiceTaxRate,
+        accentColor: cleanedTheme?.primary || input.accentColor || '',
+        ...(cleanedTheme ? { colorTheme: cleanedTheme } : {}),
+        customFields: (input.customFields || []).filter((cf) => cf.label.trim() || cf.value.trim()),
+        status: computedStatus,
+        subtotal: totals.subtotal,
+        totalDiscounts: totals.totalDiscounts,
+        totalTaxes: totals.totalTaxes,
+        grandTotal: totals.grandTotal,
+        amountPaid: totals.amountPaid,
+        outstandingBalance: totals.outstandingBalance,
+        items: normalizedItems,
+      };
+
+      if (authMode === 'firebase' && firebaseUser) {
+        const uid = firebaseUser.uid;
+        const batch = writeBatch(db);
+        const invRef = doc(db, 'invoices', id);
+        const { items: _ignored, id: _invId, createdAt: _c, updatedAt: _u, ...headerFields } = invoiceRecord;
+
+        if (isEdit) {
+          // Delete removed subcollection items
+          const existingSnap = await getDocs(collection(db, 'invoices', id, 'items'));
+          const keepIds = new Set(normalizedItems.map((it) => it.id));
+          existingSnap.docs.forEach((d) => {
+            if (!keepIds.has(d.id)) {
+              batch.delete(d.ref);
+            }
+          });
+          batch.update(invRef, {
+            ...cleanObj(headerFields as unknown as Record<string, unknown>),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          batch.set(invRef, {
+            ...cleanObj(headerFields as unknown as Record<string, unknown>),
+            ownerId: uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          // Advance auto-numbering counter
+          batch.update(doc(db, 'application_settings', uid), {
+            nextInvoiceNumber: dataset.settings.nextInvoiceNumber + 1,
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        for (const item of normalizedItems) {
+          const itemRef = doc(db, 'invoices', id, 'items', item.id);
+          const { id: _itId, createdAt: _ic, updatedAt: _iu, ...itemFields } = item;
+          batch.set(itemRef, {
+            ...cleanObj(itemFields as unknown as Record<string, unknown>),
+            ownerId: uid,
+            invoiceId: id,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        try {
+          await batch.commit();
+        } catch (err) {
+          handleFirestoreError(err, isEdit ? OperationType.UPDATE : OperationType.CREATE, `invoices/${id}`);
+        }
+      } else {
+        const now = new Date().toISOString();
+        const nextInvoices = isEdit
+          ? dataset.invoices.map((i) => (i.id === id ? { ...invoiceRecord, updatedAt: now } : i))
+          : [{ ...invoiceRecord, createdAt: now, updatedAt: now }, ...dataset.invoices];
+        const nextSettings = isEdit
+          ? dataset.settings
+          : { ...dataset.settings, nextInvoiceNumber: dataset.settings.nextInvoiceNumber + 1 };
+        persistSandbox({ ...dataset, invoices: nextInvoices, settings: nextSettings });
+      }
+
+      await appendActivityLog({
+        action: isEdit ? 'INVOICE_UPDATED' : 'INVOICE_CREATED',
+        entityType: 'invoice',
+        entityId: id,
+        entityLabel: invoiceRecord.invoiceNumber,
+        summary: `${isEdit ? 'Updated' : 'Created'} invoice ${invoiceRecord.invoiceNumber} (${invoiceRecord.status}).`,
+      });
+      pushToast({
+        title: isEdit ? 'Invoice updated' : 'Invoice saved',
+        description: `${invoiceRecord.invoiceNumber} · ${invoiceRecord.status}`,
+        variant: 'success',
+      });
+      return invoiceRecord;
+    },
+    [authMode, firebaseUser, activeOwnerId, dataset, mergedInvoices, persistSandbox, appendActivityLog, pushToast]
+  );
+
+  const updateInvoiceStatus = useCallback(
+    async (invoiceId: string, status: InvoiceStatus) => {
+      const target = mergedInvoices.find((i) => i.id === invoiceId);
+      if (!target) return;
+      if (target.status === 'Cancelled') {
+        pushToast({ title: 'Cancelled invoices cannot be reopened', variant: 'error' });
+        return;
+      }
+
+      if (authMode === 'firebase' && firebaseUser) {
+        try {
+          await updateDoc(doc(db, 'invoices', invoiceId), { status, updatedAt: serverTimestamp() });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.UPDATE, `invoices/${invoiceId}`);
+        }
+      } else {
+        persistSandbox({
+          ...dataset,
+          invoices: dataset.invoices.map((i) => (i.id === invoiceId ? { ...i, status } : i)),
+        });
+      }
+      await appendActivityLog({
+        action: 'INVOICE_STATUS',
+        entityType: 'invoice',
+        entityId: invoiceId,
+        entityLabel: target.invoiceNumber,
+        summary: `Changed ${target.invoiceNumber} status to ${status}.`,
+      });
+      pushToast({ title: `Invoice marked ${status}`, variant: 'success' });
+    },
+    [authMode, firebaseUser, mergedInvoices, dataset, persistSandbox, appendActivityLog, pushToast]
+  );
+
+  const updateInvoiceAppearance = useCallback(
+    async (
+      invoiceId: string,
+      patch: { templateId?: InvoiceTemplateId; accentColor?: string; colorTheme?: InvoiceColorTheme }
+    ) => {
+      const cleanedTheme = patch.colorTheme ? cleanColorThemeForStorage(patch.colorTheme) : undefined;
+      const nextPatch: Record<string, unknown> = {
+        ...(patch.templateId ? { templateId: patch.templateId } : {}),
+        ...(patch.accentColor !== undefined ? { accentColor: patch.accentColor } : {}),
+        ...(cleanedTheme ? { colorTheme: cleanedTheme, accentColor: cleanedTheme.primary } : {}),
+      };
+      if (authMode === 'firebase' && firebaseUser) {
+        try {
+          await updateDoc(doc(db, 'invoices', invoiceId), {
+            ...cleanObj(nextPatch),
+            updatedAt: serverTimestamp(),
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.UPDATE, `invoices/${invoiceId}`);
+        }
+      } else {
+        persistSandbox({
+          ...dataset,
+          invoices: dataset.invoices.map((i) =>
+            i.id === invoiceId
+              ? {
+                  ...i,
+                  ...(patch.templateId ? { templateId: patch.templateId } : {}),
+                  ...(patch.accentColor !== undefined ? { accentColor: patch.accentColor } : {}),
+                  ...(cleanedTheme ? { colorTheme: cleanedTheme, accentColor: cleanedTheme.primary } : {}),
+                }
+              : i
+          ),
+        });
+      }
+      pushToast({ title: 'Invoice appearance updated', variant: 'info' });
+    },
+    [authMode, firebaseUser, dataset, persistSandbox, pushToast]
+  );
+
+  const updateInvoiceTemplate = useCallback(
+    async (invoiceId: string, templateId: InvoiceTemplateId) => {
+      await updateInvoiceAppearance(invoiceId, { templateId });
+    },
+    [updateInvoiceAppearance]
+  );
+
+  const duplicateInvoice = useCallback(
+    async (invoiceId: string): Promise<Invoice | null> => {
+      const src = mergedInvoices.find((i) => i.id === invoiceId);
+      if (!src) return null;
+      const nextNum = computeNextInvoiceNumber(dataset.settings.invoicePrefix, dataset.settings.nextInvoiceNumber);
+      const today = new Date().toISOString().slice(0, 10);
+      const due = new Date(Date.now() + 15 * 86400000).toISOString().slice(0, 10);
+
+      const copy = await saveInvoice(
+        {
+          ...src,
+          id: undefined,
+          invoiceNumber: nextNum,
+          status: 'Draft',
+          issueDate: today,
+          dueDate: due,
+          amountPaid: 0,
+          outstandingBalance: src.grandTotal,
+        },
+        (src.items ?? []).map((it) => ({ ...it, id: generateId('item') }))
+      );
+      return copy;
+    },
+    [mergedInvoices, dataset.settings, saveInvoice]
+  );
+
+  const deleteDraftInvoice = useCallback(
+    async (invoiceId: string) => {
+      const target = mergedInvoices.find((i) => i.id === invoiceId);
+      if (!target) return;
+      if (target.status !== 'Draft') {
+        pushToast({ title: 'Only Draft invoices can be deleted', description: 'Cancel issued invoices instead.', variant: 'error' });
+        return;
+      }
+
+      if (authMode === 'firebase' && firebaseUser) {
+        try {
+          const itemsSnap = await getDocs(collection(db, 'invoices', invoiceId, 'items'));
+          const batch = writeBatch(db);
+          itemsSnap.docs.forEach((d) => batch.delete(d.ref));
+          batch.delete(doc(db, 'invoices', invoiceId));
+          await batch.commit();
+        } catch (err) {
+          handleFirestoreError(err, OperationType.DELETE, `invoices/${invoiceId}`);
+        }
+      } else {
+        persistSandbox({
+          ...dataset,
+          invoices: dataset.invoices.filter((i) => i.id !== invoiceId),
+        });
+      }
+      pushToast({ title: `Draft ${target.invoiceNumber} deleted`, variant: 'info' });
+    },
+    [authMode, firebaseUser, mergedInvoices, dataset, persistSandbox, pushToast]
+  );
+
+  // --- PAYMENTS & TRANSACTIONS ---
+  const recordPayment = useCallback(
+    async (input: Omit<Payment, 'id' | 'ownerId'>) => {
+      const amount = Number(input.amount);
+      if (!Number.isFinite(amount) || amount <= 0) {
+        pushToast({ title: 'Invalid payment amount', variant: 'error' });
+        throw new Error('Payment amount must be greater than zero.');
+      }
+
+      const invoice = mergedInvoices.find((i) => i.id === input.invoiceId);
+      if (!invoice) throw new Error('Invoice not found.');
+      if (invoice.status === 'Cancelled' || invoice.status === 'Draft') {
+        pushToast({ title: `Cannot record payment on ${invoice.status} invoice`, variant: 'error' });
+        throw new Error(`Cannot record payment on ${invoice.status} invoice.`);
+      }
+      if (amount > invoice.outstandingBalance + 0.009) {
+        pushToast({
+          title: 'Payment exceeds balance due',
+          description: `Maximum collectible amount is ${invoice.outstandingBalance}.`,
+          variant: 'error',
+        });
+        throw new Error('Payment exceeds outstanding balance.');
+      }
+
+      // Duplicate payment guard on non-empty referenceNumber
+      if (input.referenceNumber?.trim()) {
+        const dupRef = dataset.payments.some(
+          (p) =>
+            p.invoiceId === input.invoiceId &&
+            p.referenceNumber?.trim().toLowerCase() === input.referenceNumber?.trim().toLowerCase()
+        );
+        if (dupRef) {
+          pushToast({ title: 'Duplicate payment reference detected', variant: 'error' });
+          throw new Error('Duplicate payment reference for this invoice.');
+        }
+      }
+
+      const paymentId = generateId('pay');
+      const txId = generateId('tx');
+
+      if (authMode === 'firebase' && firebaseUser) {
+        const uid = firebaseUser.uid;
+        try {
+          await runTransaction(db, async (trx) => {
+            const invRef = doc(db, 'invoices', invoice.id);
+            const invSnap = await trx.get(invRef);
+            if (!invSnap.exists()) throw new Error('Invoice does not exist.');
+            const invData = invSnap.data() as Invoice;
+            const newPaid = roundCurrency((invData.amountPaid || 0) + amount, invData.currency);
+            const newOutstanding = roundCurrency(Math.max(0, invData.grandTotal - newPaid), invData.currency);
+            const newStatus = computeInvoiceStatus({
+              currentStatus: invData.status === 'Draft' ? 'Sent' : invData.status,
+              grandTotal: invData.grandTotal,
+              amountPaid: newPaid,
+              dueDate: invData.dueDate,
+              currency: invData.currency,
+            });
+
+            trx.set(doc(db, 'payments', paymentId), {
+              ownerId: uid,
+              invoiceId: invoice.id,
+              invoiceNumber: invoice.invoiceNumber,
+              clientId: invoice.clientId,
+              clientName: input.clientName || invoice.clientSnapshot.company || invoice.clientSnapshot.name,
+              amount: roundCurrency(amount, invoice.currency),
+              currency: invoice.currency,
+              paymentDate: input.paymentDate,
+              method: input.method,
+              referenceNumber: input.referenceNumber || '',
+              notes: input.notes || '',
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+
+            trx.set(doc(db, 'transactions', txId), {
+              ownerId: uid,
+              date: input.paymentDate,
+              description: `Payment for ${invoice.invoiceNumber} (${input.clientName || invoice.clientSnapshot.name})`,
+              clientId: invoice.clientId,
+              clientName: input.clientName || invoice.clientSnapshot.company || invoice.clientSnapshot.name,
+              invoiceId: invoice.id,
+              invoiceNumber: invoice.invoiceNumber,
+              paymentId,
+              type: 'Income',
+              amount: roundCurrency(amount, invoice.currency),
+              currency: invoice.currency,
+              method: input.method,
+              notes: input.referenceNumber || input.notes || '',
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+
+            trx.update(invRef, {
+              amountPaid: newPaid,
+              outstandingBalance: newOutstanding,
+              status: newStatus,
+              updatedAt: serverTimestamp(),
+            });
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, `payments/${paymentId}`);
+        }
+      } else {
+        const newPaid = roundCurrency(invoice.amountPaid + amount, invoice.currency);
+        const newOutstanding = roundCurrency(Math.max(0, invoice.grandTotal - newPaid), invoice.currency);
+        const newStatus = computeInvoiceStatus({
+          currentStatus: invoice.status,
+          grandTotal: invoice.grandTotal,
+          amountPaid: newPaid,
+          dueDate: invoice.dueDate,
+          currency: invoice.currency,
+        });
+
+        const newPayment: Payment = {
+          id: paymentId,
+          ownerId: activeOwnerId,
+          invoiceId: invoice.id,
+          invoiceNumber: invoice.invoiceNumber,
+          clientId: invoice.clientId,
+          clientName: input.clientName || invoice.clientSnapshot.company || invoice.clientSnapshot.name,
+          amount: roundCurrency(amount, invoice.currency),
+          currency: invoice.currency,
+          paymentDate: input.paymentDate,
+          method: input.method,
+          referenceNumber: input.referenceNumber || '',
+          notes: input.notes || '',
+          createdAt: new Date().toISOString(),
+        };
+
+        const newTx: Transaction = {
+          id: txId,
+          ownerId: activeOwnerId,
+          date: input.paymentDate,
+          description: `Payment for ${invoice.invoiceNumber} (${newPayment.clientName})`,
+          clientId: invoice.clientId,
+          clientName: newPayment.clientName,
+          invoiceId: invoice.id,
+          invoiceNumber: invoice.invoiceNumber,
+          paymentId,
+          type: 'Income',
+          amount: newPayment.amount,
+          currency: invoice.currency,
+          method: input.method,
+          notes: input.referenceNumber || input.notes || '',
+          createdAt: new Date().toISOString(),
+        };
+
+        persistSandbox({
+          ...dataset,
+          payments: [newPayment, ...dataset.payments],
+          transactions: [newTx, ...dataset.transactions],
+          invoices: dataset.invoices.map((i) =>
+            i.id === invoice.id
+              ? { ...i, amountPaid: newPaid, outstandingBalance: newOutstanding, status: newStatus }
+              : i
+          ),
+        });
+      }
+
+      await appendActivityLog({
+        action: 'PAYMENT_RECORDED',
+        entityType: 'payment',
+        entityId: paymentId,
+        entityLabel: invoice.invoiceNumber,
+        summary: `Recorded payment of ${amount} ${invoice.currency} on ${invoice.invoiceNumber}.`,
+      });
+      pushToast({ title: 'Payment recorded', description: `${invoice.invoiceNumber} updated.`, variant: 'success' });
+    },
+    [authMode, firebaseUser, activeOwnerId, dataset, mergedInvoices, persistSandbox, appendActivityLog, pushToast]
+  );
+
+  const editPayment = useCallback(
+    async (
+      paymentId: string,
+      patch: Partial<Pick<Payment, 'amount' | 'paymentDate' | 'method' | 'referenceNumber' | 'notes'>>
+    ) => {
+      const existingPay = dataset.payments.find((p) => p.id === paymentId);
+      if (!existingPay) return;
+      const invoice = mergedInvoices.find((i) => i.id === existingPay.invoiceId);
+      if (!invoice) return;
+
+      const updatedAmount = patch.amount !== undefined ? Number(patch.amount) : existingPay.amount;
+      if (!Number.isFinite(updatedAmount) || updatedAmount <= 0) {
+        pushToast({ title: 'Amount must be greater than zero', variant: 'error' });
+        return;
+      }
+
+      const otherPaid = roundCurrency(
+        dataset.payments
+          .filter((p) => p.invoiceId === invoice.id && p.id !== paymentId)
+          .reduce((acc, p) => acc + p.amount, 0),
+        invoice.currency
+      );
+      const newPaid = roundCurrency(otherPaid + updatedAmount, invoice.currency);
+      if (newPaid > invoice.grandTotal + 0.009) {
+        pushToast({ title: 'Total payments cannot exceed invoice total', variant: 'error' });
+        return;
+      }
+
+      const newOutstanding = roundCurrency(Math.max(0, invoice.grandTotal - newPaid), invoice.currency);
+      const newStatus = computeInvoiceStatus({
+        currentStatus: 'Sent',
+        grandTotal: invoice.grandTotal,
+        amountPaid: newPaid,
+        dueDate: invoice.dueDate,
+        currency: invoice.currency,
+      });
+
+      if (authMode === 'firebase' && firebaseUser) {
+        try {
+          const batch = writeBatch(db);
+          batch.update(doc(db, 'payments', paymentId), {
+            ...cleanObj(patch as Record<string, unknown>),
+            amount: updatedAmount,
+            updatedAt: serverTimestamp(),
+          });
+          batch.update(doc(db, 'invoices', invoice.id), {
+            amountPaid: newPaid,
+            outstandingBalance: newOutstanding,
+            status: newStatus,
+            updatedAt: serverTimestamp(),
+          });
+          const linkedTx = dataset.transactions.find((t) => t.paymentId === paymentId);
+          if (linkedTx) {
+            batch.update(doc(db, 'transactions', linkedTx.id), {
+              amount: updatedAmount,
+              date: patch.paymentDate || linkedTx.date,
+              method: patch.method || linkedTx.method,
+              updatedAt: serverTimestamp(),
+            });
+          }
+          await batch.commit();
+        } catch (err) {
+          handleFirestoreError(err, OperationType.UPDATE, `payments/${paymentId}`);
+        }
+      } else {
+        persistSandbox({
+          ...dataset,
+          payments: dataset.payments.map((p) =>
+            p.id === paymentId ? { ...p, ...patch, amount: updatedAmount } : p
+          ),
+          transactions: dataset.transactions.map((t) =>
+            t.paymentId === paymentId
+              ? {
+                  ...t,
+                  amount: updatedAmount,
+                  date: patch.paymentDate || t.date,
+                  method: patch.method || t.method,
+                }
+              : t
+          ),
+          invoices: dataset.invoices.map((i) =>
+            i.id === invoice.id
+              ? { ...i, amountPaid: newPaid, outstandingBalance: newOutstanding, status: newStatus }
+              : i
+          ),
+        });
+      }
+      pushToast({ title: 'Payment updated', variant: 'success' });
+    },
+    [authMode, firebaseUser, dataset, mergedInvoices, persistSandbox, pushToast]
+  );
+
+  const saveTransaction = useCallback(
+    async (input: Omit<Transaction, 'id' | 'ownerId'> & { id?: string }) => {
+      const id = input.id || generateId('tx');
+      const isEdit = Boolean(input.id && dataset.transactions.some((t) => t.id === input.id));
+      const payload: Transaction = {
+        ...input,
+        id,
+        ownerId: activeOwnerId,
+        amount: roundCurrency(Number(input.amount) || 0, input.currency),
+      };
+
+      if (authMode === 'firebase' && firebaseUser) {
+        try {
+          if (isEdit) {
+            await updateDoc(doc(db, 'transactions', id), {
+              date: payload.date,
+              description: payload.description,
+              type: payload.type,
+              amount: payload.amount,
+              currency: payload.currency,
+              method: payload.method,
+              notes: payload.notes || '',
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            const { id: _id, ...rest } = payload;
+            await setDoc(doc(db, 'transactions', id), {
+              ...cleanObj(rest as unknown as Record<string, unknown>),
+              ownerId: firebaseUser.uid,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+        } catch (err) {
+          handleFirestoreError(err, isEdit ? OperationType.UPDATE : OperationType.CREATE, `transactions/${id}`);
+        }
+      } else {
+        const nextTx = isEdit
+          ? dataset.transactions.map((t) => (t.id === id ? payload : t))
+          : [{ ...payload, createdAt: new Date().toISOString() }, ...dataset.transactions];
+        persistSandbox({ ...dataset, transactions: nextTx });
+      }
+      pushToast({ title: isEdit ? 'Transaction updated' : 'Transaction added', variant: 'success' });
+    },
+    [authMode, firebaseUser, activeOwnerId, dataset, persistSandbox, pushToast]
+  );
+
+  const deleteTransaction = useCallback(
+    async (txId: string) => {
+      const target = dataset.transactions.find((t) => t.id === txId);
+      if (target?.paymentId) {
+        pushToast({
+          title: 'Linked payment transaction',
+          description: 'Edit the payment record instead to keep invoice balances synchronized.',
+          variant: 'warning',
+        });
+        return;
+      }
+      if (authMode === 'firebase' && firebaseUser) {
+        try {
+          await deleteDoc(doc(db, 'transactions', txId));
+        } catch (err) {
+          handleFirestoreError(err, OperationType.DELETE, `transactions/${txId}`);
+        }
+      } else {
+        persistSandbox({
+          ...dataset,
+          transactions: dataset.transactions.filter((t) => t.id !== txId),
+        });
+      }
+      pushToast({ title: 'Transaction removed', variant: 'info' });
+    },
+    [authMode, firebaseUser, dataset, persistSandbox, pushToast]
+  );
+
+  // --- NOTIFICATIONS ---
+  const markNotificationRead = useCallback(
+    async (id: string) => {
+      if (authMode === 'firebase' && firebaseUser) {
+        try {
+          await updateDoc(doc(db, 'notifications', id), { read: true });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.UPDATE, `notifications/${id}`);
+        }
+      } else {
+        persistSandbox({
+          ...dataset,
+          notifications: dataset.notifications.map((n) => (n.id === id ? { ...n, read: true } : n)),
+        });
+      }
+    },
+    [authMode, firebaseUser, dataset, persistSandbox]
+  );
+
+  const markAllNotificationsRead = useCallback(async () => {
+    if (authMode === 'firebase' && firebaseUser) {
+      const batch = writeBatch(db);
+      dataset.notifications.filter((n) => !n.read).forEach((n) => {
+        batch.update(doc(db, 'notifications', n.id), { read: true });
+      });
+      await batch.commit();
+    } else {
+      persistSandbox({
+        ...dataset,
+        notifications: dataset.notifications.map((n) => ({ ...n, read: true })),
+      });
+    }
+  }, [authMode, firebaseUser, dataset, persistSandbox]);
+
+  const activeUserName =
+    authMode === 'firebase'
+      ? firebaseUser?.displayName || firebaseUser?.email?.split('@')[0] || 'Account'
+      : dataset.businessProfile.businessName || 'Aarav Mehta Studio';
+  const activeUserEmail =
+    authMode === 'firebase' ? firebaseUser?.email || '' : dataset.businessProfile.email || 'billing@aaravstudio.in';
+  const activeUserPhoto =
+    authMode === 'firebase' && firebaseUser?.photoURL ? firebaseUser.photoURL : '';
+
+  return (
+    <AppDataContext.Provider
+      value={{
+        authMode,
+        authReady,
+        loadingData,
+        refreshingDashboard,
+        refreshWorkspaceData,
+        firebaseUser,
+        activeUserName,
+        activeUserEmail,
+        activeUserPhoto,
+        businessProfile: dataset.businessProfile,
+        settings: dataset.settings,
+        clients: dataset.clients,
+        projects: dataset.projects,
+        invoices: mergedInvoices,
+        payments: dataset.payments,
+        transactions: dataset.transactions,
+        notifications: dataset.notifications,
+        activityLogs: dataset.activityLogs,
+        toasts,
+        dismissToast,
+        pushToast,
+        signInWithGoogle,
+        signInWithEmail,
+        signUpWithEmail,
+        sendPasswordReset,
+        changePassword,
+        enterSandboxMode,
+        resetSandboxData,
+        loadSampleDataIntoFirebase,
+        logout,
+        deleteAccount,
+        updateBusinessProfile,
+        updateSettings,
+        updateUserDisplayName,
+        saveClient,
+        archiveClient,
+        deleteClient,
+        saveProject,
+        updateProjectStatus,
+        deleteProject,
+        saveInvoice,
+        updateInvoiceStatus,
+        updateInvoiceTemplate,
+        updateInvoiceAppearance,
+        duplicateInvoice,
+        deleteDraftInvoice,
+        recordPayment,
+        editPayment,
+        saveTransaction,
+        deleteTransaction,
+        markNotificationRead,
+        markAllNotificationsRead,
+      }}
+    >
+      {children}
+    </AppDataContext.Provider>
+  );
+};
+
+export function useAppData(): AppDataContextValue {
+  const ctx = useContext(AppDataContext);
+  if (!ctx) throw new Error('useAppData must be used within AppDataProvider');
+  return ctx;
+}

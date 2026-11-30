@@ -1,0 +1,1265 @@
+# INVO GEN — COMPLETE MASTER REFINEMENT & IMPLEMENTATION PROMPT
+
+Act as a senior full-stack developer, product designer, UI/UX engineer and software architect.
+
+Your task is to refine, complete and production-ready my existing application called **INVO GEN**.
+
+INVO GEN is a personal invoicing and small-business management application. I will primarily use it to manage my own freelance work, clients, projects, invoices and payments.
+
+This is NOT intended to be a complicated public SaaS platform.
+
+I want a beautiful, minimal, professional and genuinely functional application that I can use every day as my main business management software.
+
+IMPORTANT:
+- First inspect the entire existing project.
+- Understand its current architecture, components, database, routes and functionality.
+- Modify the existing project directly.
+- Do not rebuild everything from scratch.
+- Do not remove working functionality.
+- Do not replace working backend logic with frontend-only demonstrations.
+- Do not introduce fake data or nonfunctional buttons.
+- Preserve existing database records.
+- Do not unnecessarily change the existing technology stack.
+- Fix existing problems where necessary.
+
+The following requirements represent the complete desired direction for INVO GEN.
+
+# 1. OVERALL PRODUCT DESIGN AND VISUAL IDENTITY
+
+I want INVO GEN to look like a premium productivity application.
+
+Design inspiration:
+- Notion: simplicity and clean layouts.
+- Linear: typography and visual hierarchy.
+- Stripe: financial information clarity.
+
+Do not copy their branding or exact interfaces.
+
+The design should feel:
+- Minimal.
+- Elegant.
+- Modern.
+- Professional.
+- Calm.
+- Structured.
+- Easy to understand.
+- Comfortable for long working sessions.
+
+Avoid the typical AI-generated SaaS appearance.
+
+DO NOT USE:
+- Excessive colourful cards.
+- Bright gradients.
+- Random decorative graphics.
+- Stock photography.
+- AI-generated illustrations.
+- Unnecessary background images.
+- Oversized icons.
+- Excessive rounded cards.
+- Unnecessary animations.
+- Excessive shadows.
+- Huge welcome banners.
+- Marketing-style dashboard sections.
+
+Use typography, spacing, subtle borders, dividers, tables and small icons to create visual hierarchy.
+
+Remove unnecessary images already present in the application.
+
+If decorative elements are genuinely useful, use occasional small, tasteful 3D PNG elements or subtle custom UI decorations. These must never interfere with the actual working interface.
+
+Keep the interface functional first and decorative second.
+
+# 2. TYPOGRAPHY — INTER AS THE MAIN FONT
+
+Use **Inter as the primary font across the entire application**.
+
+Apply it to:
+- Navigation.
+- Headings.
+- Body text.
+- Tables.
+- Buttons.
+- Forms.
+- Dashboard.
+- Modals.
+- Notifications.
+- Settings.
+- Homepage.
+
+Suggested typography:
+
+- Page title: 24–28px, semibold.
+- Section heading: 16–19px, semibold.
+- Body: 14px.
+- Secondary text: 12–13px.
+- Table text: 13–14px.
+- Buttons: 13–14px.
+
+Use font weights 400, 500 and 600 primarily.
+
+Avoid excessive bold text.
+
+Maintain consistent line heights, spacing and typography hierarchy.
+
+IMPORTANT:
+The four invoice templates have their own visual identities. Do not automatically replace their reference-based typography with Inter. Preserve their existing document design.
+
+# 3. LIGHT AND DARK THEMES
+
+<escape> </escape>**Light theme must be the default.**
+
+Make the default interface a slightly darker, sophisticated neutral light theme, not an excessively bright white interface.
+
+## Light theme palette
+
+- Main background: #F1F2F0
+- Sidebar: #E9EBE8
+- Main content: #F7F8F6
+- Cards: #FFFFFF
+- Secondary surfaces: #ECEFEC
+- Primary text: #252927
+- Secondary text: #747B76
+- Muted text: #969D97
+- Borders: #DDE1DC
+- Primary accent: #6B9FC0
+- Accent hover: #5787A7
+- Soft blue: #E7F0F6
+
+Use sky blue subtly for interactive elements, selected states and important actions.
+
+Do not make everything blue.
+
+## Dark theme palette
+
+- Main background: #191C1B
+- Sidebar: #202422
+- Cards: #252A28
+- Secondary surfaces: #2C3230
+- Primary text: #F0F2F0
+- Secondary text: #A6ADA8
+- Borders: #393F3C
+- Accent: #85B1CB
+
+## Theme behaviour
+
+- Light theme is the default for new users.
+- Dark theme remains available.
+- Users can switch themes from Settings.
+- Save the preference.
+- Maintain the preference after refresh and login.
+- Apply themes consistently across the entire application.
+
+Do not let the application theme affect invoice document colours.
+
+# 4. APPLICATION STRUCTURE AND NAVIGATION
+
+Create a clean, compact sidebar.
+
+Navigation:
+
+1. Overview
+2. Invoices
+3. Clients
+4. Projects
+5. Payments
+6. Transactions
+7. Reports
+8. Settings
+
+Use monochrome icons.
+
+Keep the sidebar:
+- Compact.
+- Collapsible.
+- Clearly structured.
+- Easy to navigate.
+
+Use a subtle active-page indicator.
+
+For mobile, use a responsive drawer or suitable compact navigation.
+
+Do not add unnecessary navigation items.
+
+# 5. HOMEPAGE / OVERVIEW — SIMPLE PERSONAL WORKSPACE
+
+This is one of the most important requirements.
+
+INVO GEN is mainly for my personal use. I do not want a typical SaaS homepage, marketing landing page or complicated productivity dashboard.
+
+I want ONE simple, vertically scrollable homepage with minimal information.
+
+Do not fill it with dozens of cards, charts, widgets and statistics.
+
+The homepage should let me quickly understand my business position and access my daily work.
+
+## Homepage structure
+
+### A. Simple header
+
+At the top show:
+- "Overview" or a small personalized greeting.
+- Current date.
+- One compact New Invoice action.
+
+No giant welcome banner.
+
+### B. Financial summary
+
+Show only four primary figures:
+
+- Received.
+- Outstanding.
+- Overdue.
+- Total Invoiced.
+
+Use a clean horizontal layout with readable figures and subtle dividers.
+
+Do not create four oversized colourful cards.
+
+### C. Recent invoices
+
+Display a compact table with:
+- Invoice number.
+- Client.
+- Date.
+- Amount.
+- Status.
+
+Show the latest five invoices initially.
+
+Include a simple View All link.
+
+### D. Active projects
+
+Show the latest four or five active projects.
+
+Display:
+- Project name.
+- Client.
+- Deadline.
+- Amount.
+- Status.
+
+### E. Recent payments
+
+Display:
+- Client.
+- Invoice reference.
+- Date.
+- Amount.
+
+### F. Recent activity
+
+Show a compact chronological activity list:
+- Invoice created.
+- Payment received.
+- Project completed.
+- Client added.
+- Invoice status changed.
+
+Keep all these sections on one continuous scrollable page.
+
+Do not add a separate marketing-style hero section.
+
+Do not add unnecessary charts, banners, illustrations or widgets.
+
+## Quick actions
+
+Keep quick actions accessible:
+
+- New Invoice.
+- Add Client.
+- New Project.
+- Record Payment.
+
+Use compact buttons or a small action menu.
+
+Every action must open the actual working workflow.
+
+# 6. DASHBOARD VISUAL AND FUNCTIONAL REFINEMENT
+
+Although the homepage should remain minimal, refine the financial overview and data presentation throughout the application.
+
+Prioritize:
+- Accurate figures.
+- Clear tables.
+- Useful filtering.
+- Good typography.
+- Readable financial summaries.
+- Consistent status indicators.
+
+Do not create a separate overloaded dashboard full of duplicate information.
+
+## Financial metrics
+
+Use actual database records for:
+
+- Total Revenue Received.
+- Outstanding Amount.
+- Overdue Amount.
+- Total Invoiced.
+- Total Payments.
+- Active Projects.
+- Completed Projects.
+- Total Clients.
+
+Revenue Received must represent actual recorded payments, not merely issued invoices.
+
+## Revenue analytics
+
+Provide useful analytics in the Reports section rather than overcrowding the homepage.
+
+Support:
+- Weekly.
+- Monthly.
+- Yearly.
+- Custom date ranges.
+
+Use a minimal sky-blue line or bar chart with neutral grid lines.
+
+Do not invent percentage growth or financial statistics.
+
+Keep mixed currencies separate unless valid exchange-rate conversion is implemented.
+
+## Invoice overview
+
+Provide invoice statistics:
+- Draft.
+- Sent.
+- Viewed.
+- Partially Paid.
+- Paid.
+- Overdue.
+- Cancelled.
+
+## Project overview
+
+Track:
+- Not Started.
+- In Progress.
+- Completed.
+- Sent.
+- Paid.
+- Pending.
+- Ghosted.
+- On Hold.
+- Cancelled.
+
+Project status must remain independent of invoice payment status.
+
+## Reports
+
+Include:
+- Revenue received.
+- Outstanding payments.
+- Overdue payments.
+- Invoice statistics.
+- Project statistics.
+- Client revenue.
+- Monthly and yearly summaries.
+
+Allow PDF and CSV exports.
+
+All reports must use actual database information.
+
+# 7. INVOICE MANAGEMENT SYSTEM
+
+The invoice system is the core feature of INVO GEN.
+
+I want it to be simple to use but powerful enough for professional freelance invoicing.
+
+## Invoice listing
+
+Display:
+
+- Invoice number.
+- Client.
+- Issue date.
+- Due date.
+- Currency.
+- Total.
+- Amount received.
+- Outstanding amount.
+- Status.
+- Actions.
+
+Support:
+- Search.
+- Filtering.
+- Sorting.
+- Date ranges.
+- Client filters.
+- Status filters.
+- Pagination.
+
+## Invoice statuses
+
+- Draft.
+- Sent.
+- Viewed.
+- Partially Paid.
+- Paid.
+- Overdue.
+- Cancelled.
+
+Automatically calculate overdue status using the due date and outstanding balance.
+
+A fully paid invoice must never be marked overdue.
+
+Cancelled invoices must not count as collectible outstanding balances.
+
+## Invoice actions
+
+- Create.
+- View.
+- Edit.
+- Duplicate.
+- Download PDF.
+- Print.
+- Mark as Sent.
+- Record Payment.
+- Cancel.
+- Delete Draft.
+
+Preserve historical information on finalized invoices.
+
+# 8. SIMPLIFIED INVOICE CREATION EXPERIENCE
+
+I do not want to enter excessive business details or addresses every time I create an invoice.
+
+Make invoice creation fast.
+
+Use a clean editor with a form on one side and a live invoice preview on the other side where screen size allows.
+
+## Business information
+
+Essential:
+- Business or personal name.
+- Email.
+
+Optional:
+- Phone number.
+- Logo.
+- Business address.
+- Website.
+- Tax registration number.
+
+Do not force full registered addresses or unnecessary company information.
+
+Save reusable business details in Settings.
+
+Automatically populate them in new invoices.
+
+## Client information
+
+Essential:
+- Client name.
+
+Optional:
+- Company name.
+- Email.
+- Phone.
+- Billing address.
+- Tax number.
+
+Do not force a complete client address for ordinary freelance invoices.
+
+Allow selecting an existing client or creating a new client directly inside the invoice editor.
+
+## Invoice information
+
+- Invoice number.
+- Issue date.
+- Due date.
+- Currency.
+- Payment terms.
+- Optional reference.
+
+Automatically generate invoice numbers.
+
+## Line items
+
+Allow unlimited line items with:
+
+- Description.
+- Quantity.
+- Unit.
+- Unit price.
+- Optional discount.
+- Optional tax.
+- Line total.
+
+Allow adding, editing, removing and reordering items.
+
+## Additional details
+
+Place optional information inside a collapsed "Additional Details" section:
+
+- Business address.
+- Client address.
+- Tax information.
+- Payment instructions.
+- Bank details.
+- Notes.
+- Terms and conditions.
+- Signature.
+- Custom fields.
+
+Do not force users to open this section.
+
+## Smart defaults
+
+Remember:
+- Business details.
+- Default currency.
+- Preferred invoice template.
+- Preferred invoice colour.
+- Invoice numbering.
+- Payment instructions.
+- Default terms.
+
+# 9. OPTIONAL TAX SYSTEM
+
+Tax must NOT be compulsory.
+
+I am a small business owner and do not necessarily charge tax on every invoice.
+
+Add a clear setting in the invoice editor:
+
+**"Add tax to this invoice?"**
+
+Use an ON/OFF toggle.
+
+Default setting for new invoices: OFF.
+
+## When tax is OFF
+
+- No tax calculation.
+- No tax added to the total.
+- No unnecessary tax fields.
+- No empty tax rows in the preview.
+- No GST/VAT information unless explicitly entered.
+
+## When tax is ON
+
+Allow:
+- Percentage tax.
+- Custom tax label.
+- GST, VAT or other tax labels.
+- Item-level tax.
+- Invoice-level tax where appropriate.
+
+Show the tax amount clearly.
+
+Example:
+
+Subtotal: ₹5,000
+Discount: ₹500
+Tax: 18%
+Grand Total: ₹5,310
+
+Support optional tax defaults in Settings.
+
+Allow the user to configure:
+- Default tax rate.
+- Default tax label.
+- Whether tax is enabled by default for new invoices.
+
+However, invoice-level settings must always be editable.
+
+Do not assume GST registration.
+
+Do not force GSTIN or other tax registration details.
+
+Preserve existing invoice tax settings when editing old invoices.
+
+# 10. FOUR EXISTING INVOICE TEMPLATES — PRESERVE THEIR DESIGNS
+
+I already have four invoice template designs, and I am happy with them.
+
+Do not redesign them.
+
+Their existing reference-based layouts must be preserved.
+
+IMPORTANT:
+If reference screenshots are attached, inspect each one carefully.
+
+Recreate their layouts as editable invoice documents, not background screenshots.
+
+Preserve:
+- Layout.
+- Spacing.
+- Margins.
+- Typography.
+- Colours.
+- Header.
+- Logo position.
+- Business and client information placement.
+- Tables.
+- Totals.
+- Footer.
+- Alignment.
+- Visual proportions.
+
+Do not treat reference designs as loose inspiration.
+
+Keep all four templates connected to the same invoice data model.
+
+All templates must support:
+- Different currencies.
+- Optional tax.
+- Discounts.
+- Partial payments.
+- UPI QR codes.
+- Long descriptions.
+- Multiple pages.
+- Optional business and client details.
+
+The PDF output must closely match the selected template.
+
+# 11. INVOICE COLOUR CUSTOMIZATION
+
+Add a colour customization feature inside the invoice editor, next to the template selector.
+
+Keep the original four templates intact.
+
+## Preset colours
+
+Provide:
+
+1. Classic Black.
+2. Navy Blue.
+3. Sky Blue.
+4. Royal Blue.
+5. Forest Green.
+6. Emerald Green.
+7. Burgundy Red.
+8. Crimson Red.
+9. Charcoal Grey.
+10. Warm Brown.
+
+Use professional shades, not overly bright colours.
+
+## Colour picker
+
+Display:
+- Small colour swatches.
+- Theme names.
+- Selected colour.
+- Live preview.
+
+Allow custom colour selection.
+
+Allow resetting to the original template colour.
+
+Allow saving a preferred colour.
+
+## Recolouring rules
+
+Update only suitable design elements:
+- Header backgrounds.
+- Accent lines.
+- Table headings.
+- Section highlights.
+- Decorative shapes.
+- Borders.
+- Total highlights.
+
+Do not blindly recolour every element.
+
+Preserve the original template's:
+- Layout.
+- Typography.
+- Spacing.
+- Alignment.
+- Margins.
+- Information hierarchy.
+
+Each invoice should save its own template and colour configuration.
+
+Switching templates must not lose invoice data.
+
+PDF exports must preserve the selected colour theme.
+
+# 12. UPI PAYMENT AND QR CODE FEATURE
+
+This is an important requirement.
+
+I want every invoice to support direct UPI payments.
+
+Add a dedicated UPI settings section.
+
+## UPI settings
+
+Fields:
+- UPI ID / VPA.
+- Payee name.
+- Optional payment instructions.
+- Enable/disable UPI.
+- Upload existing UPI QR image.
+
+Validate the UPI ID before saving.
+
+Do not use placeholder payment details.
+
+## Dynamic UPI QR generation
+
+Provide two options:
+
+1. Generate QR automatically.
+2. Upload my existing QR.
+
+For dynamic QR generation, use a properly encoded standard UPI payment URI:
+
+upi://pay?pa=UPI_ID&pn=PAYEE_NAME&am=AMOUNT&cu=INR&tn=INVOICE_REFERENCE
+
+Use the actual saved UPI ID and payee name.
+
+Generate the QR using a reliable QR-code library.
+
+For each invoice, include:
+- UPI ID.
+- Payee name.
+- Invoice number.
+- Outstanding amount.
+- Currency.
+
+The QR should use the current outstanding balance.
+
+If partial payments have been recorded, update the QR amount to the remaining balance.
+
+If fully paid:
+- Do not show an actionable payment QR.
+- Show a clear Paid indicator.
+
+## Static QR upload
+
+Allow users to upload an existing QR image.
+
+Display the uploaded QR without distorting it.
+
+Clearly distinguish between static uploaded QR images and dynamically generated payment QR codes.
+
+## QR placement in all four templates
+
+Add a suitable payment section to every invoice template.
+
+Label it:
+
+"Scan to Pay"
+
+Place it near the payment summary or payment instructions.
+
+Ensure:
+- QR is clearly visible.
+- Sufficient size for scanning.
+- High contrast.
+- No stretching.
+- No clipping.
+- Included in PDF exports.
+- Scannable after printing.
+
+If UPI is disabled or not configured, hide the entire section.
+
+Do not redesign the existing templates to accommodate it. Make thoughtful spacing adjustments while preserving their visual identities.
+
+IMPORTANT:
+Scanning a QR does not confirm payment.
+
+Never automatically mark an invoice as paid merely because a QR was generated or scanned.
+
+Payments must be manually recorded or verified through a genuine payment integration.
+
+# 13. INR DEFAULT CURRENCY AND MULTI-CURRENCY SUPPORT
+
+Make **Indian Rupees (INR) the default currency**.
+
+Apply INR as the default for:
+- New user accounts.
+- Business settings.
+- New invoices.
+- Default invoice previews.
+- New projects where currency applies.
+- Payment recording.
+- Dashboard summaries.
+
+Use proper Indian currency formatting:
+
+- ₹500
+- ₹5,000
+- ₹25,000
+- ₹1,00,000
+- ₹10,00,000
+
+Use Indian number grouping with lakhs and crores.
+
+## Other supported currencies
+
+Keep these available:
+
+- INR.
+- USD.
+- EUR.
+- GBP.
+- AED.
+- SAR.
+- CAD.
+- AUD.
+- SGD.
+- JPY.
+- CHF.
+- NZD.
+
+Allow different currencies for individual invoices.
+
+Do not force INR when another currency is selected.
+
+Never automatically convert historical invoices.
+
+Keep original currency and amounts.
+
+Do not combine mixed-currency amounts into a misleading total.
+
+If currency conversion is implemented, store the exchange rate and conversion date.
+
+# 14. CLIENT MANAGEMENT
+
+Provide full client management.
+
+Client fields:
+- Name.
+- Company.
+- Email.
+- Phone.
+- Billing address.
+- Country.
+- Tax number (optional).
+- Internal notes.
+
+Features:
+- Add client.
+- Edit client.
+- View client profile.
+- Archive client.
+- Delete safely.
+- Search and filter.
+
+Client profile should show:
+- Total billed.
+- Total received.
+- Outstanding.
+- Invoices.
+- Projects.
+- Payment history.
+- Recent activity.
+
+Allow quick invoice creation from a client profile.
+
+Preserve historical invoice snapshots when client details change.
+
+Prevent unsafe deletion of clients with financial records.
+
+# 15. PROJECT MANAGEMENT
+
+Provide full project management.
+
+Project fields:
+- Project name.
+- Client.
+- Description.
+- Category.
+- Project amount.
+- Start date.
+- Deadline.
+- Delivery date.
+- Terms.
+- Notes.
+- Linked invoices.
+- Linked payments.
+
+Statuses:
+- Not Started.
+- In Progress.
+- Completed.
+- Sent.
+- Paid.
+- Pending.
+- Ghosted.
+- On Hold.
+- Cancelled.
+
+Provide:
+- Project table.
+- Kanban view.
+- Drag-and-drop status updates.
+- Project details.
+- Progress tracking.
+- Timeline.
+- Activity history.
+
+Changes must persist to the database.
+
+Project status must remain independent of invoice status.
+
+For example, a completed project can still have an unpaid invoice.
+
+Do not automatically mark a project Paid when an invoice is paid or Completed.
+
+# 16. PAYMENT MANAGEMENT
+
+Support:
+- Full payments.
+- Partial payments.
+- Multiple payments per invoice.
+
+Payment fields:
+- Payment ID.
+- Invoice.
+- Client.
+- Amount.
+- Date.
+- Method.
+- Reference.
+- Notes.
+
+Payment methods:
+- UPI.
+- Bank transfer.
+- Cash.
+- PayPal.
+- Stripe.
+- Wise.
+- Other.
+
+Allow:
+- Record payment.
+- Edit payment.
+- View payment history.
+- Filter payments.
+- Search payments.
+
+Automatically update:
+- Amount received.
+- Outstanding balance.
+- Invoice payment status.
+
+Prevent duplicate payments and invalid amounts.
+
+Use reliable database transactions for financial updates.
+
+# 17. TRANSACTIONS
+
+Provide a separate transaction history.
+
+Support:
+- Income.
+- Refunds.
+- Adjustments.
+- Manual entries.
+
+Display:
+- Transaction ID.
+- Date.
+- Description.
+- Client.
+- Invoice.
+- Type.
+- Amount.
+- Method.
+
+Avoid double-counting recorded payments and invoices as separate revenue.
+
+# 18. SETTINGS
+
+Create a clean Settings page with:
+
+## Business settings
+- Business name.
+- Email.
+- Phone.
+- Logo.
+- Optional address.
+- Website.
+- Optional tax details.
+
+## Invoice settings
+- Invoice prefix.
+- Invoice numbering.
+- Default currency.
+- Default template.
+- Default invoice colour.
+- Optional default tax.
+- Default terms.
+- Payment instructions.
+- Bank details.
+
+## UPI settings
+- UPI ID.
+- Payee name.
+- Enable/disable.
+- QR upload.
+- Dynamic QR option.
+
+## Appearance
+- Light mode.
+- Dark mode.
+
+## Account
+- Profile.
+- Email.
+- Password.
+- Logout.
+- Account deletion.
+
+# 19. PDF AND EXPORT QUALITY
+
+PDF generation must be reliable and professional.
+
+Do not generate invoice PDFs using browser screenshots.
+
+Use a proper document rendering or PDF-generation approach.
+
+PDF must preserve:
+- Selected template.
+- Selected colour.
+- Typography.
+- Spacing.
+- Logo.
+- Tables.
+- Totals.
+- UPI QR code.
+- Optional tax information.
+- Page breaks.
+
+Support:
+- A4 pages.
+- Multiple pages.
+- Long descriptions.
+- Proper margins.
+- No clipping.
+- No overlapping.
+- No distorted QR codes.
+
+Allow:
+- PDF download.
+- Print.
+- CSV exports for relevant data.
+
+Preview and PDF must match closely.
+
+# 20. FINANCIAL CALCULATIONS
+
+Use reliable decimal arithmetic for all financial calculations.
+
+Formula:
+
+Subtotal = sum of line item amounts before applicable discounts and taxes.
+
+Grand Total = Subtotal - Discounts + Taxes + Additional Charges.
+
+Outstanding = Grand Total - Recorded Payments.
+
+Important:
+- Optional tax must be handled correctly.
+- Discounts must be calculated correctly.
+- Partial payments must update outstanding balances.
+- Fully paid invoices must show zero outstanding.
+- Cancelled invoices must not count as collectible balances.
+- Draft invoices must not count as received revenue.
+- Overdue invoices must be based on due date and outstanding balance.
+
+Do not mix different currencies in calculations.
+
+Preserve historical financial records.
+
+# 21. DATABASE, SECURITY AND ARCHITECTURE
+
+Keep the existing working technology stack unless a genuine technical issue requires a change.
+
+If the project already uses React and TypeScript with Firebase, preserve that architecture.
+
+Use:
+- Firebase Authentication.
+- Cloud Firestore.
+- Firebase Storage for uploaded assets.
+- Secure server-side functions where necessary.
+
+Ensure:
+- User authentication.
+- Protected private routes.
+- Per-user data isolation.
+- Database security rules.
+- Secure file upload rules.
+- Server-side validation for sensitive financial operations.
+- Unique invoice numbering per business.
+- Consistent financial calculations.
+- Safe record deletion.
+- Reliable data persistence.
+
+Suggested data collections:
+
+- users
+- business_profiles
+- clients
+- projects
+- invoices
+- invoice_items
+- payments
+- transactions
+- notifications
+- activity_logs
+- application_settings
+
+Every user-owned record must be associated with the authenticated user.
+
+Do not store sensitive business data in insecure frontend-only storage.
+
+Do not use localStorage as the primary database.
+
+Preserve existing user records and relationships.
+
+# 22. INTERACTION AND RESPONSIVENESS
+
+Support:
+- Desktop.
+- Laptop.
+- Tablet.
+- Mobile.
+
+Desktop is the primary experience.
+
+Use:
+- Compact buttons.
+- Clean forms.
+- Subtle borders.
+- Clear validation.
+- Useful loading states.
+- Toast notifications.
+- Helpful empty states.
+- Accessible focus states.
+- Keyboard-accessible controls.
+
+Use subtle transitions only.
+
+Avoid bouncing, excessive parallax, continuous animations and glowing effects.
+
+Make the invoice editor responsive.
+
+On smaller screens, stack the editor and preview logically.
+
+Avoid horizontal overflow.
+
+# 23. FINAL QUALITY ASSURANCE
+
+After implementing everything, thoroughly test the existing project.
+
+## Authentication
+- Registration.
+- Login.
+- Logout.
+- Password reset.
+- Protected routes.
+- User data isolation.
+
+## Invoice functionality
+- Create invoice.
+- Edit invoice.
+- Duplicate invoice.
+- Select all four templates.
+- Change invoice colours.
+- Add and remove line items.
+- Optional tax ON/OFF.
+- Discounts.
+- Multiple currencies.
+- Save and reopen invoices.
+- Export PDFs.
+
+## UPI
+- Save UPI ID.
+- Generate dynamic QR.
+- Upload static QR.
+- Correct invoice reference.
+- Correct outstanding amount.
+- Partial payment behaviour.
+- Fully paid invoice behaviour.
+- QR scannability in PDF.
+
+## Financial functionality
+- Record payment.
+- Record partial payment.
+- Update outstanding balance.
+- Update invoice status.
+- Prevent duplicate payments.
+- Correct dashboard calculations.
+- Correct currency formatting.
+
+## Business management
+- Create client.
+- Update client.
+- Create project.
+- Update project status.
+- View payments.
+- View transactions.
+- Generate reports.
+- Export CSV.
+
+## User experience
+- Light theme default.
+- Dark theme works.
+- Inter font works.
+- Theme preference persists.
+- Simple homepage works.
+- Navigation works.
+- Responsive layouts work.
+
+## PDF quality
+Check:
+- Font rendering.
+- Margins.
+- Layout.
+- Colour themes.
+- QR scanning.
+- Tables.
+- Totals.
+- Multiple pages.
+
+Fix any issues found.
+
+Do not claim that a feature is complete unless it has actually been implemented and tested.
+
+# 24. FINAL PRODUCT DIRECTION
+
+INVO GEN should be a personal business management application that makes my daily work easier.
+
+The final experience should have:
+
+- A minimal Notion-inspired interface.
+- Inter typography.
+- Light mode as the default.
+- A sophisticated neutral colour palette with subtle sky-blue accents.
+- One simple vertically scrollable homepage.
+- A compact sidebar.
+- Four existing professional invoice templates.
+- Custom invoice colour themes.
+- Optional tax.
+- Dynamic UPI QR payments.
+- INR as the default currency.
+- Full multi-currency support.
+- Simple invoice creation.
+- Client management.
+- Project management.
+- Payment tracking.
+- Transactions.
+- Reports.
+- Reliable PDF exports.
+- Persistent database storage.
+
+The homepage must remain simple. Do not turn it into a complicated SaaS dashboard.
+
+The invoice editor must be fast and convenient. Do not force unnecessary business information.
+
+The invoice templates must retain their original designs.
+
+The entire application must be genuinely functional, not merely visually complete.
+
+**FINAL INSTRUCTION: Inspect the existing INVO GEN project, implement every requirement above in the current codebase, preserve existing functionality and data, test the important workflows, fix errors, and bring the application to a reliable, polished, everyday-use state.**

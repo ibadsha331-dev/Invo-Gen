@@ -1,0 +1,1714 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  BookmarkPlus,
+  ChevronDown,
+  ChevronRight,
+  Download,
+  Palette,
+  Plus,
+  Printer,
+  RotateCcw,
+  Save,
+  Trash2,
+  UserPlus,
+  X,
+} from 'lucide-react';
+import { useAppData } from '../../context/AppDataContext';
+import { CURRENCY_LIST, formatMoney } from '../../lib/currencies';
+import { generateId } from '../../lib/firebase';
+import {
+  calculateInvoiceTotals,
+  calculateLineItem,
+  computeNextInvoiceNumber,
+  isInvoiceTaxEnabled,
+} from '../../lib/finance';
+import {
+  INVOICE_THEME_PRESETS,
+  TEMPLATE_DEFAULT_THEMES,
+  buildThemeFromPrimary,
+  cleanColorThemeForStorage,
+  getContrastTextHex,
+  mixWithWhite,
+  normalizeHexColor,
+  resolveInvoiceTheme,
+} from '../../lib/invoiceColors';
+import { generateInvoicePdf } from '../../lib/pdfGenerator';
+import { validateUpiId } from '../../lib/upi';
+import { InvoiceTemplateRenderer, TEMPLATE_CATALOG } from '../invoices/InvoiceTemplateRenderer';
+import { InlineSpinner } from '../ui/MotionPrimitives';
+import type {
+  CurrencyCode,
+  DiscountType,
+  Invoice,
+  InvoiceColorTheme,
+  InvoiceCustomField,
+  InvoiceItem,
+  InvoiceStatus,
+  InvoiceTemplateId,
+  Project,
+  TaxMode,
+  UpiSnapshot,
+} from '../../types/models';
+
+interface Props {
+  open: boolean;
+  editingInvoice?: Invoice | null;
+  prefillClientId?: string;
+  prefillProject?: Project | null;
+  onClose: () => void;
+  onSaved?: (inv: Invoice) => void;
+}
+
+export const InvoiceEditorModal: React.FC<Props> = ({
+  open,
+  editingInvoice,
+  prefillClientId,
+  prefillProject,
+  onClose,
+  onSaved,
+}) => {
+  const {
+    businessProfile,
+    settings,
+    clients,
+    projects,
+    saveClient,
+    saveInvoice,
+    updateSettings,
+    pushToast,
+  } = useAppData();
+
+  const initialClient = useMemo(() => {
+    const cid =
+      editingInvoice?.clientId ||
+      prefillProject?.clientId ||
+      prefillClientId ||
+      clients[0]?.id ||
+      '';
+    return clients.find((c) => c.id === cid);
+  }, [editingInvoice, prefillProject, prefillClientId, clients]);
+
+  const [invoiceNumber, setInvoiceNumber] = useState(
+    () =>
+      editingInvoice?.invoiceNumber ||
+      computeNextInvoiceNumber(settings.invoicePrefix, settings.nextInvoiceNumber)
+  );
+  const [templateId, setTemplateId] = useState<InvoiceTemplateId>(
+    editingInvoice?.templateId || settings.defaultTemplate
+  );
+  const [colorTheme, setColorTheme] = useState<InvoiceColorTheme>(() => {
+    if (editingInvoice) {
+      return resolveInvoiceTheme(
+        editingInvoice.templateId,
+        editingInvoice.colorTheme,
+        editingInvoice.accentColor
+      );
+    }
+    if (settings.defaultColorTheme?.primary) {
+      return resolveInvoiceTheme(settings.defaultTemplate, settings.defaultColorTheme);
+    }
+    return resolveInvoiceTheme(
+      settings.defaultTemplate,
+      undefined,
+      settings.defaultAccentColor
+    );
+  });
+  const [hasCustomThemeOverride, setHasCustomThemeOverride] = useState<boolean>(() =>
+    Boolean(
+      editingInvoice?.colorTheme ||
+        editingInvoice?.accentColor ||
+        settings.defaultColorTheme?.primary ||
+        settings.defaultAccentColor
+    )
+  );
+  const [showThemeStudio, setShowThemeStudio] = useState(false);
+  const [customThemeName, setCustomThemeName] = useState('Studio Custom');
+  const [savingTheme, setSavingTheme] = useState(false);
+  const [status] = useState<InvoiceStatus>(editingInvoice?.status || 'Draft');
+  const [clientId, setClientId] = useState(initialClient?.id || '');
+  const [projectId, setProjectId] = useState(editingInvoice?.projectId || prefillProject?.id || '');
+  const [issueDate, setIssueDate] = useState(
+    editingInvoice?.issueDate || new Date().toISOString().slice(0, 10)
+  );
+  const [dueDate, setDueDate] = useState(
+    editingInvoice?.dueDate || new Date(Date.now() + 15 * 86400000).toISOString().slice(0, 10)
+  );
+  const [currency, setCurrency] = useState<CurrencyCode>(
+    editingInvoice?.currency || prefillProject?.currency || settings.defaultCurrency
+  );
+  const [paymentTerms, setPaymentTerms] = useState(
+    editingInvoice?.paymentTerms || prefillProject?.paymentTerms || settings.defaultPaymentTerms
+  );
+  const [referenceNumber, setReferenceNumber] = useState(editingInvoice?.referenceNumber || '');
+
+  // Optional Tax toggle (default OFF unless enabled on invoice or in settings)
+  const [taxEnabled, setTaxEnabled] = useState<boolean>(() =>
+    editingInvoice ? isInvoiceTaxEnabled(editingInvoice) : Boolean(settings.defaultTaxEnabled)
+  );
+  const [taxLabel, setTaxLabel] = useState<string>(
+    editingInvoice?.taxLabel || settings.defaultTaxLabel || 'GST'
+  );
+  const [taxMode, setTaxMode] = useState<TaxMode>(editingInvoice?.taxMode || settings.taxMode);
+  const [invoiceTaxRate, setInvoiceTaxRate] = useState(
+    String(editingInvoice?.invoiceTaxRate ?? (settings.defaultTaxRate || 18))
+  );
+
+  const [discountType, setDiscountType] = useState<DiscountType>(
+    editingInvoice?.discountType || 'percentage'
+  );
+  const [discountValue, setDiscountValue] = useState(String(editingInvoice?.discountValue ?? 0));
+  const [additionalCharges, setAdditionalCharges] = useState(
+    String(editingInvoice?.additionalCharges ?? 0)
+  );
+
+  // Essential business & client fields + Additional Details
+  const [bizName, setBizName] = useState(
+    editingInvoice?.businessSnapshot.businessName || businessProfile.businessName
+  );
+  const [bizEmail, setBizEmail] = useState(
+    editingInvoice?.businessSnapshot.email || businessProfile.email || ''
+  );
+  const [bizAddress, setBizAddress] = useState(
+    editingInvoice?.businessSnapshot.address || businessProfile.address || ''
+  );
+  const [bizTax, setBizTax] = useState(
+    editingInvoice?.businessSnapshot.taxNumber || businessProfile.taxNumber || ''
+  );
+  const [clientAddressOverride, setClientAddressOverride] = useState(
+    editingInvoice?.clientSnapshot.billingAddress || initialClient?.billingAddress || ''
+  );
+
+  const [paymentInstructions, setPaymentInstructions] = useState(
+    editingInvoice?.paymentInstructions ||
+      [
+        settings.defaultPaymentInstructions,
+        settings.bankDetails,
+        settings.paymentLink ? `Pay Online: ${settings.paymentLink}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n')
+  );
+  const [notes, setNotes] = useState(editingInvoice?.notes || settings.defaultNotes);
+  const [terms, setTerms] = useState(
+    editingInvoice?.terms || 'Payment is due by the specified due date.'
+  );
+  const [signatureName, setSignatureName] = useState(
+    editingInvoice?.signatureName || businessProfile.businessName
+  );
+  const [customFields, setCustomFields] = useState<InvoiceCustomField[]>(
+    () => editingInvoice?.customFields?.map((cf) => ({ ...cf })) ?? []
+  );
+
+  // UPI QR state
+  const settingsHasUpi = Boolean(
+    validateUpiId(settings.upiId) ||
+      (settings.upiQrMode === 'static' && settings.upiStaticQrDataUrl)
+  );
+  const [includeUpiQr, setIncludeUpiQr] = useState<boolean>(() => {
+    if (editingInvoice?.upiSnapshot) return Boolean(editingInvoice.upiSnapshot.enabled);
+    return Boolean(settings.upiEnabled && settingsHasUpi);
+  });
+
+  // Inline Quick Client Create
+  const [newClientOpen, setNewClientOpen] = useState(false);
+  const [newClientName, setNewClientName] = useState('');
+  const [newClientCompany, setNewClientCompany] = useState('');
+  const [newClientEmail, setNewClientEmail] = useState('');
+  const [newClientAddress, setNewClientAddress] = useState('');
+  const [creatingClient, setCreatingClient] = useState(false);
+
+  // Accordion for secondary fields (collapsed by default)
+  const [showAdditional, setShowAdditional] = useState(false);
+
+  const [items, setItems] = useState<Omit<InvoiceItem, 'ownerId' | 'invoiceId'>[]>(() => {
+    if (editingInvoice?.items && editingInvoice.items.length > 0) {
+      return editingInvoice.items.map((it) => ({ ...it }));
+    }
+    if (prefillProject) {
+      return [
+        {
+          id: generateId('item'),
+          sortOrder: 0,
+          description:
+            prefillProject.name +
+            (prefillProject.description ? ` — ${prefillProject.description}` : ''),
+          quantity: 1,
+          unit: 'Project',
+          unitPrice: prefillProject.amount,
+          discountType: 'fixed',
+          discountValue: 0,
+          taxRate: settings.defaultTaxRate,
+          lineTotal: prefillProject.amount,
+        },
+      ];
+    }
+    return [
+      {
+        id: generateId('item'),
+        sortOrder: 0,
+        description: 'Design & Consulting Services',
+        quantity: 1,
+        unit: 'Item',
+        unitPrice: 5000,
+        discountType: 'fixed',
+        discountValue: 0,
+        taxRate: settings.defaultTaxRate,
+        lineTotal: 5000,
+      },
+    ];
+  });
+
+  const [saving, setSaving] = useState(false);
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const selectedClient = clients.find((c) => c.id === clientId);
+  const clientProjects = projects.filter((p) => p.clientId === clientId);
+
+  const effectiveTaxRate = taxEnabled ? Number(invoiceTaxRate) || 0 : 0;
+
+  const liveTotals = useMemo(
+    () =>
+      calculateInvoiceTotals({
+        items,
+        currency,
+        taxEnabled,
+        taxMode,
+        discountType,
+        discountValue: Number(discountValue) || 0,
+        invoiceTaxRate: effectiveTaxRate,
+        additionalCharges: Number(additionalCharges) || 0,
+        amountPaid: editingInvoice?.amountPaid ?? 0,
+      }),
+    [
+      items,
+      currency,
+      taxEnabled,
+      taxMode,
+      discountType,
+      discountValue,
+      effectiveTaxRate,
+      additionalCharges,
+      editingInvoice,
+    ]
+  );
+
+  const resolvedUpiSnapshot: UpiSnapshot | undefined = useMemo(() => {
+    const base = editingInvoice?.upiSnapshot;
+    const upiId = (base?.upiId || settings.upiId || '').trim();
+    const qrMode = base?.qrMode || settings.upiQrMode || 'dynamic';
+    const staticQrDataUrl = base?.staticQrDataUrl || settings.upiStaticQrDataUrl || '';
+    const payeeName =
+      base?.payeeName || settings.upiPayeeName || bizName || businessProfile.businessName;
+    const instructions = (
+      base?.instructions !== undefined ? base.instructions : settings.upiInstructions || ''
+    ).trim();
+
+    if (!includeUpiQr) {
+      return {
+        enabled: false,
+        upiId,
+        payeeName,
+        qrMode,
+        staticQrDataUrl,
+        ...(instructions ? { instructions } : {}),
+      };
+    }
+
+    return {
+      enabled: true,
+      upiId,
+      payeeName,
+      qrMode,
+      staticQrDataUrl,
+      ...(instructions ? { instructions } : {}),
+    };
+  }, [editingInvoice, settings, bizName, businessProfile.businessName, includeUpiQr]);
+
+  const previewInvoice: Invoice = useMemo(() => {
+    const usingEditedOriginalClient =
+      editingInvoice && clientId === editingInvoice.clientId;
+
+    return {
+      id: editingInvoice?.id || 'preview',
+      ownerId: 'preview',
+      clientId: clientId || 'preview_client',
+      projectId: projectId || undefined,
+      invoiceNumber: invoiceNumber || 'INV-0001',
+      templateId,
+      accentColor: colorTheme.primary,
+      colorTheme,
+      status,
+      issueDate,
+      dueDate,
+      currency,
+      paymentTerms,
+      referenceNumber,
+      taxEnabled,
+      taxLabel: taxEnabled ? taxLabel.trim() || 'Tax' : '',
+      taxMode,
+      discountType,
+      discountValue: Number(discountValue) || 0,
+      invoiceTaxRate: effectiveTaxRate,
+      additionalCharges: Number(additionalCharges) || 0,
+      subtotal: liveTotals.subtotal,
+      totalDiscounts: liveTotals.totalDiscounts,
+      totalTaxes: liveTotals.totalTaxes,
+      grandTotal: liveTotals.grandTotal,
+      amountPaid: liveTotals.amountPaid,
+      outstandingBalance: liveTotals.outstandingBalance,
+      paymentInstructions,
+      notes,
+      terms,
+      signatureName,
+      customFields: customFields.filter((cf) => cf.label.trim() || cf.value.trim()),
+      upiSnapshot: resolvedUpiSnapshot,
+      businessSnapshot: {
+        businessName: bizName || businessProfile.businessName,
+        logoDataUrl:
+          editingInvoice?.businessSnapshot.logoDataUrl || businessProfile.logoDataUrl,
+        email: bizEmail,
+        phone: businessProfile.phone,
+        address: bizAddress,
+        website: businessProfile.website,
+        country: businessProfile.country,
+        taxNumber: bizTax,
+      },
+      clientSnapshot: usingEditedOriginalClient
+        ? {
+            ...editingInvoice.clientSnapshot,
+            billingAddress: clientAddressOverride,
+          }
+        : {
+            name: selectedClient?.name || 'Client Contact',
+            company: selectedClient?.company || '',
+            email: selectedClient?.email || '',
+            phone: selectedClient?.phone || '',
+            billingAddress: clientAddressOverride || selectedClient?.billingAddress || '',
+            country: selectedClient?.country || '',
+            taxNumber: selectedClient?.taxNumber || '',
+          },
+      items: items.map((it, idx) => ({
+        ...it,
+        ownerId: 'preview',
+        invoiceId: 'preview',
+        sortOrder: idx,
+        taxRate: taxEnabled ? it.taxRate : 0,
+        lineTotal: calculateLineItem(
+          it,
+          currency,
+          effectiveTaxRate,
+          taxMode,
+          taxEnabled
+        ).lineTotal,
+      })),
+    };
+  }, [
+    editingInvoice,
+    clientId,
+    projectId,
+    invoiceNumber,
+    templateId,
+    colorTheme,
+    status,
+    issueDate,
+    dueDate,
+    currency,
+    paymentTerms,
+    referenceNumber,
+    taxEnabled,
+    taxLabel,
+    taxMode,
+    discountType,
+    discountValue,
+    effectiveTaxRate,
+    additionalCharges,
+    liveTotals,
+    paymentInstructions,
+    notes,
+    terms,
+    signatureName,
+    customFields,
+    resolvedUpiSnapshot,
+    bizName,
+    bizEmail,
+    bizAddress,
+    bizTax,
+    clientAddressOverride,
+    businessProfile,
+    selectedClient,
+    items,
+  ]);
+
+  if (!open) return null;
+
+  const templateDefaultTheme = TEMPLATE_DEFAULT_THEMES[templateId];
+  const isDefaultThemeActive =
+    colorTheme.primary === templateDefaultTheme.primary &&
+    colorTheme.tableHeader === templateDefaultTheme.tableHeader &&
+    colorTheme.totalHighlight === templateDefaultTheme.totalHighlight &&
+    colorTheme.lightBg === templateDefaultTheme.lightBg;
+
+  const handleTemplateSwitch = (nextTemplate: InvoiceTemplateId) => {
+    setTemplateId(nextTemplate);
+    if (!hasCustomThemeOverride) {
+      setColorTheme(TEMPLATE_DEFAULT_THEMES[nextTemplate]);
+    }
+  };
+
+  const handlePrimaryColorPick = (hex: string) => {
+    const clean = normalizeHexColor(hex, colorTheme.primary);
+    setColorTheme(buildThemeFromPrimary(clean, customThemeName || 'Custom Theme'));
+    setHasCustomThemeOverride(true);
+  };
+
+  const handleTokenColorPick = (
+    token: 'secondary' | 'lightBg' | 'tableHeader' | 'totalHighlight',
+    hex: string
+  ) => {
+    const clean = normalizeHexColor(hex, colorTheme[token]);
+    const patch: Partial<InvoiceColorTheme> = {
+      ...colorTheme,
+      presetId: undefined,
+      name: customThemeName.trim() || 'Custom Theme',
+      [token]: clean,
+    };
+    if (token === 'lightBg') {
+      patch.surface = mixWithWhite(clean, 0.5);
+    }
+    if (token === 'totalHighlight') {
+      patch.darkPrimary = clean;
+      patch.textInverse = getContrastTextHex(clean);
+    }
+    setColorTheme(buildThemeFromPrimary(colorTheme.primary, patch.name, patch));
+    setHasCustomThemeOverride(true);
+  };
+
+  const handleSaveCustomTheme = async () => {
+    const existing = settings.customThemes ?? [];
+    if (existing.length >= 12) {
+      pushToast({
+        title: 'Custom theme limit reached',
+        description: 'Delete one saved theme in Settings → Invoice Defaults first (max 12).',
+        variant: 'error',
+      });
+      return;
+    }
+    const cleanTheme = cleanColorThemeForStorage({
+      ...colorTheme,
+      presetId: undefined,
+      name: customThemeName.trim() || 'Custom Theme',
+    });
+    if (!cleanTheme) return;
+    setSavingTheme(true);
+    try {
+      const next = [...existing, { id: generateId('thm'), theme: cleanTheme }];
+      await updateSettings({ customThemes: next });
+      setColorTheme(cleanTheme);
+      setHasCustomThemeOverride(true);
+    } finally {
+      setSavingTheme(false);
+    }
+  };
+
+  const handleResetTheme = () => {
+    setColorTheme(TEMPLATE_DEFAULT_THEMES[templateId]);
+    setHasCustomThemeOverride(false);
+  };
+
+  const handleSelectClient = (nextId: string) => {
+    setClientId(nextId);
+    setProjectId('');
+    const found = clients.find((c) => c.id === nextId);
+    setClientAddressOverride(found?.billingAddress || '');
+  };
+
+  const handleQuickCreateClient = async () => {
+    if (!newClientName.trim()) {
+      setError('New client contact name is required.');
+      return;
+    }
+    setError('');
+    setCreatingClient(true);
+    try {
+      const created = await saveClient({
+        name: newClientName.trim(),
+        company: newClientCompany.trim(),
+        email: newClientEmail.trim(),
+        billingAddress: newClientAddress.trim(),
+        country: 'India',
+        archived: false,
+      });
+      setClientId(created.id);
+      setProjectId('');
+      setClientAddressOverride(created.billingAddress || '');
+      setNewClientName('');
+      setNewClientCompany('');
+      setNewClientEmail('');
+      setNewClientAddress('');
+      setNewClientOpen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to create client.');
+    } finally {
+      setCreatingClient(false);
+    }
+  };
+
+  const addItem = () => {
+    setItems((prev) => [
+      ...prev,
+      {
+        id: generateId('item'),
+        sortOrder: prev.length,
+        description: '',
+        quantity: 1,
+        unit: 'Item',
+        unitPrice: 0,
+        discountType: 'fixed',
+        discountValue: 0,
+        taxRate: taxEnabled ? Number(invoiceTaxRate) || 0 : 0,
+        lineTotal: 0,
+      },
+    ]);
+  };
+
+  const updateItem = (
+    idx: number,
+    patch: Partial<Omit<InvoiceItem, 'ownerId' | 'invoiceId'>>
+  ) => {
+    setItems((prev) => prev.map((it, i) => (i === idx ? { ...it, ...patch } : it)));
+  };
+
+  const moveItem = (idx: number, dir: -1 | 1) => {
+    const nextIdx = idx + dir;
+    if (nextIdx < 0 || nextIdx >= items.length) return;
+    setItems((prev) => {
+      const copy = [...prev];
+      const [moved] = copy.splice(idx, 1);
+      copy.splice(nextIdx, 0, moved);
+      return copy;
+    });
+  };
+
+  const removeItem = (idx: number) => {
+    if (items.length <= 1) return;
+    setItems((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const addCustomField = () => {
+    setCustomFields((prev) => [
+      ...prev,
+      { id: generateId('cf'), label: '', value: '' },
+    ]);
+  };
+
+  const handleDownloadPdf = async () => {
+    setPdfBusy(true);
+    try {
+      await generateInvoicePdf(previewInvoice, previewInvoice.items);
+    } catch (err) {
+      pushToast({
+        title: 'Unable to export PDF',
+        description: err instanceof Error ? err.message : 'Unexpected PDF error',
+        variant: 'error',
+      });
+    } finally {
+      setPdfBusy(false);
+    }
+  };
+
+  const handlePersist = async (targetStatus: InvoiceStatus) => {
+    setError('');
+    if (!clientId) {
+      setError('Please select or create a client.');
+      return;
+    }
+    if (!invoiceNumber.trim()) {
+      setError('Invoice number is required.');
+      return;
+    }
+    if (items.some((it) => !it.description.trim())) {
+      setError('All line items must have a description.');
+      return;
+    }
+    setSaving(true);
+    try {
+      const saved = await saveInvoice(
+        {
+          ...previewInvoice,
+          id: editingInvoice?.id,
+          status: targetStatus,
+        },
+        previewInvoice.items ?? []
+      );
+      onSaved?.(saved);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save invoice.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const inputCls =
+    'w-full px-3 py-2 text-sm rounded-md bg-[#F5F6F3] dark:bg-[#0D1218] border border-[#C9D1CA] dark:border-[#293440] text-[#202722] dark:text-[#F3F5F7] focus:outline-none focus:border-[#5489AA] dark:focus:border-[#83B8D8]';
+  const labelCls = 'block text-xs font-medium text-[#515B54] dark:text-[#B7C0CA] mb-1';
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-[#F5F6F3] dark:bg-[#0D1218] text-[#202722] dark:text-[#F3F5F7] flex flex-col overflow-hidden"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Invoice Editor"
+    >
+      {/* Top Bar */}
+      <div className="no-print px-5 sm:px-6 py-3 bg-white dark:bg-[#111821] border-b border-[#C9D1CA] dark:border-[#293440] flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            aria-label="Close invoice editor"
+            onClick={onClose}
+            className="p-1.5 rounded-md text-[#515B54] dark:text-[#B7C0CA] hover:text-[#202722] dark:hover:text-[#F3F5F7] hover:bg-[#E8ECE8] dark:hover:bg-[#17212C]"
+          >
+            <X className="w-5 h-5" />
+          </button>
+          <div>
+            <h2 className="text-sm font-semibold text-[#202722] dark:text-[#F3F5F7]">
+              {editingInvoice ? `Edit ${editingInvoice.invoiceNumber}` : 'New Invoice'}
+            </h2>
+            <p className="text-[11px] text-[#707B73] dark:text-[#8793A1]">
+              Live preview · Switch templates or color themes anytime
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={pdfBusy}
+            onClick={() => void handleDownloadPdf()}
+            className="px-3 py-1.5 text-xs font-medium rounded-md border border-[#C9D1CA] dark:border-[#293440] bg-white dark:bg-[#17212C] hover:bg-[#E8ECE8] dark:hover:bg-[#1F2C3B] inline-flex items-center gap-1.5 disabled:opacity-60"
+          >
+            {pdfBusy ? (
+              <InlineSpinner className="w-3.5 h-3.5 text-[#416F8D] dark:text-[#83B8D8]" />
+            ) : (
+              <Download className="w-3.5 h-3.5 text-[#416F8D] dark:text-[#83B8D8]" />
+            )}
+            {pdfBusy ? 'Exporting...' : 'PDF'}
+          </button>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="px-3 py-1.5 text-xs font-medium rounded-md border border-[#C9D1CA] dark:border-[#293440] bg-white dark:bg-[#17212C] hover:bg-[#E8ECE8] dark:hover:bg-[#1F2C3B] inline-flex items-center gap-1.5"
+          >
+            <Printer className="w-3.5 h-3.5" /> Print
+          </button>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => void handlePersist('Draft')}
+            className="px-3.5 py-1.5 text-xs font-medium rounded-md border border-[#C9D1CA] dark:border-[#293440] bg-white dark:bg-[#17212C] hover:bg-[#E8ECE8] dark:hover:bg-[#1F2C3B] disabled:opacity-60"
+          >
+            Save Draft
+          </button>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => void handlePersist(status === 'Draft' ? 'Sent' : status)}
+            className="px-4 py-1.5 text-xs font-medium rounded-md bg-[#5489AA] hover:bg-[#416F8D] text-white inline-flex items-center gap-1.5 disabled:opacity-60 transition-colors"
+          >
+            {saving ? <InlineSpinner className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5" />}
+            {saving ? 'Saving...' : editingInvoice ? 'Save Changes' : 'Save & Issue'}
+          </button>
+        </div>
+      </div>
+
+      {/* Split Editor + Live Preview */}
+      <div className="flex-1 grid grid-cols-1 xl:grid-cols-12 overflow-y-auto xl:overflow-hidden">
+        {/* Left Form Controls */}
+        <div className="no-print xl:col-span-6 xl:overflow-y-auto p-4 sm:p-6 space-y-5 border-b xl:border-b-0 xl:border-r border-[#C9D1CA] dark:border-[#293440] bg-[#F5F6F3] dark:bg-[#0D1218]">
+          {error && (
+            <div className="text-xs bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-300 rounded-md p-3">
+              {error}
+            </div>
+          )}
+
+          {/* Template & Multi-Token Color Theme */}
+          <div className="bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440] rounded-lg p-4 space-y-4">
+            <div>
+              <label className="block text-[11px] font-semibold tracking-wider text-[#707B73] dark:text-[#8793A1] mb-2">
+                TEMPLATE
+              </label>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {TEMPLATE_CATALOG.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => handleTemplateSwitch(t.id)}
+                    className={`p-2.5 rounded-md border text-left transition-colors ${
+                      templateId === t.id
+                        ? 'border-[#5489AA] dark:border-[#83B8D8] bg-[#D5E5EF] dark:bg-[#203B50] text-[#202722] dark:text-[#F3F5F7]'
+                        : 'border-[#C9D1CA] dark:border-[#293440] bg-[#F5F6F3] dark:bg-[#0D1218] text-[#515B54] dark:text-[#B7C0CA] hover:text-[#202722] dark:hover:text-[#F3F5F7]'
+                    }`}
+                  >
+                    <p className="text-[10px] font-mono-num text-[#416F8D] dark:text-[#83B8D8]">
+                      {t.code}
+                    </p>
+                    <p className="text-xs font-medium mt-0.5 truncate">{t.name}</p>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Coordinated Color Theme Selector */}
+            <div className="pt-3 border-t border-[#C9D1CA] dark:border-[#293440] space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="text-[11px] font-semibold tracking-wider text-[#707B73] dark:text-[#8793A1]">
+                    INVOICE COLOR THEME
+                  </span>
+                  <span className="ml-2 text-xs font-medium text-[#202722] dark:text-[#F3F5F7]">
+                    {colorTheme.name}
+                  </span>
+                </div>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setShowThemeStudio((v) => !v)}
+                    className="text-[11px] font-medium text-[#416F8D] dark:text-[#83B8D8] hover:underline inline-flex items-center gap-1"
+                  >
+                    <Palette className="w-3.5 h-3.5" />
+                    {showThemeStudio ? 'Hide Customizer' : 'Customize Colors'}
+                  </button>
+                  {!isDefaultThemeActive && (
+                    <button
+                      type="button"
+                      onClick={handleResetTheme}
+                      className="text-[11px] font-medium text-[#515B54] dark:text-[#B7C0CA] hover:text-[#202722] dark:hover:text-[#F3F5F7] inline-flex items-center gap-1"
+                    >
+                      <RotateCcw className="w-3 h-3" /> Reset
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* 10 Curated Presets */}
+              <div className="flex flex-wrap items-center gap-2">
+                {INVOICE_THEME_PRESETS.map((preset) => {
+                  const selected =
+                    colorTheme.presetId === preset.presetId ||
+                    (colorTheme.primary === preset.primary &&
+                      colorTheme.tableHeader === preset.tableHeader &&
+                      colorTheme.totalHighlight === preset.totalHighlight);
+                  return (
+                    <button
+                      key={preset.presetId}
+                      type="button"
+                      title={preset.name}
+                      aria-label={`Color theme ${preset.name}`}
+                      onClick={() => {
+                        setColorTheme(preset);
+                        setCustomThemeName(`${preset.name} Custom`);
+                        setHasCustomThemeOverride(true);
+                      }}
+                      className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-md border transition-colors ${
+                        selected
+                          ? 'border-[#5489AA] dark:border-[#83B8D8] bg-[#E1EDF4] dark:bg-[#203B50]'
+                          : 'border-[#C9D1CA] dark:border-[#293440] bg-[#F5F6F3] dark:bg-[#0D1218] hover:border-[#AEB9B0] dark:hover:border-[#3B4855]'
+                      }`}
+                    >
+                      <span
+                        className="w-3 h-3 rounded-xs border border-black/10"
+                        style={{ backgroundColor: preset.primary }}
+                      />
+                      <span
+                        className="w-3 h-3 rounded-xs border border-black/10"
+                        style={{ backgroundColor: preset.secondary }}
+                      />
+                      <span
+                        className="w-3 h-3 rounded-xs border border-black/10"
+                        style={{ backgroundColor: preset.lightBg }}
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Saved Custom Themes (if any) */}
+              {(settings.customThemes?.length ?? 0) > 0 && (
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <span className="text-[11px] text-[#707B73] dark:text-[#8793A1]">
+                    Saved:
+                  </span>
+                  {settings.customThemes!.map((saved) => {
+                    const active =
+                      colorTheme.name === saved.theme.name &&
+                      colorTheme.primary === saved.theme.primary &&
+                      colorTheme.totalHighlight === saved.theme.totalHighlight;
+                    return (
+                      <button
+                        key={saved.id}
+                        type="button"
+                        onClick={() => {
+                          setColorTheme(saved.theme);
+                          setHasCustomThemeOverride(true);
+                        }}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-medium transition-colors ${
+                          active
+                            ? 'border-[#5489AA] dark:border-[#83B8D8] bg-[#E1EDF4] dark:bg-[#203B50] text-[#202722] dark:text-[#F3F5F7]'
+                            : 'border-[#C9D1CA] dark:border-[#293440] bg-[#F5F6F3] dark:bg-[#0D1218] text-[#515B54] dark:text-[#B7C0CA]'
+                        }`}
+                      >
+                        <span
+                          className="w-2.5 h-2.5 rounded-xs border border-black/10"
+                          style={{ backgroundColor: saved.theme.primary }}
+                        />
+                        {saved.theme.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Custom 5-Token Theme Studio */}
+              {showThemeStudio && (
+                <div className="p-3.5 rounded-md bg-[#F5F6F3] dark:bg-[#0D1218] border border-[#C9D1CA] dark:border-[#293440] space-y-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                    <label className="block space-y-1 cursor-pointer">
+                      <span className="block text-[10px] font-medium text-[#515B54] dark:text-[#B7C0CA]">
+                        Main Color
+                      </span>
+                      <div className="flex items-center gap-1.5 px-2 py-1 rounded bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440]">
+                        <input
+                          type="color"
+                          aria-label="Theme main color"
+                          value={colorTheme.primary}
+                          onChange={(e) => handlePrimaryColorPick(e.target.value)}
+                          className="w-5 h-5 p-0 border-0 rounded cursor-pointer bg-transparent"
+                        />
+                        <span className="text-[10px] font-mono-num text-[#515B54] dark:text-[#B7C0CA]">
+                          {colorTheme.primary}
+                        </span>
+                      </div>
+                    </label>
+                    <label className="block space-y-1 cursor-pointer">
+                      <span className="block text-[10px] font-medium text-[#515B54] dark:text-[#B7C0CA]">
+                        Secondary
+                      </span>
+                      <div className="flex items-center gap-1.5 px-2 py-1 rounded bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440]">
+                        <input
+                          type="color"
+                          aria-label="Theme secondary color"
+                          value={colorTheme.secondary}
+                          onChange={(e) => handleTokenColorPick('secondary', e.target.value)}
+                          className="w-5 h-5 p-0 border-0 rounded cursor-pointer bg-transparent"
+                        />
+                        <span className="text-[10px] font-mono-num text-[#515B54] dark:text-[#B7C0CA]">
+                          {colorTheme.secondary}
+                        </span>
+                      </div>
+                    </label>
+                    <label className="block space-y-1 cursor-pointer">
+                      <span className="block text-[10px] font-medium text-[#515B54] dark:text-[#B7C0CA]">
+                        Light Tint
+                      </span>
+                      <div className="flex items-center gap-1.5 px-2 py-1 rounded bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440]">
+                        <input
+                          type="color"
+                          aria-label="Theme light background"
+                          value={colorTheme.lightBg}
+                          onChange={(e) => handleTokenColorPick('lightBg', e.target.value)}
+                          className="w-5 h-5 p-0 border-0 rounded cursor-pointer bg-transparent"
+                        />
+                        <span className="text-[10px] font-mono-num text-[#515B54] dark:text-[#B7C0CA]">
+                          {colorTheme.lightBg}
+                        </span>
+                      </div>
+                    </label>
+                    <label className="block space-y-1 cursor-pointer">
+                      <span className="block text-[10px] font-medium text-[#515B54] dark:text-[#B7C0CA]">
+                        Table Header
+                      </span>
+                      <div className="flex items-center gap-1.5 px-2 py-1 rounded bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440]">
+                        <input
+                          type="color"
+                          aria-label="Theme table header color"
+                          value={colorTheme.tableHeader}
+                          onChange={(e) => handleTokenColorPick('tableHeader', e.target.value)}
+                          className="w-5 h-5 p-0 border-0 rounded cursor-pointer bg-transparent"
+                        />
+                        <span className="text-[10px] font-mono-num text-[#515B54] dark:text-[#B7C0CA]">
+                          {colorTheme.tableHeader}
+                        </span>
+                      </div>
+                    </label>
+                    <label className="block space-y-1 cursor-pointer">
+                      <span className="block text-[10px] font-medium text-[#515B54] dark:text-[#B7C0CA]">
+                        Total Highlight
+                      </span>
+                      <div className="flex items-center gap-1.5 px-2 py-1 rounded bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440]">
+                        <input
+                          type="color"
+                          aria-label="Theme total highlight color"
+                          value={colorTheme.totalHighlight}
+                          onChange={(e) =>
+                            handleTokenColorPick('totalHighlight', e.target.value)
+                          }
+                          className="w-5 h-5 p-0 border-0 rounded cursor-pointer bg-transparent"
+                        />
+                        <span className="text-[10px] font-mono-num text-[#515B54] dark:text-[#B7C0CA]">
+                          {colorTheme.totalHighlight}
+                        </span>
+                      </div>
+                    </label>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <input
+                      aria-label="Custom theme name"
+                      value={customThemeName}
+                      onChange={(e) => setCustomThemeName(e.target.value)}
+                      placeholder="Custom theme name"
+                      className="flex-1 min-w-[160px] px-2.5 py-1.5 text-xs rounded-md bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440] text-[#202722] dark:text-[#F3F5F7] focus:outline-none focus:border-[#5489AA]"
+                    />
+                    <button
+                      type="button"
+                      disabled={savingTheme}
+                      onClick={() => void handleSaveCustomTheme()}
+                      className="px-3 py-1.5 text-xs font-medium rounded-md bg-[#5489AA] hover:bg-[#416F8D] text-white inline-flex items-center gap-1.5 disabled:opacity-60"
+                    >
+                      <BookmarkPlus className="w-3.5 h-3.5" />
+                      {savingTheme ? 'Saving...' : 'Save Custom Theme'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Essential Details: Sender, Client + Inline New Client, Core Metadata */}
+          <div className="bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440] rounded-lg p-4 space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <label htmlFor="inv-biz-name" className={labelCls}>
+                  From (Your Name / Studio)
+                </label>
+                <input
+                  id="inv-biz-name"
+                  value={bizName}
+                  onChange={(e) => setBizName(e.target.value)}
+                  className={inputCls}
+                />
+              </div>
+              <div>
+                <label htmlFor="inv-biz-email" className={labelCls}>
+                  Your Email
+                </label>
+                <input
+                  id="inv-biz-email"
+                  type="email"
+                  value={bizEmail}
+                  onChange={(e) => setBizEmail(e.target.value)}
+                  className={inputCls}
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <div className="flex items-center justify-between mb-1">
+                  <label htmlFor="inv-client" className="text-xs font-medium text-[#515B54] dark:text-[#B7C0CA]">
+                    Bill To (Client) *
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setNewClientOpen((v) => !v)}
+                    className="text-xs font-medium text-[#416F8D] dark:text-[#83B8D8] hover:underline inline-flex items-center gap-1"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    {newClientOpen ? 'Cancel' : 'New Client'}
+                  </button>
+                </div>
+                <select
+                  id="inv-client"
+                  value={clientId}
+                  onChange={(e) => handleSelectClient(e.target.value)}
+                  className={inputCls}
+                >
+                  <option value="">Select client...</option>
+                  {clients.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.company ? `${c.company} (${c.name})` : c.name}
+                    </option>
+                  ))}
+                </select>
+
+                {/* Inline New Client Quick Form */}
+                {newClientOpen && (
+                  <div className="mt-2.5 p-3.5 rounded-md bg-[#F5F6F3] dark:bg-[#0D1218] border border-[#5489AA]/50 space-y-2.5">
+                    <p className="text-xs font-semibold text-[#202722] dark:text-[#F3F5F7]">
+                      Quick Create Client
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <input
+                        aria-label="New client contact name"
+                        placeholder="Contact name *"
+                        value={newClientName}
+                        onChange={(e) => setNewClientName(e.target.value)}
+                        className={inputCls}
+                      />
+                      <input
+                        aria-label="New client company"
+                        placeholder="Company (optional)"
+                        value={newClientCompany}
+                        onChange={(e) => setNewClientCompany(e.target.value)}
+                        className={inputCls}
+                      />
+                      <input
+                        aria-label="New client email"
+                        type="email"
+                        placeholder="Email (optional)"
+                        value={newClientEmail}
+                        onChange={(e) => setNewClientEmail(e.target.value)}
+                        className={inputCls}
+                      />
+                      <input
+                        aria-label="New client billing address"
+                        placeholder="Address / City (optional)"
+                        value={newClientAddress}
+                        onChange={(e) => setNewClientAddress(e.target.value)}
+                        className={inputCls}
+                      />
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setNewClientOpen(false)}
+                        className="px-3 py-1.5 text-xs font-medium rounded-md border border-[#C9D1CA] dark:border-[#293440] text-[#515B54] dark:text-[#B7C0CA]"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={creatingClient}
+                        onClick={() => void handleQuickCreateClient()}
+                        className="px-3.5 py-1.5 text-xs font-medium rounded-md bg-[#5489AA] hover:bg-[#416F8D] text-white disabled:opacity-60"
+                      >
+                        {creatingClient ? 'Creating...' : 'Save & Select Client'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label htmlFor="inv-number" className={labelCls}>
+                  Invoice Number *
+                </label>
+                <input
+                  id="inv-number"
+                  value={invoiceNumber}
+                  onChange={(e) => setInvoiceNumber(e.target.value)}
+                  className={`${inputCls} font-mono-num`}
+                />
+              </div>
+              <div>
+                <label htmlFor="inv-currency" className={labelCls}>
+                  Currency
+                </label>
+                <select
+                  id="inv-currency"
+                  value={currency}
+                  onChange={(e) => setCurrency(e.target.value as CurrencyCode)}
+                  className={inputCls}
+                >
+                  {CURRENCY_LIST.map((c) => (
+                    <option key={c.code} value={c.code}>
+                      {c.code} — {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="inv-issue" className={labelCls}>
+                  Issue Date
+                </label>
+                <input
+                  id="inv-issue"
+                  type="date"
+                  value={issueDate}
+                  onChange={(e) => setIssueDate(e.target.value)}
+                  className={inputCls}
+                />
+              </div>
+              <div>
+                <label htmlFor="inv-due" className={labelCls}>
+                  Due Date
+                </label>
+                <input
+                  id="inv-due"
+                  type="date"
+                  value={dueDate}
+                  onChange={(e) => setDueDate(e.target.value)}
+                  className={inputCls}
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label htmlFor="inv-project" className={labelCls}>
+                  Linked Project (Optional)
+                </label>
+                <select
+                  id="inv-project"
+                  value={projectId}
+                  onChange={(e) => setProjectId(e.target.value)}
+                  className={inputCls}
+                >
+                  <option value="">None</option>
+                  {clientProjects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          </div>
+
+          {/* Line Items */}
+          <div className="bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440] rounded-lg p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-[11px] font-semibold tracking-wider text-[#707B73] dark:text-[#8793A1]">
+                LINE ITEMS ({items.length})
+              </h3>
+              <button
+                type="button"
+                onClick={addItem}
+                className="px-3 py-1.5 text-xs font-medium rounded-md bg-[#5489AA] hover:bg-[#416F8D] text-white inline-flex items-center gap-1 transition-colors"
+              >
+                <Plus className="w-3.5 h-3.5" /> Add Item
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              {items.map((item, idx) => (
+                <div
+                  key={item.id}
+                  className="p-3 rounded-md bg-[#F5F6F3] dark:bg-[#0D1218] border border-[#C9D1CA] dark:border-[#293440] space-y-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-mono-num text-[#707B73] dark:text-[#8793A1]">
+                      Item #{idx + 1}
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        aria-label={`Move item ${idx + 1} up`}
+                        onClick={() => moveItem(idx, -1)}
+                        className="p-1 text-[#707B73] hover:text-[#202722] dark:hover:text-[#F3F5F7]"
+                      >
+                        <ArrowUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Move item ${idx + 1} down`}
+                        onClick={() => moveItem(idx, 1)}
+                        className="p-1 text-[#707B73] hover:text-[#202722] dark:hover:text-[#F3F5F7]"
+                      >
+                        <ArrowDown className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Remove item ${idx + 1}`}
+                        onClick={() => removeItem(idx)}
+                        disabled={items.length <= 1}
+                        className="p-1 text-[#707B73] hover:text-rose-500 disabled:opacity-30"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <input
+                    aria-label={`Description for item ${idx + 1}`}
+                    value={item.description}
+                    onChange={(e) => updateItem(idx, { description: e.target.value })}
+                    placeholder="Service or deliverable description"
+                    className="w-full px-3 py-1.5 text-sm rounded-md bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440] text-[#202722] dark:text-[#F3F5F7]"
+                  />
+
+                  <div
+                    className={`grid grid-cols-2 ${
+                      taxEnabled ? 'sm:grid-cols-5' : 'sm:grid-cols-4'
+                    } gap-2`}
+                  >
+                    <div>
+                      <label className="block text-[10px] text-[#707B73] dark:text-[#8793A1] mb-0.5">
+                        Qty
+                      </label>
+                      <input
+                        type="number"
+                        min="0.01"
+                        step="any"
+                        aria-label={`Quantity for item ${idx + 1}`}
+                        value={item.quantity}
+                        onChange={(e) =>
+                          updateItem(idx, { quantity: Number(e.target.value) || 0 })
+                        }
+                        className="w-full px-2 py-1.5 text-xs font-mono-num rounded-md bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-[#707B73] dark:text-[#8793A1] mb-0.5">
+                        Unit
+                      </label>
+                      <input
+                        aria-label={`Unit for item ${idx + 1}`}
+                        value={item.unit || ''}
+                        onChange={(e) => updateItem(idx, { unit: e.target.value })}
+                        placeholder="Item"
+                        className="w-full px-2 py-1.5 text-xs rounded-md bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-[#707B73] dark:text-[#8793A1] mb-0.5">
+                        Unit Price
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        aria-label={`Unit price for item ${idx + 1}`}
+                        value={item.unitPrice}
+                        onChange={(e) =>
+                          updateItem(idx, { unitPrice: Number(e.target.value) || 0 })
+                        }
+                        className="w-full px-2 py-1.5 text-xs font-mono-num rounded-md bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-[#707B73] dark:text-[#8793A1] mb-0.5">
+                        Disc.
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        aria-label={`Discount for item ${idx + 1}`}
+                        value={item.discountValue ?? 0}
+                        onChange={(e) =>
+                          updateItem(idx, { discountValue: Number(e.target.value) || 0 })
+                        }
+                        className="w-full px-2 py-1.5 text-xs font-mono-num rounded-md bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440]"
+                      />
+                    </div>
+                    {taxEnabled && (
+                      <div>
+                        <label className="block text-[10px] text-[#707B73] dark:text-[#8793A1] mb-0.5">
+                          {taxLabel || 'Tax'} %
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          max="100"
+                          step="0.1"
+                          aria-label={`Tax rate for item ${idx + 1}`}
+                          value={item.taxRate ?? 0}
+                          onChange={(e) =>
+                            updateItem(idx, { taxRate: Number(e.target.value) || 0 })
+                          }
+                          className="w-full px-2 py-1.5 text-xs font-mono-num rounded-md bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440]"
+                        />
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Discounts, Optional Tax & UPI Toggle */}
+          <div className="bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440] rounded-lg p-4 space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className={labelCls}>Invoice Discount</label>
+                <div className="flex gap-1.5">
+                  <select
+                    aria-label="Invoice discount type"
+                    value={discountType}
+                    onChange={(e) => setDiscountType(e.target.value as DiscountType)}
+                    className="px-2.5 py-2 text-xs rounded-md bg-[#F5F6F3] dark:bg-[#0D1218] border border-[#C9D1CA] dark:border-[#293440]"
+                  >
+                    <option value="percentage">%</option>
+                    <option value="fixed">Flat</option>
+                  </select>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    aria-label="Invoice discount value"
+                    value={discountValue}
+                    onChange={(e) => setDiscountValue(e.target.value)}
+                    className={`${inputCls} font-mono-num`}
+                  />
+                </div>
+              </div>
+              <div>
+                <label htmlFor="inv-extra-charges" className={labelCls}>
+                  Additional Charges
+                </label>
+                <input
+                  id="inv-extra-charges"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={additionalCharges}
+                  onChange={(e) => setAdditionalCharges(e.target.value)}
+                  className={`${inputCls} font-mono-num`}
+                />
+              </div>
+            </div>
+
+            {/* Optional Tax Toggle */}
+            <div className="pt-3 border-t border-[#C9D1CA] dark:border-[#293440] space-y-3">
+              <label className="flex items-center justify-between gap-3 cursor-pointer">
+                <div>
+                  <span className="text-xs font-medium text-[#202722] dark:text-[#F3F5F7]">
+                    Add tax to this invoice?
+                  </span>
+                  <p className="text-[11px] text-[#707B73] dark:text-[#8793A1]">
+                    Turn on to apply GST, VAT, or custom tax rates.
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  aria-label="Add tax to this invoice"
+                  checked={taxEnabled}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setTaxEnabled(checked);
+                    if (checked) {
+                      const rate = Number(invoiceTaxRate) || settings.defaultTaxRate || 18;
+                      if (!Number(invoiceTaxRate)) setInvoiceTaxRate(String(rate));
+                      setItems((prev) =>
+                        prev.map((it) => ({
+                          ...it,
+                          taxRate: it.taxRate && it.taxRate > 0 ? it.taxRate : rate,
+                        }))
+                      );
+                    }
+                  }}
+                  className="w-4 h-4 accent-[#5489AA] rounded cursor-pointer"
+                />
+              </label>
+
+              {taxEnabled && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                  <div>
+                    <label htmlFor="inv-tax-label" className={labelCls}>
+                      Tax Label
+                    </label>
+                    <input
+                      id="inv-tax-label"
+                      value={taxLabel}
+                      onChange={(e) => setTaxLabel(e.target.value)}
+                      placeholder="GST / VAT / Tax"
+                      className={inputCls}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="inv-tax-mode" className={labelCls}>
+                      Tax Pricing
+                    </label>
+                    <select
+                      id="inv-tax-mode"
+                      value={taxMode}
+                      onChange={(e) => setTaxMode(e.target.value as TaxMode)}
+                      className={inputCls}
+                    >
+                      <option value="exclusive">Tax Exclusive</option>
+                      <option value="inclusive">Tax Inclusive</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="inv-tax-rate" className={labelCls}>
+                      Default Tax %
+                    </label>
+                    <input
+                      id="inv-tax-rate"
+                      type="number"
+                      min="0"
+                      max="100"
+                      step="0.1"
+                      value={invoiceTaxRate}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setInvoiceTaxRate(val);
+                        const num = Number(val) || 0;
+                        setItems((prev) => prev.map((it) => ({ ...it, taxRate: num })));
+                      }}
+                      className={`${inputCls} font-mono-num`}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Optional UPI QR Code Toggle */}
+            <div className="pt-3 border-t border-[#C9D1CA] dark:border-[#293440]">
+              <label className="flex items-center justify-between gap-3 cursor-pointer">
+                <div>
+                  <span className="text-xs font-medium text-[#202722] dark:text-[#F3F5F7]">
+                    Include UPI Payment QR Code
+                  </span>
+                  <p className="text-[11px] text-[#707B73] dark:text-[#8793A1]">
+                    {settingsHasUpi || editingInvoice?.upiSnapshot?.upiId
+                      ? `UPI ID: ${resolvedUpiSnapshot?.upiId || settings.upiId} (${
+                          resolvedUpiSnapshot?.qrMode === 'static' ? 'Static QR' : 'Dynamic balance QR'
+                        })`
+                      : 'Configure your UPI ID in Settings → UPI Payments to enable QR codes.'}
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  aria-label="Include UPI payment QR code"
+                  disabled={!settingsHasUpi && !editingInvoice?.upiSnapshot?.upiId}
+                  checked={includeUpiQr}
+                  onChange={(e) => setIncludeUpiQr(e.target.checked)}
+                  className="w-4 h-4 accent-[#5489AA] rounded cursor-pointer disabled:opacity-40"
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* Collapsed Additional Details Accordion */}
+          <div className="bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440] rounded-lg overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setShowAdditional((v) => !v)}
+              aria-expanded={showAdditional}
+              className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-[#E8ECE8]/50 dark:hover:bg-[#17212C] transition-colors"
+            >
+              <div>
+                <span className="text-xs font-semibold text-[#202722] dark:text-[#F3F5F7]">
+                  Additional Details
+                </span>
+                <p className="text-[11px] text-[#707B73] dark:text-[#8793A1]">
+                  Addresses, tax IDs, payment instructions, notes, signature & custom fields
+                </p>
+              </div>
+              {showAdditional ? (
+                <ChevronDown className="w-4 h-4 text-[#707B73]" />
+              ) : (
+                <ChevronRight className="w-4 h-4 text-[#707B73]" />
+              )}
+            </button>
+
+            {showAdditional && (
+              <div className="p-4 pt-2 border-t border-[#C9D1CA] dark:border-[#293440] space-y-3.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="inv-terms" className={labelCls}>
+                      Payment Terms
+                    </label>
+                    <input
+                      id="inv-terms"
+                      value={paymentTerms}
+                      onChange={(e) => setPaymentTerms(e.target.value)}
+                      className={inputCls}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="inv-ref" className={labelCls}>
+                      PO / Reference Number
+                    </label>
+                    <input
+                      id="inv-ref"
+                      value={referenceNumber}
+                      onChange={(e) => setReferenceNumber(e.target.value)}
+                      className={inputCls}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="inv-biz-tax" className={labelCls}>
+                      Business Tax / GSTIN
+                    </label>
+                    <input
+                      id="inv-biz-tax"
+                      value={bizTax}
+                      onChange={(e) => setBizTax(e.target.value)}
+                      placeholder="Tax ID"
+                      className={inputCls}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="inv-sig" className={labelCls}>
+                      Authorized Signature Name
+                    </label>
+                    <input
+                      id="inv-sig"
+                      value={signatureName}
+                      onChange={(e) => setSignatureName(e.target.value)}
+                      placeholder="Signature name"
+                      className={inputCls}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="inv-biz-addr" className={labelCls}>
+                    Business Address
+                  </label>
+                  <textarea
+                    id="inv-biz-addr"
+                    rows={2}
+                    value={bizAddress}
+                    onChange={(e) => setBizAddress(e.target.value)}
+                    placeholder="Business address"
+                    className={inputCls}
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="inv-cli-addr" className={labelCls}>
+                    Client Billing Address
+                  </label>
+                  <textarea
+                    id="inv-cli-addr"
+                    rows={2}
+                    value={clientAddressOverride}
+                    onChange={(e) => setClientAddressOverride(e.target.value)}
+                    placeholder="Client billing address"
+                    className={inputCls}
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="inv-pay-inst" className={labelCls}>
+                    Payment Instructions
+                  </label>
+                  <textarea
+                    id="inv-pay-inst"
+                    rows={2}
+                    value={paymentInstructions}
+                    onChange={(e) => setPaymentInstructions(e.target.value)}
+                    placeholder="Bank details or transfer instructions"
+                    className={inputCls}
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="inv-notes" className={labelCls}>
+                    Notes to Client
+                  </label>
+                  <textarea
+                    id="inv-notes"
+                    rows={2}
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder="Thank you note"
+                    className={inputCls}
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="inv-legal-terms" className={labelCls}>
+                    Terms & Conditions
+                  </label>
+                  <textarea
+                    id="inv-legal-terms"
+                    rows={2}
+                    value={terms}
+                    onChange={(e) => setTerms(e.target.value)}
+                    placeholder="Terms & conditions"
+                    className={inputCls}
+                  />
+                </div>
+
+                {/* Custom Fields */}
+                <div className="pt-2 border-t border-[#C9D1CA] dark:border-[#293440] space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-[#515B54] dark:text-[#B7C0CA]">
+                      Custom Fields
+                    </span>
+                    <button
+                      type="button"
+                      onClick={addCustomField}
+                      className="text-xs font-medium text-[#416F8D] dark:text-[#83B8D8] hover:underline inline-flex items-center gap-1"
+                    >
+                      <Plus className="w-3 h-3" /> Add Field
+                    </button>
+                  </div>
+                  {customFields.length === 0 ? (
+                    <p className="text-[11px] text-[#707B73] dark:text-[#8793A1]">
+                      Optional key-value metadata (e.g., SAC Code, Project Code).
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {customFields.map((cf, i) => (
+                        <div key={cf.id} className="flex items-center gap-2">
+                          <input
+                            aria-label={`Custom field ${i + 1} label`}
+                            placeholder="Label"
+                            value={cf.label}
+                            onChange={(e) =>
+                              setCustomFields((prev) =>
+                                prev.map((row) =>
+                                  row.id === cf.id ? { ...row, label: e.target.value } : row
+                                )
+                              )
+                            }
+                            className="w-1/3 px-2.5 py-1.5 text-xs rounded-md bg-[#F5F6F3] dark:bg-[#0D1218] border border-[#C9D1CA] dark:border-[#293440]"
+                          />
+                          <input
+                            aria-label={`Custom field ${i + 1} value`}
+                            placeholder="Value"
+                            value={cf.value}
+                            onChange={(e) =>
+                              setCustomFields((prev) =>
+                                prev.map((row) =>
+                                  row.id === cf.id ? { ...row, value: e.target.value } : row
+                                )
+                              )
+                            }
+                            className="flex-1 px-2.5 py-1.5 text-xs rounded-md bg-[#F5F6F3] dark:bg-[#0D1218] border border-[#C9D1CA] dark:border-[#293440]"
+                          />
+                          <button
+                            type="button"
+                            aria-label={`Remove custom field ${i + 1}`}
+                            onClick={() =>
+                              setCustomFields((prev) => prev.filter((row) => row.id !== cf.id))
+                            }
+                            className="p-1 text-[#707B73] hover:text-rose-500"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between text-xs text-[#515B54] dark:text-[#B7C0CA] pt-1">
+            <span>Calculated Grand Total ({currency})</span>
+            <span className="font-mono-num text-base font-semibold text-[#202722] dark:text-[#F3F5F7]">
+              {formatMoney(liveTotals.grandTotal, currency)}
+            </span>
+          </div>
+        </div>
+
+        {/* Right Live A4 White-Paper Preview */}
+        <div className="xl:col-span-6 overflow-y-auto p-6 bg-[#ECEFEC] dark:bg-[#080B0F]">
+          <div className="max-w-[780px] mx-auto">
+            <InvoiceTemplateRenderer
+              invoice={previewInvoice}
+              itemsOverride={previewInvoice.items}
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

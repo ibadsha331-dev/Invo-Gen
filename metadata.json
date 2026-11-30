@@ -1,0 +1,6 @@
+{
+  "name": "INVO GEN",
+  "description": "Your freelance business, under control. Full-stack invoicing, client management, project tracking, payments, and multi-currency financial analytics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
