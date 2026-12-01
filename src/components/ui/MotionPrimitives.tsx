@@ -82,10 +82,10 @@ export const SubtleProgressBar: React.FC<{ active: boolean; label?: string }> = 
   return (
     <div className="space-y-1" role="status" aria-live="polite">
       {label && (
-        <p className="text-[11px] font-medium text-[#416F8D] dark:text-[#83B8D8]">{label}</p>
+        <p className="text-[11px] font-medium text-[#2B82C9] dark:text-[#6FB7EE]">{label}</p>
       )}
-      <div className="h-1 w-full rounded-full bg-[#E8ECE8] dark:bg-[#17212C] overflow-hidden">
-        <div className="h-full w-2/5 rounded-full bg-[#5489AA] dark:bg-[#83B8D8] animate-pulse" />
+      <div className="h-1 w-full rounded-full bg-[#EEF2F6] dark:bg-[#16202C] overflow-hidden">
+        <div className="h-full w-2/5 rounded-full bg-[#2B82C9] dark:bg-[#3B96DF] animate-pulse" />
       </div>
     </div>
   );
@@ -94,75 +94,38 @@ export const SubtleProgressBar: React.FC<{ active: boolean; label?: string }> = 
 export const DashboardSkeleton: React.FC = () => (
   <div className="space-y-6 animate-pulse" aria-label="Refreshing overview">
     {/* Header skeleton */}
-    <div className="flex flex-wrap items-end justify-between gap-4">
+    <div className="flex flex-wrap items-center justify-between gap-4">
       <div className="space-y-2">
-        <div className="h-7 w-32 rounded-md bg-[#E8ECE8] dark:bg-[#17212C]" />
-        <div className="h-3 w-48 rounded bg-[#E8ECE8] dark:bg-[#17212C]" />
+        <div className="h-7 w-36 rounded-md bg-[#EEF2F6] dark:bg-[#16202C]" />
+        <div className="h-3.5 w-48 rounded bg-[#EEF2F6] dark:bg-[#16202C]" />
       </div>
-      <div className="flex items-center gap-2">
-        <div className="h-8 w-24 rounded-md bg-[#E8ECE8] dark:bg-[#17212C]" />
-        <div className="h-8 w-24 rounded-md bg-[#E8ECE8] dark:bg-[#17212C]" />
-        <div className="h-8 w-28 rounded-md bg-[#E8ECE8] dark:bg-[#17212C]" />
-      </div>
+      <div className="h-9 w-32 rounded-lg bg-[#EEF2F6] dark:bg-[#16202C]" />
     </div>
 
-    {/* Box 1: Financial Overview */}
-    <div className="bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440] rounded-xl p-5 space-y-4">
-      <div className="flex items-center justify-between">
-        <div className="h-4 w-36 rounded bg-[#E8ECE8] dark:bg-[#17212C]" />
-        <div className="h-5 w-20 rounded bg-[#E8ECE8] dark:bg-[#17212C]" />
-      </div>
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-        {Array.from({ length: 4 }).map((_, i) => (
-          <div
-            key={i}
-            className="p-4 rounded-lg border border-[#C9D1CA] dark:border-[#293440] bg-[#F5F6F3]/60 dark:bg-[#0D1218] space-y-2.5"
-          >
-            <div className="h-3 w-20 rounded bg-[#E8ECE8] dark:bg-[#17212C]" />
-            <div className="h-6 w-28 rounded bg-[#E8ECE8] dark:bg-[#17212C]" />
-          </div>
-        ))}
-      </div>
-    </div>
-
-    {/* Box 2 & 3: Recent Invoices + Recent Payments */}
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-      {Array.from({ length: 2 }).map((_, boxIdx) => (
+    {/* KPI Strip */}
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {Array.from({ length: 4 }).map((_, i) => (
         <div
-          key={boxIdx}
-          className="bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440] rounded-xl p-5 space-y-4"
+          key={i}
+          className="p-5 rounded-xl border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923] space-y-3"
         >
-          <div className="flex items-center justify-between">
-            <div className="h-4 w-32 rounded bg-[#E8ECE8] dark:bg-[#17212C]" />
-            <div className="h-3 w-14 rounded bg-[#E8ECE8] dark:bg-[#17212C]" />
-          </div>
-          <div className="space-y-3">
-            {Array.from({ length: 5 }).map((_, rowIdx) => (
-              <div key={rowIdx} className="h-8 rounded bg-[#E8ECE8]/80 dark:bg-[#17212C]" />
-            ))}
-          </div>
+          <div className="h-3 w-20 rounded bg-[#EEF2F6] dark:bg-[#16202C]" />
+          <div className="h-7 w-24 rounded bg-[#EEF2F6] dark:bg-[#16202C]" />
+          <div className="h-3 w-16 rounded bg-[#EEF2F6] dark:bg-[#16202C]" />
         </div>
       ))}
     </div>
 
-    {/* Box 4 & 5: Active Projects + Recent Activity */}
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-      {Array.from({ length: 2 }).map((_, boxIdx) => (
-        <div
-          key={boxIdx}
-          className="bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440] rounded-xl p-5 space-y-4"
-        >
-          <div className="flex items-center justify-between">
-            <div className="h-4 w-32 rounded bg-[#E8ECE8] dark:bg-[#17212C]" />
-            <div className="h-3 w-14 rounded bg-[#E8ECE8] dark:bg-[#17212C]" />
-          </div>
-          <div className="space-y-3">
-            {Array.from({ length: 4 }).map((_, rowIdx) => (
-              <div key={rowIdx} className="h-9 rounded bg-[#E8ECE8]/80 dark:bg-[#17212C]" />
-            ))}
-          </div>
-        </div>
-      ))}
+    {/* Middle row: Chart + Quick actions */}
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <div className="lg:col-span-8 bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-6 h-60" />
+      <div className="lg:col-span-4 bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-6 h-60" />
+    </div>
+
+    {/* Bottom row: Recent invoices + Recent payments */}
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <div className="lg:col-span-8 bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-6 h-64" />
+      <div className="lg:col-span-4 bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-6 h-64" />
     </div>
   </div>
 );

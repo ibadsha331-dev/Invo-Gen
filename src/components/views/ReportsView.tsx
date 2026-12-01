@@ -92,6 +92,13 @@ export const ReportsView: React.FC = () => {
     custom: `${customStart || '...'} to ${customEnd || '...'}`,
   };
 
+  const collectedPct =
+    metrics.primaryTotals.totalBilled > 0
+      ? Math.round((metrics.primaryTotals.totalReceived / metrics.primaryTotals.totalBilled) * 100)
+      : 0;
+  const openInvoicesCount =
+    metrics.unpaidInvoices + metrics.partiallyPaidInvoices + metrics.overdueInvoices;
+
   const handleExportCsv = () => {
     const csv = buildCsv(
       ['Currency', 'Total Billed', 'Payments Received', 'Refunds', 'Net Collected', 'Outstanding', 'Overdue'],
@@ -139,23 +146,59 @@ export const ReportsView: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 font-sans">
       <SubtleProgressBar active={pdfBusy} label="Generating financial report PDF..." />
-      <div className="flex flex-wrap items-end justify-between gap-4">
+
+      {/* Page Header */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-[24px] font-semibold tracking-tight text-[#202722] dark:text-[#F3F5F7]">
+          <h1 className="text-[24px] font-semibold tracking-tight text-[#111827] dark:text-[#F3F6FA] leading-tight">
             Reports
-          </h2>
-          <p className="text-xs text-[#515B54] dark:text-[#B7C0CA] mt-1">
-            Revenue trends, client totals, and currency-isolated financial summaries.
+          </h1>
+          <p className="text-[13px] text-[#64748B] dark:text-[#94A3B8] mt-1">
+            Revenue and collections
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Report period"
+            value={preset}
+            onChange={(e) => setPreset(e.target.value as DatePreset)}
+            className="px-3 py-1.5 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923] text-[#111827] dark:text-[#F3F6FA] focus:outline-none focus:border-[#2B82C9] dark:focus:border-[#3B96DF]"
+          >
+            <option value="all">All Time</option>
+            <option value="this_week">This Week</option>
+            <option value="this_month">This Month</option>
+            <option value="last_month">Last Month</option>
+            <option value="this_year">This Year</option>
+            <option value="last_year">Last Year</option>
+            <option value="custom">Custom</option>
+          </select>
+
+          {availableCurrencies.length > 1 && (
+            <div className="inline-flex items-center p-0.5 rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37]">
+              {availableCurrencies.map((code) => (
+                <button
+                  key={code}
+                  type="button"
+                  onClick={() => setSelectedCurrency(code)}
+                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
+                    selectedCurrency === code
+                      ? 'bg-[#2B82C9] text-white'
+                      : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA]'
+                  }`}
+                >
+                  {code}
+                </button>
+              ))}
+            </div>
+          )}
+
           <button
             type="button"
             onClick={handleExportCsv}
-            className="px-3 py-1.5 text-xs font-medium rounded-md border border-[#C9D1CA] dark:border-[#293440] bg-white dark:bg-[#111821] text-[#202722] dark:text-[#F3F5F7] hover:bg-[#E8ECE8] dark:hover:bg-[#17212C] inline-flex items-center gap-1.5"
+            className="px-3 py-1.5 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-1.5"
           >
             <FileSpreadsheet className="w-3.5 h-3.5" /> Export CSV
           </button>
@@ -163,102 +206,96 @@ export const ReportsView: React.FC = () => {
             type="button"
             disabled={pdfBusy}
             onClick={() => void handleExportPdf()}
-            className="px-3.5 py-1.5 text-xs font-medium rounded-md bg-[#5489AA] hover:bg-[#416F8D] text-white inline-flex items-center gap-1.5 disabled:opacity-60"
+            className="px-3.5 py-1.5 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center gap-1.5 disabled:opacity-60 shadow-xs"
           >
             {pdfBusy ? <InlineSpinner className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5" />}
-            {pdfBusy ? 'Generating...' : 'Export PDF Report'}
+            {pdfBusy ? 'Generating...' : 'Export PDF'}
           </button>
         </div>
       </div>
 
-      {/* Period & Currency Toolbar */}
-      <div className="bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440] rounded-lg p-3.5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {(
-            [
-              ['all', 'All Time'],
-              ['this_week', 'This Week'],
-              ['this_month', 'This Month'],
-              ['last_month', 'Last Month'],
-              ['this_year', 'This Year'],
-              ['last_year', 'Last Year'],
-              ['custom', 'Custom'],
-            ] as [DatePreset, string][]
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setPreset(key)}
-              className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
-                preset === key
-                  ? 'bg-[#D5E5EF] dark:bg-[#203B50] text-[#416F8D] dark:text-[#83B8D8]'
-                  : 'text-[#515B54] dark:text-[#B7C0CA] hover:bg-[#E8ECE8] dark:hover:bg-[#17212C]'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-          {preset === 'custom' && (
-            <div className="flex items-center gap-1.5 ml-1">
-              <input
-                type="date"
-                aria-label="Report start date"
-                value={customStart}
-                onChange={(e) => setCustomStart(e.target.value)}
-                className="px-2 py-1 text-xs rounded-md bg-[#F5F6F3] dark:bg-[#0D1218] border border-[#C9D1CA] dark:border-[#293440]"
-              />
-              <input
-                type="date"
-                aria-label="Report end date"
-                value={customEnd}
-                onChange={(e) => setCustomEnd(e.target.value)}
-                className="px-2 py-1 text-xs rounded-md bg-[#F5F6F3] dark:bg-[#0D1218] border border-[#C9D1CA] dark:border-[#293440]"
-              />
-            </div>
-          )}
+      {preset === 'custom' && (
+        <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl px-4 py-3 flex flex-wrap items-center gap-3 text-xs">
+          <span className="text-[#64748B] dark:text-[#94A3B8] font-medium">Custom range:</span>
+          <input
+            type="date"
+            aria-label="Report start date"
+            value={customStart}
+            onChange={(e) => setCustomStart(e.target.value)}
+            className="px-2.5 py-1 text-xs rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37]"
+          />
+          <span className="text-[#64748B]">to</span>
+          <input
+            type="date"
+            aria-label="Report end date"
+            value={customEnd}
+            onChange={(e) => setCustomEnd(e.target.value)}
+            className="px-2.5 py-1 text-xs rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37]"
+          />
+        </div>
+      )}
+
+      {/* 3 KPI Summary Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="bg-white dark:bg-[#111923] border border-[#BFDDF4] dark:border-[#244E74] rounded-xl px-5 py-4">
+          <p className="text-[12px] font-medium text-[#64748B] dark:text-[#94A3B8]">
+            Invoiced ({selectedCurrency})
+          </p>
+          <p className="mt-2 font-inter-num text-[26px] font-semibold tracking-tight text-[#111827] dark:text-[#F3F6FA] leading-none">
+            {formatMoney(metrics.primaryTotals.totalBilled, selectedCurrency)}
+          </p>
+          <p className="mt-2 text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8] font-inter-num">
+            {periodLabels[preset]}
+          </p>
         </div>
 
-        <div className="flex items-center gap-1.5">
-          <span className="text-xs text-[#515B54] dark:text-[#B7C0CA]">Currency:</span>
-          {availableCurrencies.map((code) => (
-            <button
-              key={code}
-              type="button"
-              onClick={() => setSelectedCurrency(code)}
-              className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
-                selectedCurrency === code
-                  ? 'bg-[#5489AA] text-white'
-                  : 'bg-[#E8ECE8] dark:bg-[#17212C] text-[#515B54] dark:text-[#B7C0CA]'
-              }`}
-            >
-              {code}
-            </button>
-          ))}
+        <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl px-5 py-4">
+          <p className="text-[12px] font-medium text-[#64748B] dark:text-[#94A3B8]">
+            Collected
+          </p>
+          <p className="mt-2 font-inter-num text-[26px] font-semibold tracking-tight text-[#111827] dark:text-[#F3F6FA] leading-none">
+            {formatMoney(metrics.primaryTotals.totalReceived, selectedCurrency)}
+          </p>
+          <p className="mt-2 text-[11px] font-medium text-[#1D8A4E] dark:text-emerald-400 font-inter-num">
+            {collectedPct}% of invoiced
+          </p>
+        </div>
+
+        <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl px-5 py-4">
+          <p className="text-[12px] font-medium text-[#64748B] dark:text-[#94A3B8]">
+            Outstanding
+          </p>
+          <p className="mt-2 font-inter-num text-[26px] font-semibold tracking-tight text-[#111827] dark:text-[#F3F6FA] leading-none">
+            {formatMoney(metrics.primaryTotals.pendingAmount, selectedCurrency)}
+          </p>
+          <p className="mt-2 text-[11px] font-medium text-[#C56B19] dark:text-amber-400 font-inter-num">
+            {openInvoicesCount} {openInvoicesCount === 1 ? 'invoice' : 'invoices'}
+          </p>
         </div>
       </div>
 
       {/* Revenue Analytics & Top Clients */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-8 bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440] rounded-lg p-5 space-y-4">
+        <div className="lg:col-span-8 bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-5 sm:p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
-              <h3 className="text-base font-semibold text-[#202722] dark:text-[#F3F5F7]">
-                Revenue & Collection ({selectedCurrency})
-              </h3>
-              <p className="text-xs text-[#515B54] dark:text-[#B7C0CA]">
+              <h2 className="text-[15px] font-semibold text-[#111827] dark:text-[#F3F6FA]">
+                Revenue by month ({selectedCurrency})
+              </h2>
+              <p className="text-xs text-[#64748B] dark:text-[#94A3B8]">
                 Issued invoice totals vs. recorded payments
               </p>
             </div>
-            <div className="flex items-center gap-1 p-0.5 rounded-md bg-[#E8ECE8] dark:bg-[#0D1218] border border-[#C9D1CA] dark:border-[#293440]">
+            <div className="flex items-center gap-1 p-0.5 rounded-lg bg-[#F4F7FA] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37]">
               {(['weekly', 'monthly', 'yearly'] as const).map((g) => (
                 <button
                   key={g}
                   type="button"
                   onClick={() => setGranularity(g)}
-                  className={`px-2.5 py-1 text-xs font-medium rounded capitalize transition-colors ${
+                  className={`px-2.5 py-1 text-xs font-medium rounded-md capitalize transition-colors ${
                     granularity === g
-                      ? 'bg-white dark:bg-[#111821] text-[#202722] dark:text-[#F3F5F7]'
-                      : 'text-[#515B54] dark:text-[#B7C0CA]'
+                      ? 'bg-white dark:bg-[#111923] text-[#111827] dark:text-[#F3F6FA] shadow-xs'
+                      : 'text-[#64748B] dark:text-[#94A3B8]'
                   }`}
                 >
                   {g}
@@ -267,24 +304,24 @@ export const ReportsView: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-5 text-xs text-[#515B54] dark:text-[#B7C0CA]">
+          <div className="flex items-center gap-5 text-xs text-[#64748B] dark:text-[#94A3B8]">
             <span className="inline-flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-xs bg-[#C9D1CA] dark:bg-[#293440]" /> Billed
+              <span className="w-2.5 h-2.5 rounded-xs bg-[#BFE0F5] dark:bg-[#244E74]" /> Billed
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-xs bg-[#5489AA] dark:bg-[#83B8D8]" /> Collected
+              <span className="w-2.5 h-2.5 rounded-xs bg-[#3B96DF]" /> Collected
             </span>
           </div>
 
           {timeSeries.length === 0 ? (
-            <div className="h-56 flex items-center justify-center text-xs text-[#515B54] dark:text-[#B7C0CA] border border-dashed border-[#C9D1CA] dark:border-[#293440] rounded-md">
+            <div className="h-56 flex items-center justify-center text-xs text-[#64748B] dark:text-[#94A3B8] border border-dashed border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl">
               No {selectedCurrency} activity in the selected period.
             </div>
           ) : (
-            <div className="relative h-56 flex items-end gap-4 pt-6 pb-8 px-2 border-b border-[#C9D1CA] dark:border-[#293440]">
+            <div className="relative h-56 flex items-end gap-4 pt-6 pb-8 px-2 border-b border-[#E5EAF0] dark:border-[#1F2A37]">
               {timeSeries.map((pt, idx) => {
-                const billedH = Math.max(4, Math.round((pt.billed / maxChartVal) * 155));
-                const collectedH = Math.max(4, Math.round((pt.collected / maxChartVal) * 155));
+                const billedH = Math.max(6, Math.round((pt.billed / maxChartVal) * 155));
+                const collectedH = Math.max(6, Math.round((pt.collected / maxChartVal) * 155));
                 return (
                   <div
                     key={pt.key}
@@ -293,12 +330,12 @@ export const ReportsView: React.FC = () => {
                     className="flex-1 min-w-[40px] flex flex-col items-center justify-end h-full relative"
                   >
                     {hoveredIdx === idx && (
-                      <div className="absolute -top-2 z-10 bg-white dark:bg-[#17212C] text-[#202722] dark:text-[#F3F5F7] border border-[#C9D1CA] dark:border-[#293440] rounded-md px-2.5 py-1.5 text-[11px] shadow-md whitespace-nowrap pointer-events-none">
+                      <div className="absolute -top-2 z-10 bg-white dark:bg-[#16202C] text-[#111827] dark:text-[#F3F6FA] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-lg px-2.5 py-1.5 text-[11px] shadow-md whitespace-nowrap pointer-events-none">
                         <p className="font-medium">{pt.label}</p>
-                        <p className="font-mono-num text-[#515B54] dark:text-[#B7C0CA]">
+                        <p className="font-inter-num text-[#64748B] dark:text-[#94A3B8]">
                           Billed: {formatMoney(pt.billed, selectedCurrency)}
                         </p>
-                        <p className="font-mono-num text-[#416F8D] dark:text-[#83B8D8]">
+                        <p className="font-inter-num text-[#2B82C9] dark:text-[#60A5FA]">
                           Collected: {formatMoney(pt.collected, selectedCurrency)}
                         </p>
                       </div>
@@ -306,14 +343,14 @@ export const ReportsView: React.FC = () => {
                     <div className="flex items-end gap-1.5">
                       <div
                         style={{ height: `${billedH}px` }}
-                        className="w-4 sm:w-5 rounded-t-xs bg-[#C9D1CA] dark:bg-[#293440] transition-all"
+                        className="w-5 sm:w-6 rounded-t-md bg-[#BFE0F5] dark:bg-[#244E74] transition-all"
                       />
                       <div
                         style={{ height: `${collectedH}px` }}
-                        className="w-4 sm:w-5 rounded-t-xs bg-[#5489AA] dark:bg-[#83B8D8] transition-all"
+                        className="w-5 sm:w-6 rounded-t-md bg-[#3B96DF] transition-all"
                       />
                     </div>
-                    <span className="absolute -bottom-6 text-[11px] font-mono-num text-[#515B54] dark:text-[#B7C0CA] whitespace-nowrap">
+                    <span className="absolute -bottom-6 text-[11px] font-inter-num text-[#64748B] dark:text-[#94A3B8] whitespace-nowrap">
                       {pt.label}
                     </span>
                   </div>
@@ -324,15 +361,15 @@ export const ReportsView: React.FC = () => {
         </div>
 
         {/* Top Clients */}
-        <div className="lg:col-span-4 bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440] rounded-lg p-5 space-y-4">
+        <div className="lg:col-span-4 bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-5 sm:p-6 space-y-4">
           <div>
-            <h3 className="text-base font-semibold text-[#202722] dark:text-[#F3F5F7]">
-              Top Clients ({selectedCurrency})
-            </h3>
-            <p className="text-xs text-[#515B54] dark:text-[#B7C0CA]">Collected vs billed</p>
+            <h2 className="text-[15px] font-semibold text-[#111827] dark:text-[#F3F6FA]">
+              Top clients ({selectedCurrency})
+            </h2>
+            <p className="text-xs text-[#64748B] dark:text-[#94A3B8]">Collected vs billed</p>
           </div>
           {revenueByClient.length === 0 ? (
-            <p className="text-xs text-[#515B54] dark:text-[#B7C0CA] py-8 text-center">
+            <p className="text-xs text-[#64748B] dark:text-[#94A3B8] py-8 text-center">
               No billed clients in {selectedCurrency} yet.
             </p>
           ) : (
@@ -342,16 +379,16 @@ export const ReportsView: React.FC = () => {
                 return (
                   <div key={c.id} className="space-y-1.5">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="font-medium text-[#202722] dark:text-[#F3F5F7] truncate">
+                      <span className="font-medium text-[#111827] dark:text-[#F3F6FA] truncate">
                         {c.name}
                       </span>
-                      <span className="font-mono-num text-[#515B54] dark:text-[#B7C0CA] shrink-0">
+                      <span className="font-inter-num text-[#64748B] dark:text-[#94A3B8] shrink-0">
                         {formatMoney(c.collected, selectedCurrency)}
                       </span>
                     </div>
-                    <div className="h-1.5 rounded-full bg-[#E8ECE8] dark:bg-[#17212C] overflow-hidden">
+                    <div className="h-1.5 rounded-full bg-[#EEF2F6] dark:bg-[#16202C] overflow-hidden">
                       <div
-                        className="h-full bg-[#5489AA] dark:bg-[#83B8D8] rounded-full"
+                        className="h-full bg-[#3B96DF] rounded-full"
                         style={{ width: `${pct}%` }}
                       />
                     </div>
@@ -364,48 +401,50 @@ export const ReportsView: React.FC = () => {
       </div>
 
       {/* Multi-currency Financial Report */}
-      <div className="bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440] rounded-lg overflow-hidden">
-        <div className="px-5 py-4 border-b border-[#C9D1CA] dark:border-[#293440]">
-          <h3 className="text-base font-semibold">Financial Summary by Currency</h3>
-          <p className="text-xs text-[#515B54] dark:text-[#B7C0CA]">
+      <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl overflow-hidden">
+        <div className="px-5 py-4 border-b border-[#E5EAF0] dark:border-[#1F2A37]">
+          <h2 className="text-[15px] font-semibold text-[#111827] dark:text-[#F3F6FA]">
+            Financial summary by currency
+          </h2>
+          <p className="text-xs text-[#64748B] dark:text-[#94A3B8]">
             Currencies are tracked separately without unverified conversion. Drafts and cancelled invoices are excluded.
           </p>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-sm">
             <thead>
-              <tr className="bg-[#E8ECE8]/60 dark:bg-[#17212C] border-b border-[#C9D1CA] dark:border-[#293440] text-[11px] font-medium text-[#515B54] dark:text-[#B7C0CA]">
-                <th className="py-2.5 px-4">Currency</th>
-                <th className="py-2.5 px-4 text-right">Total Billed</th>
-                <th className="py-2.5 px-4 text-right">Received</th>
-                <th className="py-2.5 px-4 text-right">Refunds</th>
-                <th className="py-2.5 px-4 text-right">Net Collected</th>
-                <th className="py-2.5 px-4 text-right">Outstanding</th>
-                <th className="py-2.5 px-4 text-right">Overdue</th>
+              <tr className="bg-[#F4F7FA] dark:bg-[#16202C] border-b border-[#E5EAF0] dark:border-[#1F2A37] text-[12px] font-medium text-[#64748B] dark:text-[#94A3B8]">
+                <th className="py-3 px-4">Currency</th>
+                <th className="py-3 px-4 text-right">Total Billed</th>
+                <th className="py-3 px-4 text-right">Received</th>
+                <th className="py-3 px-4 text-right">Refunds</th>
+                <th className="py-3 px-4 text-right">Net Collected</th>
+                <th className="py-3 px-4 text-right">Outstanding</th>
+                <th className="py-3 px-4 text-right">Overdue</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#C9D1CA] dark:divide-[#293440]">
+            <tbody className="divide-y divide-[#E5EAF0] dark:divide-[#1F2A37]">
               {metrics.currencyBreakdown.map((row) => (
-                <tr key={row.currency}>
-                  <td className="py-3 px-4 font-mono-num text-xs font-semibold text-[#416F8D] dark:text-[#83B8D8]">
+                <tr key={row.currency} className="hover:bg-[#F8FAFC] dark:hover:bg-[#16202C]/60 transition-colors">
+                  <td className="py-3 px-4 font-inter-num text-xs font-semibold text-[#2B82C9] dark:text-[#60A5FA]">
                     {row.currency}
                   </td>
-                  <td className="py-3 px-4 text-right font-mono-num text-xs">
+                  <td className="py-3 px-4 text-right font-inter-num text-xs">
                     {formatMoney(row.totalBilled, row.currency)}
                   </td>
-                  <td className="py-3 px-4 text-right font-mono-num text-xs text-emerald-700 dark:text-emerald-400 font-medium">
+                  <td className="py-3 px-4 text-right font-inter-num text-xs text-[#1D8A4E] dark:text-emerald-400 font-medium">
                     {formatMoney(row.totalReceived, row.currency)}
                   </td>
-                  <td className="py-3 px-4 text-right font-mono-num text-xs text-rose-700 dark:text-rose-400">
+                  <td className="py-3 px-4 text-right font-inter-num text-xs text-[#C83A3A] dark:text-rose-400">
                     {formatMoney(row.refundsTotal, row.currency)}
                   </td>
-                  <td className="py-3 px-4 text-right font-mono-num text-xs font-medium">
+                  <td className="py-3 px-4 text-right font-inter-num text-xs font-medium">
                     {formatMoney(row.netCollected, row.currency)}
                   </td>
-                  <td className="py-3 px-4 text-right font-mono-num text-xs text-amber-700 dark:text-amber-400">
+                  <td className="py-3 px-4 text-right font-inter-num text-xs text-[#C56B19] dark:text-amber-400">
                     {formatMoney(row.pendingAmount, row.currency)}
                   </td>
-                  <td className="py-3 px-4 text-right font-mono-num text-xs text-rose-700 dark:text-rose-400 font-medium">
+                  <td className="py-3 px-4 text-right font-inter-num text-xs text-[#C83A3A] dark:text-rose-400 font-medium">
                     {formatMoney(row.overdueAmount, row.currency)}
                   </td>
                 </tr>
@@ -417,8 +456,10 @@ export const ReportsView: React.FC = () => {
 
       {/* Invoice & Project Reports */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div className="bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440] rounded-lg p-5 space-y-4">
-          <h3 className="text-base font-semibold">Invoice Status Breakdown</h3>
+        <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-5 space-y-4">
+          <h2 className="text-[15px] font-semibold text-[#111827] dark:text-[#F3F6FA]">
+            Invoice status breakdown
+          </h2>
           <div className="grid grid-cols-2 gap-2.5 text-xs">
             {[
               ['Total Invoices', metrics.totalInvoices],
@@ -431,17 +472,19 @@ export const ReportsView: React.FC = () => {
             ].map(([label, val]) => (
               <div
                 key={String(label)}
-                className="flex items-center justify-between p-3 rounded-md bg-[#F5F6F3] dark:bg-[#0D1218] border border-[#C9D1CA] dark:border-[#293440]"
+                className="flex items-center justify-between p-3 rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37]"
               >
-                <span className="text-[#515B54] dark:text-[#B7C0CA]">{label}</span>
-                <span className="font-mono-num font-semibold text-sm">{val}</span>
+                <span className="text-[#64748B] dark:text-[#94A3B8]">{label}</span>
+                <span className="font-inter-num font-semibold text-sm text-[#111827] dark:text-[#F3F6FA]">{val}</span>
               </div>
             ))}
           </div>
         </div>
 
-        <div className="bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440] rounded-lg p-5 space-y-4">
-          <h3 className="text-base font-semibold">Project Pipeline Breakdown</h3>
+        <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-5 space-y-4">
+          <h2 className="text-[15px] font-semibold text-[#111827] dark:text-[#F3F6FA]">
+            Project pipeline breakdown
+          </h2>
           <div className="grid grid-cols-2 gap-2.5 text-xs">
             {[
               ['Active Projects', metrics.activeProjects],
@@ -453,10 +496,10 @@ export const ReportsView: React.FC = () => {
             ].map(([label, val]) => (
               <div
                 key={String(label)}
-                className="flex items-center justify-between p-3 rounded-md bg-[#F5F6F3] dark:bg-[#0D1218] border border-[#C9D1CA] dark:border-[#293440]"
+                className="flex items-center justify-between p-3 rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37]"
               >
-                <span className="text-[#515B54] dark:text-[#B7C0CA]">{label}</span>
-                <span className="font-mono-num font-semibold text-sm">{val}</span>
+                <span className="text-[#64748B] dark:text-[#94A3B8]">{label}</span>
+                <span className="font-inter-num font-semibold text-sm text-[#111827] dark:text-[#F3F6FA]">{val}</span>
               </div>
             ))}
           </div>
@@ -465,3 +508,4 @@ export const ReportsView: React.FC = () => {
     </div>
   );
 };
+

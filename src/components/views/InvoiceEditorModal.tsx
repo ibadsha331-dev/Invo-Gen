@@ -38,7 +38,9 @@ import { generateInvoicePdf } from '../../lib/pdfGenerator';
 import { validateUpiId } from '../../lib/upi';
 import { InvoiceTemplateRenderer, TEMPLATE_CATALOG } from '../invoices/InvoiceTemplateRenderer';
 import { InlineSpinner } from '../ui/MotionPrimitives';
+import { ModalPortal } from '../ui/SharedUi';
 import type {
+  Client,
   CurrencyCode,
   DiscountType,
   Invoice,
@@ -212,6 +214,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
   });
 
   // Inline Quick Client Create
+  const [justCreatedClient, setJustCreatedClient] = useState<Client | null>(null);
   const [newClientOpen, setNewClientOpen] = useState(false);
   const [newClientName, setNewClientName] = useState('');
   const [newClientCompany, setNewClientCompany] = useState('');
@@ -264,7 +267,18 @@ export const InvoiceEditorModal: React.FC<Props> = ({
   const [pdfBusy, setPdfBusy] = useState(false);
   const [error, setError] = useState('');
 
-  const selectedClient = clients.find((c) => c.id === clientId);
+  const selectableClients = useMemo(() => {
+    const active = clients.filter((c) => !c.archived || c.id === clientId);
+    if (justCreatedClient && !active.some((c) => c.id === justCreatedClient.id)) {
+      return [justCreatedClient, ...active];
+    }
+    return active;
+  }, [clients, clientId, justCreatedClient]);
+
+  const selectedClient =
+    selectableClients.find((c) => c.id === clientId) ||
+    clients.find((c) => c.id === clientId) ||
+    (justCreatedClient?.id === clientId ? justCreatedClient : undefined);
   const clientProjects = projects.filter((p) => p.clientId === clientId);
 
   const effectiveTaxRate = taxEnabled ? Number(invoiceTaxRate) || 0 : 0;
@@ -541,6 +555,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
         country: 'India',
         archived: false,
       });
+      setJustCreatedClient(created);
       setClientId(created.id);
       setProjectId('');
       setClientAddressOverride(created.billingAddress || '');
@@ -653,33 +668,35 @@ export const InvoiceEditorModal: React.FC<Props> = ({
   };
 
   const inputCls =
-    'w-full px-3 py-2 text-sm rounded-md bg-[#F5F6F3] dark:bg-[#0D1218] border border-[#C9D1CA] dark:border-[#293440] text-[#202722] dark:text-[#F3F5F7] focus:outline-none focus:border-[#5489AA] dark:focus:border-[#83B8D8]';
-  const labelCls = 'block text-xs font-medium text-[#515B54] dark:text-[#B7C0CA] mb-1';
+    'w-full px-3 py-2 text-sm rounded-lg bg-[#F8FAFC] dark:bg-[#0D141D] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] focus:outline-none focus:border-[#2B82C9] dark:focus:border-[#60A5FA]';
+  const labelCls = 'block text-xs font-medium text-[#64748B] dark:text-[#94A3B8] mb-1.5';
+  const hasUpiConfigured = settingsHasUpi || Boolean(editingInvoice?.upiSnapshot?.upiId);
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-[#F5F6F3] dark:bg-[#0D1218] text-[#202722] dark:text-[#F3F5F7] flex flex-col overflow-hidden"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Invoice Editor"
-    >
+    <ModalPortal>
+      <div
+        className="fixed inset-0 z-50 bg-[#F8FAFC] dark:bg-[#0A0F16] text-[#111827] dark:text-[#F3F6FA] flex flex-col overflow-hidden"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Invoice Editor"
+      >
       {/* Top Bar */}
-      <div className="no-print px-5 sm:px-6 py-3 bg-white dark:bg-[#111821] border-b border-[#C9D1CA] dark:border-[#293440] flex flex-wrap items-center justify-between gap-3 shrink-0">
+      <div className="no-print px-5 sm:px-6 py-3.5 bg-white dark:bg-[#111923] border-b border-[#E5EAF0] dark:border-[#1F2A37] flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-3">
           <button
             type="button"
             aria-label="Close invoice editor"
             onClick={onClose}
-            className="p-1.5 rounded-md text-[#515B54] dark:text-[#B7C0CA] hover:text-[#202722] dark:hover:text-[#F3F5F7] hover:bg-[#E8ECE8] dark:hover:bg-[#17212C]"
+            className="p-1.5 rounded-lg text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
           <div>
-            <h2 className="text-sm font-semibold text-[#202722] dark:text-[#F3F5F7]">
-              {editingInvoice ? `Edit ${editingInvoice.invoiceNumber}` : 'New Invoice'}
+            <h2 className="text-base font-bold tracking-tight text-[#111827] dark:text-[#F3F6FA]">
+              {editingInvoice ? `Edit ${editingInvoice.invoiceNumber}` : 'New invoice'}
             </h2>
-            <p className="text-[11px] text-[#707B73] dark:text-[#8793A1]">
-              Live preview · Switch templates or color themes anytime
+            <p className="text-xs text-[#64748B] dark:text-[#94A3B8] font-inter-num">
+              {invoiceNumber || 'INV-0001'} · {status}
             </p>
           </div>
         </div>
@@ -689,56 +706,607 @@ export const InvoiceEditorModal: React.FC<Props> = ({
             type="button"
             disabled={pdfBusy}
             onClick={() => void handleDownloadPdf()}
-            className="px-3 py-1.5 text-xs font-medium rounded-md border border-[#C9D1CA] dark:border-[#293440] bg-white dark:bg-[#17212C] hover:bg-[#E8ECE8] dark:hover:bg-[#1F2C3B] inline-flex items-center gap-1.5 disabled:opacity-60"
+            className="px-3 py-1.5 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#16202C] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#1F2A37] inline-flex items-center gap-1.5 disabled:opacity-60 transition-colors"
           >
             {pdfBusy ? (
-              <InlineSpinner className="w-3.5 h-3.5 text-[#416F8D] dark:text-[#83B8D8]" />
+              <InlineSpinner className="w-3.5 h-3.5 text-[#2B82C9] dark:text-[#60A5FA]" />
             ) : (
-              <Download className="w-3.5 h-3.5 text-[#416F8D] dark:text-[#83B8D8]" />
+              <Download className="w-3.5 h-3.5 text-[#2B82C9] dark:text-[#60A5FA]" />
             )}
             {pdfBusy ? 'Exporting...' : 'PDF'}
           </button>
           <button
             type="button"
             onClick={() => window.print()}
-            className="px-3 py-1.5 text-xs font-medium rounded-md border border-[#C9D1CA] dark:border-[#293440] bg-white dark:bg-[#17212C] hover:bg-[#E8ECE8] dark:hover:bg-[#1F2C3B] inline-flex items-center gap-1.5"
+            className="px-3 py-1.5 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#16202C] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#1F2A37] inline-flex items-center gap-1.5 transition-colors"
           >
-            <Printer className="w-3.5 h-3.5" /> Print
+            <Printer className="w-3.5 h-3.5 text-[#64748B] dark:text-[#94A3B8]" /> Print
           </button>
           <button
             type="button"
             disabled={saving}
             onClick={() => void handlePersist('Draft')}
-            className="px-3.5 py-1.5 text-xs font-medium rounded-md border border-[#C9D1CA] dark:border-[#293440] bg-white dark:bg-[#17212C] hover:bg-[#E8ECE8] dark:hover:bg-[#1F2C3B] disabled:opacity-60"
+            className="px-3.5 py-1.5 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#16202C] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#1F2A37] disabled:opacity-60 transition-colors"
           >
-            Save Draft
+            Save draft
           </button>
           <button
             type="button"
             disabled={saving}
             onClick={() => void handlePersist(status === 'Draft' ? 'Sent' : status)}
-            className="px-4 py-1.5 text-xs font-medium rounded-md bg-[#5489AA] hover:bg-[#416F8D] text-white inline-flex items-center gap-1.5 disabled:opacity-60 transition-colors"
+            className="px-4 py-1.5 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center gap-1.5 disabled:opacity-60 transition-colors"
           >
             {saving ? <InlineSpinner className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5" />}
-            {saving ? 'Saving...' : editingInvoice ? 'Save Changes' : 'Save & Issue'}
+            {saving ? 'Saving...' : editingInvoice ? 'Save changes' : 'Send'}
           </button>
         </div>
       </div>
 
       {/* Split Editor + Live Preview */}
-      <div className="flex-1 grid grid-cols-1 xl:grid-cols-12 overflow-y-auto xl:overflow-hidden">
+      <div className="flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-12 overflow-y-auto xl:overflow-hidden">
         {/* Left Form Controls */}
-        <div className="no-print xl:col-span-6 xl:overflow-y-auto p-4 sm:p-6 space-y-5 border-b xl:border-b-0 xl:border-r border-[#C9D1CA] dark:border-[#293440] bg-[#F5F6F3] dark:bg-[#0D1218]">
+        <div className="no-print xl:col-span-6 xl:h-full min-h-0 xl:overflow-y-auto p-4 sm:p-6 space-y-4 border-b xl:border-b-0 xl:border-r border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F8FAFC] dark:bg-[#0A0F16]">
           {error && (
-            <div className="text-xs bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-300 rounded-md p-3">
+            <div className="text-xs bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-300 rounded-xl p-3">
               {error}
             </div>
           )}
 
+          {/* Primary Metadata Card (Bill to, Currency, Dates, Sender) */}
+          <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-4 sm:p-5 space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label htmlFor="inv-client" className="text-xs font-medium text-[#64748B] dark:text-[#94A3B8]">
+                    Bill to *
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setNewClientOpen((v) => !v)}
+                    className="text-xs font-medium text-[#2B82C9] dark:text-[#60A5FA] hover:underline inline-flex items-center gap-1"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    {newClientOpen ? 'Cancel' : 'New client'}
+                  </button>
+                </div>
+                <select
+                  id="inv-client"
+                  value={clientId}
+                  onChange={(e) => handleSelectClient(e.target.value)}
+                  className={inputCls}
+                >
+                  <option value="">Select client...</option>
+                  {selectableClients.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.company ? `${c.company} (${c.name})` : c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="inv-currency" className={labelCls}>
+                  Currency
+                </label>
+                <select
+                  id="inv-currency"
+                  value={currency}
+                  onChange={(e) => setCurrency(e.target.value as CurrencyCode)}
+                  className={inputCls}
+                >
+                  {CURRENCY_LIST.map((c) => (
+                    <option key={c.code} value={c.code}>
+                      {c.code} ({c.symbol})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Inline New Client Quick Form */}
+              {newClientOpen && (
+                <div className="sm:col-span-2 p-3.5 rounded-xl bg-[#F8FAFC] dark:bg-[#0D141D] border border-[#7FB6E3] dark:border-[#244E74] space-y-2.5">
+                  <p className="text-xs font-semibold text-[#111827] dark:text-[#F3F6FA]">
+                    Quick create client
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <input
+                      aria-label="New client contact name"
+                      placeholder="Contact name *"
+                      value={newClientName}
+                      onChange={(e) => setNewClientName(e.target.value)}
+                      className={inputCls}
+                    />
+                    <input
+                      aria-label="New client company"
+                      placeholder="Company (optional)"
+                      value={newClientCompany}
+                      onChange={(e) => setNewClientCompany(e.target.value)}
+                      className={inputCls}
+                    />
+                    <input
+                      aria-label="New client email"
+                      type="email"
+                      placeholder="Email (optional)"
+                      value={newClientEmail}
+                      onChange={(e) => setNewClientEmail(e.target.value)}
+                      className={inputCls}
+                    />
+                    <input
+                      aria-label="New client billing address"
+                      placeholder="Address / City (optional)"
+                      value={newClientAddress}
+                      onChange={(e) => setNewClientAddress(e.target.value)}
+                      className={inputCls}
+                    />
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setNewClientOpen(false)}
+                      className="px-3 py-1.5 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] text-[#64748B] dark:text-[#94A3B8] hover:bg-white dark:hover:bg-[#16202C]"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={creatingClient}
+                      onClick={() => void handleQuickCreateClient()}
+                      className="px-3.5 py-1.5 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white disabled:opacity-60"
+                    >
+                      {creatingClient ? 'Creating...' : 'Save & select'}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label htmlFor="inv-issue" className={labelCls}>
+                  Issue date
+                </label>
+                <input
+                  id="inv-issue"
+                  type="date"
+                  value={issueDate}
+                  onChange={(e) => setIssueDate(e.target.value)}
+                  className={`${inputCls} font-inter-num`}
+                />
+              </div>
+              <div>
+                <label htmlFor="inv-due" className={labelCls}>
+                  Due date
+                </label>
+                <input
+                  id="inv-due"
+                  type="date"
+                  value={dueDate}
+                  onChange={(e) => setDueDate(e.target.value)}
+                  className={`${inputCls} font-inter-num`}
+                />
+              </div>
+
+              <div>
+                <label htmlFor="inv-number" className={labelCls}>
+                  Invoice number *
+                </label>
+                <input
+                  id="inv-number"
+                  value={invoiceNumber}
+                  onChange={(e) => setInvoiceNumber(e.target.value)}
+                  className={`${inputCls} font-inter-num`}
+                />
+              </div>
+              <div>
+                <label htmlFor="inv-project" className={labelCls}>
+                  Linked project
+                </label>
+                <select
+                  id="inv-project"
+                  value={projectId}
+                  onChange={(e) => setProjectId(e.target.value)}
+                  className={inputCls}
+                >
+                  <option value="">None</option>
+                  {clientProjects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="inv-biz-name" className={labelCls}>
+                  From (Your Name / Studio)
+                </label>
+                <input
+                  id="inv-biz-name"
+                  value={bizName}
+                  onChange={(e) => setBizName(e.target.value)}
+                  className={inputCls}
+                />
+              </div>
+              <div>
+                <label htmlFor="inv-biz-email" className={labelCls}>
+                  Your Email
+                </label>
+                <input
+                  id="inv-biz-email"
+                  type="email"
+                  value={bizEmail}
+                  onChange={(e) => setBizEmail(e.target.value)}
+                  className={inputCls}
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Line Items Card */}
+          <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-4 sm:p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-[#111827] dark:text-[#F3F6FA]">
+                Line items
+              </h3>
+              <span className="text-xs text-[#64748B] dark:text-[#94A3B8] font-inter-num">
+                {items.length} {items.length === 1 ? 'item' : 'items'}
+              </span>
+            </div>
+
+            <div className="space-y-2.5">
+              {items.map((item, idx) => {
+                const lineCalc = calculateLineItem(
+                  item,
+                  currency,
+                  effectiveTaxRate,
+                  taxMode,
+                  taxEnabled
+                );
+                return (
+                  <div
+                    key={item.id}
+                    className="p-3 rounded-lg bg-[#F8FAFC] dark:bg-[#0D141D] border border-[#E5EAF0] dark:border-[#1F2A37] space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-inter-num text-[#64748B] dark:text-[#94A3B8]">
+                        Item #{idx + 1} · {formatMoney(lineCalc.lineTotal, currency)}
+                      </span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          aria-label={`Move item ${idx + 1} up`}
+                          onClick={() => moveItem(idx, -1)}
+                          className="p-1 text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA]"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Move item ${idx + 1} down`}
+                          onClick={() => moveItem(idx, 1)}
+                          className="p-1 text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA]"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Remove item ${idx + 1}`}
+                          onClick={() => removeItem(idx)}
+                          disabled={items.length <= 1}
+                          className="p-1 text-[#64748B] dark:text-[#94A3B8] hover:text-rose-500 disabled:opacity-30"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <input
+                      aria-label={`Description for item ${idx + 1}`}
+                      value={item.description}
+                      onChange={(e) => updateItem(idx, { description: e.target.value })}
+                      placeholder="Service or deliverable description"
+                      className="w-full px-3 py-1.5 text-sm rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] focus:outline-none focus:border-[#2B82C9] dark:focus:border-[#60A5FA]"
+                    />
+
+                    <div
+                      className={`grid grid-cols-2 ${
+                        taxEnabled ? 'sm:grid-cols-5' : 'sm:grid-cols-4'
+                      } gap-2`}
+                    >
+                      <div>
+                        <label className="block text-[10px] text-[#64748B] dark:text-[#94A3B8] mb-0.5">
+                          Qty
+                        </label>
+                        <input
+                          type="number"
+                          min="0.01"
+                          step="any"
+                          aria-label={`Quantity for item ${idx + 1}`}
+                          value={item.quantity}
+                          onChange={(e) =>
+                            updateItem(idx, { quantity: Number(e.target.value) || 0 })
+                          }
+                          className="w-full px-2.5 py-1.5 text-xs font-inter-num rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] focus:outline-none focus:border-[#2B82C9]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] text-[#64748B] dark:text-[#94A3B8] mb-0.5">
+                          Unit
+                        </label>
+                        <input
+                          aria-label={`Unit for item ${idx + 1}`}
+                          value={item.unit || ''}
+                          onChange={(e) => updateItem(idx, { unit: e.target.value })}
+                          placeholder="Item"
+                          className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] focus:outline-none focus:border-[#2B82C9]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] text-[#64748B] dark:text-[#94A3B8] mb-0.5">
+                          Unit Price
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          aria-label={`Unit price for item ${idx + 1}`}
+                          value={item.unitPrice}
+                          onChange={(e) =>
+                            updateItem(idx, { unitPrice: Number(e.target.value) || 0 })
+                          }
+                          className="w-full px-2.5 py-1.5 text-xs font-inter-num rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] focus:outline-none focus:border-[#2B82C9]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] text-[#64748B] dark:text-[#94A3B8] mb-0.5">
+                          Disc.
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          aria-label={`Discount for item ${idx + 1}`}
+                          value={item.discountValue ?? 0}
+                          onChange={(e) =>
+                            updateItem(idx, { discountValue: Number(e.target.value) || 0 })
+                          }
+                          className="w-full px-2.5 py-1.5 text-xs font-inter-num rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] focus:outline-none focus:border-[#2B82C9]"
+                        />
+                      </div>
+                      {taxEnabled && (
+                        <div>
+                          <label className="block text-[10px] text-[#64748B] dark:text-[#94A3B8] mb-0.5">
+                            {taxLabel || 'Tax'} %
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            max="100"
+                            step="0.1"
+                            aria-label={`Tax rate for item ${idx + 1}`}
+                            value={item.taxRate ?? 0}
+                            onChange={(e) =>
+                              updateItem(idx, { taxRate: Number(e.target.value) || 0 })
+                            }
+                            className="w-full px-2.5 py-1.5 text-xs font-inter-num rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] focus:outline-none focus:border-[#2B82C9]"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={addItem}
+                className="px-3.5 py-1.5 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#16202C] hover:bg-[#F4F7FA] dark:hover:bg-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] inline-flex items-center gap-1.5 transition-colors"
+              >
+                <Plus className="w-3.5 h-3.5" /> Add item
+              </button>
+            </div>
+          </div>
+
+          {/* Tax, Discount & Summary Card */}
+          <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-4 sm:p-5 space-y-3.5">
+            {/* Tax Row with Off / On pill switch */}
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <span className="text-sm font-medium text-[#111827] dark:text-[#F3F6FA]">
+                  Tax ({taxLabel || 'GST'})
+                </span>
+                <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
+                  Apply GST, VAT, or custom tax rates
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={taxEnabled}
+                aria-label="Add tax to this invoice"
+                onClick={() => {
+                  const next = !taxEnabled;
+                  setTaxEnabled(next);
+                  if (next) {
+                    const rate = Number(invoiceTaxRate) || settings.defaultTaxRate || 18;
+                    if (!Number(invoiceTaxRate)) setInvoiceTaxRate(String(rate));
+                    setItems((prev) =>
+                      prev.map((it) => ({
+                        ...it,
+                        taxRate: it.taxRate && it.taxRate > 0 ? it.taxRate : rate,
+                      }))
+                    );
+                  }
+                }}
+                className={`px-3 py-1 rounded-full text-xs font-medium border transition-colors ${
+                  taxEnabled
+                    ? 'bg-[#E5F1FA] dark:bg-[#17304A] border-[#7FB6E3] dark:border-[#244E74] text-[#1E6BA8] dark:text-[#7CC4F8]'
+                    : 'bg-[#F8FAFC] dark:bg-[#0D141D] border-[#E5EAF0] dark:border-[#1F2A37] text-[#64748B] dark:text-[#94A3B8]'
+                }`}
+              >
+                {taxEnabled ? 'On' : 'Off'}
+              </button>
+            </div>
+
+            {taxEnabled && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                <div>
+                  <label htmlFor="inv-tax-label" className={labelCls}>
+                    Tax Label
+                  </label>
+                  <input
+                    id="inv-tax-label"
+                    value={taxLabel}
+                    onChange={(e) => setTaxLabel(e.target.value)}
+                    placeholder="GST / VAT / Tax"
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="inv-tax-mode" className={labelCls}>
+                    Tax Pricing
+                  </label>
+                  <select
+                    id="inv-tax-mode"
+                    value={taxMode}
+                    onChange={(e) => setTaxMode(e.target.value as TaxMode)}
+                    className={inputCls}
+                  >
+                    <option value="exclusive">Tax Exclusive</option>
+                    <option value="inclusive">Tax Inclusive</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="inv-tax-rate" className={labelCls}>
+                    Default Tax %
+                  </label>
+                  <input
+                    id="inv-tax-rate"
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="0.1"
+                    value={invoiceTaxRate}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setInvoiceTaxRate(val);
+                      const num = Number(val) || 0;
+                      setItems((prev) => prev.map((it) => ({ ...it, taxRate: num })));
+                    }}
+                    className={`${inputCls} font-inter-num`}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Discount & Additional Charges */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-[#E5EAF0] dark:border-[#1F2A37]">
+              <div>
+                <label className={labelCls}>Discount</label>
+                <div className="flex gap-1.5">
+                  <select
+                    aria-label="Invoice discount type"
+                    value={discountType}
+                    onChange={(e) => setDiscountType(e.target.value as DiscountType)}
+                    className="px-2.5 py-2 text-xs rounded-lg bg-[#F8FAFC] dark:bg-[#0D141D] border border-[#E5EAF0] dark:border-[#1F2A37] focus:outline-none focus:border-[#2B82C9]"
+                  >
+                    <option value="percentage">%</option>
+                    <option value="fixed">Flat</option>
+                  </select>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    aria-label="Invoice discount value"
+                    value={discountValue}
+                    onChange={(e) => setDiscountValue(e.target.value)}
+                    className={`${inputCls} font-inter-num`}
+                  />
+                </div>
+              </div>
+              <div>
+                <label htmlFor="inv-extra-charges" className={labelCls}>
+                  Additional charges
+                </label>
+                <input
+                  id="inv-extra-charges"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={additionalCharges}
+                  onChange={(e) => setAdditionalCharges(e.target.value)}
+                  className={`${inputCls} font-inter-num`}
+                />
+              </div>
+            </div>
+
+            {/* Clean Total Summary matching Page 9 */}
+            <div className="pt-3 border-t border-[#E5EAF0] dark:border-[#1F2A37] space-y-1.5">
+              {(liveTotals.totalDiscounts > 0 || liveTotals.totalTaxes > 0 || Number(additionalCharges) > 0) && (
+                <div className="flex items-center justify-between text-xs text-[#64748B] dark:text-[#94A3B8]">
+                  <span>Subtotal</span>
+                  <span className="font-inter-num">{formatMoney(liveTotals.subtotal, currency)}</span>
+                </div>
+              )}
+              {liveTotals.totalTaxes > 0 && (
+                <div className="flex items-center justify-between text-xs text-[#64748B] dark:text-[#94A3B8]">
+                  <span>{taxLabel || 'Tax'}</span>
+                  <span className="font-inter-num">{formatMoney(liveTotals.totalTaxes, currency)}</span>
+                </div>
+              )}
+              <div className="flex items-baseline justify-between pt-0.5">
+                <span className="text-sm font-semibold text-[#111827] dark:text-[#F3F6FA]">
+                  Total ({currency})
+                </span>
+                <span className="font-inter-num text-xl font-bold text-[#111827] dark:text-[#F3F6FA]">
+                  {formatMoney(liveTotals.grandTotal, currency)}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* UPI QR Card matching Page 9 */}
+          <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-4 sm:p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-[#111827] dark:text-[#F3F6FA]">UPI QR</h3>
+              <span className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
+                {includeUpiQr && hasUpiConfigured ? 'Active on sheet' : 'Optional'}
+              </span>
+            </div>
+
+            <label
+              className={`block w-full rounded-xl border border-dashed p-4 text-center transition-colors ${
+                hasUpiConfigured ? 'cursor-pointer' : 'cursor-not-allowed opacity-70'
+              } ${
+                includeUpiQr && hasUpiConfigured
+                  ? 'border-[#2B82C9] dark:border-[#60A5FA] bg-[#E5F1FA]/60 dark:bg-[#17304A]/60'
+                  : 'border-[#7FB6E3] dark:border-[#244E74] bg-[#F3F8FD] dark:bg-[#0D1926] hover:bg-[#EAF3FB] dark:hover:bg-[#112131]'
+              }`}
+            >
+              <input
+                type="checkbox"
+                aria-label="Include UPI payment QR code"
+                disabled={!hasUpiConfigured}
+                checked={includeUpiQr}
+                onChange={(e) => setIncludeUpiQr(e.target.checked)}
+                className="sr-only"
+              />
+              <span className="block text-xs font-medium text-[#1E6BA8] dark:text-[#7CC4F8]">
+                {hasUpiConfigured
+                  ? includeUpiQr
+                    ? `UPI QR included · ${resolvedUpiSnapshot?.upiId || settings.upiId} (${
+                        resolvedUpiSnapshot?.qrMode === 'static' ? 'Static QR' : 'bottom-right balance QR'
+                      }) — Click to disable`
+                    : `Include UPI QR · bottom-right (${resolvedUpiSnapshot?.upiId || settings.upiId})`
+                  : 'Configure UPI ID or static QR in Settings → UPI QR code'}
+              </span>
+            </label>
+          </div>
+
           {/* Template & Multi-Token Color Theme */}
-          <div className="bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440] rounded-lg p-4 space-y-4">
+          <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-4 sm:p-5 space-y-4">
             <div>
-              <label className="block text-[11px] font-semibold tracking-wider text-[#707B73] dark:text-[#8793A1] mb-2">
+              <label className="block text-[11px] font-semibold tracking-wider text-[#64748B] dark:text-[#94A3B8] mb-2">
                 TEMPLATE
               </label>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -747,13 +1315,13 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                     key={t.id}
                     type="button"
                     onClick={() => handleTemplateSwitch(t.id)}
-                    className={`p-2.5 rounded-md border text-left transition-colors ${
+                    className={`p-2.5 rounded-lg border text-left transition-colors ${
                       templateId === t.id
-                        ? 'border-[#5489AA] dark:border-[#83B8D8] bg-[#D5E5EF] dark:bg-[#203B50] text-[#202722] dark:text-[#F3F5F7]'
-                        : 'border-[#C9D1CA] dark:border-[#293440] bg-[#F5F6F3] dark:bg-[#0D1218] text-[#515B54] dark:text-[#B7C0CA] hover:text-[#202722] dark:hover:text-[#F3F5F7]'
+                        ? 'border-[#2B82C9] dark:border-[#60A5FA] bg-[#E5F1FA] dark:bg-[#17304A] text-[#111827] dark:text-[#F3F6FA]'
+                        : 'border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F8FAFC] dark:bg-[#0D141D] text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA]'
                     }`}
                   >
-                    <p className="text-[10px] font-mono-num text-[#416F8D] dark:text-[#83B8D8]">
+                    <p className="text-[10px] font-inter-num text-[#1E6BA8] dark:text-[#7CC4F8]">
                       {t.code}
                     </p>
                     <p className="text-xs font-medium mt-0.5 truncate">{t.name}</p>
@@ -763,13 +1331,13 @@ export const InvoiceEditorModal: React.FC<Props> = ({
             </div>
 
             {/* Coordinated Color Theme Selector */}
-            <div className="pt-3 border-t border-[#C9D1CA] dark:border-[#293440] space-y-3">
+            <div className="pt-3 border-t border-[#E5EAF0] dark:border-[#1F2A37] space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <span className="text-[11px] font-semibold tracking-wider text-[#707B73] dark:text-[#8793A1]">
-                    INVOICE COLOR THEME
+                  <span className="text-[11px] font-semibold tracking-wider text-[#64748B] dark:text-[#94A3B8]">
+                    COLOR THEME
                   </span>
-                  <span className="ml-2 text-xs font-medium text-[#202722] dark:text-[#F3F5F7]">
+                  <span className="ml-2 text-xs font-medium text-[#111827] dark:text-[#F3F6FA]">
                     {colorTheme.name}
                   </span>
                 </div>
@@ -777,7 +1345,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                   <button
                     type="button"
                     onClick={() => setShowThemeStudio((v) => !v)}
-                    className="text-[11px] font-medium text-[#416F8D] dark:text-[#83B8D8] hover:underline inline-flex items-center gap-1"
+                    className="text-[11px] font-medium text-[#2B82C9] dark:text-[#60A5FA] hover:underline inline-flex items-center gap-1"
                   >
                     <Palette className="w-3.5 h-3.5" />
                     {showThemeStudio ? 'Hide Customizer' : 'Customize Colors'}
@@ -786,7 +1354,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                     <button
                       type="button"
                       onClick={handleResetTheme}
-                      className="text-[11px] font-medium text-[#515B54] dark:text-[#B7C0CA] hover:text-[#202722] dark:hover:text-[#F3F5F7] inline-flex items-center gap-1"
+                      className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA] inline-flex items-center gap-1"
                     >
                       <RotateCcw className="w-3 h-3" /> Reset
                     </button>
@@ -813,10 +1381,10 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                         setCustomThemeName(`${preset.name} Custom`);
                         setHasCustomThemeOverride(true);
                       }}
-                      className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-md border transition-colors ${
+                      className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border transition-colors ${
                         selected
-                          ? 'border-[#5489AA] dark:border-[#83B8D8] bg-[#E1EDF4] dark:bg-[#203B50]'
-                          : 'border-[#C9D1CA] dark:border-[#293440] bg-[#F5F6F3] dark:bg-[#0D1218] hover:border-[#AEB9B0] dark:hover:border-[#3B4855]'
+                          ? 'border-[#2B82C9] dark:border-[#60A5FA] bg-[#E5F1FA] dark:bg-[#17304A]'
+                          : 'border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F8FAFC] dark:bg-[#0D141D] hover:border-[#CBD5E1] dark:hover:border-[#334155]'
                       }`}
                     >
                       <span
@@ -839,7 +1407,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
               {/* Saved Custom Themes (if any) */}
               {(settings.customThemes?.length ?? 0) > 0 && (
                 <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <span className="text-[11px] text-[#707B73] dark:text-[#8793A1]">
+                  <span className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
                     Saved:
                   </span>
                   {settings.customThemes!.map((saved) => {
@@ -855,10 +1423,10 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                           setColorTheme(saved.theme);
                           setHasCustomThemeOverride(true);
                         }}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-medium transition-colors ${
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors ${
                           active
-                            ? 'border-[#5489AA] dark:border-[#83B8D8] bg-[#E1EDF4] dark:bg-[#203B50] text-[#202722] dark:text-[#F3F5F7]'
-                            : 'border-[#C9D1CA] dark:border-[#293440] bg-[#F5F6F3] dark:bg-[#0D1218] text-[#515B54] dark:text-[#B7C0CA]'
+                            ? 'border-[#2B82C9] dark:border-[#60A5FA] bg-[#E5F1FA] dark:bg-[#17304A] text-[#111827] dark:text-[#F3F6FA]'
+                            : 'border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F8FAFC] dark:bg-[#0D141D] text-[#64748B] dark:text-[#94A3B8]'
                         }`}
                       >
                         <span
@@ -874,13 +1442,13 @@ export const InvoiceEditorModal: React.FC<Props> = ({
 
               {/* Custom 5-Token Theme Studio */}
               {showThemeStudio && (
-                <div className="p-3.5 rounded-md bg-[#F5F6F3] dark:bg-[#0D1218] border border-[#C9D1CA] dark:border-[#293440] space-y-3">
+                <div className="p-3.5 rounded-xl bg-[#F8FAFC] dark:bg-[#0D141D] border border-[#E5EAF0] dark:border-[#1F2A37] space-y-3">
                   <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
                     <label className="block space-y-1 cursor-pointer">
-                      <span className="block text-[10px] font-medium text-[#515B54] dark:text-[#B7C0CA]">
+                      <span className="block text-[10px] font-medium text-[#64748B] dark:text-[#94A3B8]">
                         Main Color
                       </span>
-                      <div className="flex items-center gap-1.5 px-2 py-1 rounded bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440]">
+                      <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37]">
                         <input
                           type="color"
                           aria-label="Theme main color"
@@ -888,16 +1456,16 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                           onChange={(e) => handlePrimaryColorPick(e.target.value)}
                           className="w-5 h-5 p-0 border-0 rounded cursor-pointer bg-transparent"
                         />
-                        <span className="text-[10px] font-mono-num text-[#515B54] dark:text-[#B7C0CA]">
+                        <span className="text-[10px] font-inter-num text-[#64748B] dark:text-[#94A3B8]">
                           {colorTheme.primary}
                         </span>
                       </div>
                     </label>
                     <label className="block space-y-1 cursor-pointer">
-                      <span className="block text-[10px] font-medium text-[#515B54] dark:text-[#B7C0CA]">
+                      <span className="block text-[10px] font-medium text-[#64748B] dark:text-[#94A3B8]">
                         Secondary
                       </span>
-                      <div className="flex items-center gap-1.5 px-2 py-1 rounded bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440]">
+                      <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37]">
                         <input
                           type="color"
                           aria-label="Theme secondary color"
@@ -905,16 +1473,16 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                           onChange={(e) => handleTokenColorPick('secondary', e.target.value)}
                           className="w-5 h-5 p-0 border-0 rounded cursor-pointer bg-transparent"
                         />
-                        <span className="text-[10px] font-mono-num text-[#515B54] dark:text-[#B7C0CA]">
+                        <span className="text-[10px] font-inter-num text-[#64748B] dark:text-[#94A3B8]">
                           {colorTheme.secondary}
                         </span>
                       </div>
                     </label>
                     <label className="block space-y-1 cursor-pointer">
-                      <span className="block text-[10px] font-medium text-[#515B54] dark:text-[#B7C0CA]">
+                      <span className="block text-[10px] font-medium text-[#64748B] dark:text-[#94A3B8]">
                         Light Tint
                       </span>
-                      <div className="flex items-center gap-1.5 px-2 py-1 rounded bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440]">
+                      <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37]">
                         <input
                           type="color"
                           aria-label="Theme light background"
@@ -922,16 +1490,16 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                           onChange={(e) => handleTokenColorPick('lightBg', e.target.value)}
                           className="w-5 h-5 p-0 border-0 rounded cursor-pointer bg-transparent"
                         />
-                        <span className="text-[10px] font-mono-num text-[#515B54] dark:text-[#B7C0CA]">
+                        <span className="text-[10px] font-inter-num text-[#64748B] dark:text-[#94A3B8]">
                           {colorTheme.lightBg}
                         </span>
                       </div>
                     </label>
                     <label className="block space-y-1 cursor-pointer">
-                      <span className="block text-[10px] font-medium text-[#515B54] dark:text-[#B7C0CA]">
+                      <span className="block text-[10px] font-medium text-[#64748B] dark:text-[#94A3B8]">
                         Table Header
                       </span>
-                      <div className="flex items-center gap-1.5 px-2 py-1 rounded bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440]">
+                      <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37]">
                         <input
                           type="color"
                           aria-label="Theme table header color"
@@ -939,16 +1507,16 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                           onChange={(e) => handleTokenColorPick('tableHeader', e.target.value)}
                           className="w-5 h-5 p-0 border-0 rounded cursor-pointer bg-transparent"
                         />
-                        <span className="text-[10px] font-mono-num text-[#515B54] dark:text-[#B7C0CA]">
+                        <span className="text-[10px] font-inter-num text-[#64748B] dark:text-[#94A3B8]">
                           {colorTheme.tableHeader}
                         </span>
                       </div>
                     </label>
                     <label className="block space-y-1 cursor-pointer">
-                      <span className="block text-[10px] font-medium text-[#515B54] dark:text-[#B7C0CA]">
+                      <span className="block text-[10px] font-medium text-[#64748B] dark:text-[#94A3B8]">
                         Total Highlight
                       </span>
-                      <div className="flex items-center gap-1.5 px-2 py-1 rounded bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440]">
+                      <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37]">
                         <input
                           type="color"
                           aria-label="Theme total highlight color"
@@ -958,7 +1526,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                           }
                           className="w-5 h-5 p-0 border-0 rounded cursor-pointer bg-transparent"
                         />
-                        <span className="text-[10px] font-mono-num text-[#515B54] dark:text-[#B7C0CA]">
+                        <span className="text-[10px] font-inter-num text-[#64748B] dark:text-[#94A3B8]">
                           {colorTheme.totalHighlight}
                         </span>
                       </div>
@@ -971,13 +1539,13 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                       value={customThemeName}
                       onChange={(e) => setCustomThemeName(e.target.value)}
                       placeholder="Custom theme name"
-                      className="flex-1 min-w-[160px] px-2.5 py-1.5 text-xs rounded-md bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440] text-[#202722] dark:text-[#F3F5F7] focus:outline-none focus:border-[#5489AA]"
+                      className="flex-1 min-w-[160px] px-2.5 py-1.5 text-xs rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] focus:outline-none focus:border-[#2B82C9]"
                     />
                     <button
                       type="button"
                       disabled={savingTheme}
                       onClick={() => void handleSaveCustomTheme()}
-                      className="px-3 py-1.5 text-xs font-medium rounded-md bg-[#5489AA] hover:bg-[#416F8D] text-white inline-flex items-center gap-1.5 disabled:opacity-60"
+                      className="px-3 py-1.5 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center gap-1.5 disabled:opacity-60"
                     >
                       <BookmarkPlus className="w-3.5 h-3.5" />
                       {savingTheme ? 'Saving...' : 'Save Custom Theme'}
@@ -988,523 +1556,31 @@ export const InvoiceEditorModal: React.FC<Props> = ({
             </div>
           </div>
 
-          {/* Essential Details: Sender, Client + Inline New Client, Core Metadata */}
-          <div className="bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440] rounded-lg p-4 space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <div>
-                <label htmlFor="inv-biz-name" className={labelCls}>
-                  From (Your Name / Studio)
-                </label>
-                <input
-                  id="inv-biz-name"
-                  value={bizName}
-                  onChange={(e) => setBizName(e.target.value)}
-                  className={inputCls}
-                />
-              </div>
-              <div>
-                <label htmlFor="inv-biz-email" className={labelCls}>
-                  Your Email
-                </label>
-                <input
-                  id="inv-biz-email"
-                  type="email"
-                  value={bizEmail}
-                  onChange={(e) => setBizEmail(e.target.value)}
-                  className={inputCls}
-                />
-              </div>
-
-              <div className="sm:col-span-2">
-                <div className="flex items-center justify-between mb-1">
-                  <label htmlFor="inv-client" className="text-xs font-medium text-[#515B54] dark:text-[#B7C0CA]">
-                    Bill To (Client) *
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => setNewClientOpen((v) => !v)}
-                    className="text-xs font-medium text-[#416F8D] dark:text-[#83B8D8] hover:underline inline-flex items-center gap-1"
-                  >
-                    <UserPlus className="w-3.5 h-3.5" />
-                    {newClientOpen ? 'Cancel' : 'New Client'}
-                  </button>
-                </div>
-                <select
-                  id="inv-client"
-                  value={clientId}
-                  onChange={(e) => handleSelectClient(e.target.value)}
-                  className={inputCls}
-                >
-                  <option value="">Select client...</option>
-                  {clients.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.company ? `${c.company} (${c.name})` : c.name}
-                    </option>
-                  ))}
-                </select>
-
-                {/* Inline New Client Quick Form */}
-                {newClientOpen && (
-                  <div className="mt-2.5 p-3.5 rounded-md bg-[#F5F6F3] dark:bg-[#0D1218] border border-[#5489AA]/50 space-y-2.5">
-                    <p className="text-xs font-semibold text-[#202722] dark:text-[#F3F5F7]">
-                      Quick Create Client
-                    </p>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      <input
-                        aria-label="New client contact name"
-                        placeholder="Contact name *"
-                        value={newClientName}
-                        onChange={(e) => setNewClientName(e.target.value)}
-                        className={inputCls}
-                      />
-                      <input
-                        aria-label="New client company"
-                        placeholder="Company (optional)"
-                        value={newClientCompany}
-                        onChange={(e) => setNewClientCompany(e.target.value)}
-                        className={inputCls}
-                      />
-                      <input
-                        aria-label="New client email"
-                        type="email"
-                        placeholder="Email (optional)"
-                        value={newClientEmail}
-                        onChange={(e) => setNewClientEmail(e.target.value)}
-                        className={inputCls}
-                      />
-                      <input
-                        aria-label="New client billing address"
-                        placeholder="Address / City (optional)"
-                        value={newClientAddress}
-                        onChange={(e) => setNewClientAddress(e.target.value)}
-                        className={inputCls}
-                      />
-                    </div>
-                    <div className="flex justify-end gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setNewClientOpen(false)}
-                        className="px-3 py-1.5 text-xs font-medium rounded-md border border-[#C9D1CA] dark:border-[#293440] text-[#515B54] dark:text-[#B7C0CA]"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        disabled={creatingClient}
-                        onClick={() => void handleQuickCreateClient()}
-                        className="px-3.5 py-1.5 text-xs font-medium rounded-md bg-[#5489AA] hover:bg-[#416F8D] text-white disabled:opacity-60"
-                      >
-                        {creatingClient ? 'Creating...' : 'Save & Select Client'}
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              <div>
-                <label htmlFor="inv-number" className={labelCls}>
-                  Invoice Number *
-                </label>
-                <input
-                  id="inv-number"
-                  value={invoiceNumber}
-                  onChange={(e) => setInvoiceNumber(e.target.value)}
-                  className={`${inputCls} font-mono-num`}
-                />
-              </div>
-              <div>
-                <label htmlFor="inv-currency" className={labelCls}>
-                  Currency
-                </label>
-                <select
-                  id="inv-currency"
-                  value={currency}
-                  onChange={(e) => setCurrency(e.target.value as CurrencyCode)}
-                  className={inputCls}
-                >
-                  {CURRENCY_LIST.map((c) => (
-                    <option key={c.code} value={c.code}>
-                      {c.code} — {c.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label htmlFor="inv-issue" className={labelCls}>
-                  Issue Date
-                </label>
-                <input
-                  id="inv-issue"
-                  type="date"
-                  value={issueDate}
-                  onChange={(e) => setIssueDate(e.target.value)}
-                  className={inputCls}
-                />
-              </div>
-              <div>
-                <label htmlFor="inv-due" className={labelCls}>
-                  Due Date
-                </label>
-                <input
-                  id="inv-due"
-                  type="date"
-                  value={dueDate}
-                  onChange={(e) => setDueDate(e.target.value)}
-                  className={inputCls}
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label htmlFor="inv-project" className={labelCls}>
-                  Linked Project (Optional)
-                </label>
-                <select
-                  id="inv-project"
-                  value={projectId}
-                  onChange={(e) => setProjectId(e.target.value)}
-                  className={inputCls}
-                >
-                  <option value="">None</option>
-                  {clientProjects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-          </div>
-
-          {/* Line Items */}
-          <div className="bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440] rounded-lg p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-[11px] font-semibold tracking-wider text-[#707B73] dark:text-[#8793A1]">
-                LINE ITEMS ({items.length})
-              </h3>
-              <button
-                type="button"
-                onClick={addItem}
-                className="px-3 py-1.5 text-xs font-medium rounded-md bg-[#5489AA] hover:bg-[#416F8D] text-white inline-flex items-center gap-1 transition-colors"
-              >
-                <Plus className="w-3.5 h-3.5" /> Add Item
-              </button>
-            </div>
-
-            <div className="space-y-3">
-              {items.map((item, idx) => (
-                <div
-                  key={item.id}
-                  className="p-3 rounded-md bg-[#F5F6F3] dark:bg-[#0D1218] border border-[#C9D1CA] dark:border-[#293440] space-y-2.5"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-mono-num text-[#707B73] dark:text-[#8793A1]">
-                      Item #{idx + 1}
-                    </span>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        aria-label={`Move item ${idx + 1} up`}
-                        onClick={() => moveItem(idx, -1)}
-                        className="p-1 text-[#707B73] hover:text-[#202722] dark:hover:text-[#F3F5F7]"
-                      >
-                        <ArrowUp className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Move item ${idx + 1} down`}
-                        onClick={() => moveItem(idx, 1)}
-                        className="p-1 text-[#707B73] hover:text-[#202722] dark:hover:text-[#F3F5F7]"
-                      >
-                        <ArrowDown className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Remove item ${idx + 1}`}
-                        onClick={() => removeItem(idx)}
-                        disabled={items.length <= 1}
-                        className="p-1 text-[#707B73] hover:text-rose-500 disabled:opacity-30"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  <input
-                    aria-label={`Description for item ${idx + 1}`}
-                    value={item.description}
-                    onChange={(e) => updateItem(idx, { description: e.target.value })}
-                    placeholder="Service or deliverable description"
-                    className="w-full px-3 py-1.5 text-sm rounded-md bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440] text-[#202722] dark:text-[#F3F5F7]"
-                  />
-
-                  <div
-                    className={`grid grid-cols-2 ${
-                      taxEnabled ? 'sm:grid-cols-5' : 'sm:grid-cols-4'
-                    } gap-2`}
-                  >
-                    <div>
-                      <label className="block text-[10px] text-[#707B73] dark:text-[#8793A1] mb-0.5">
-                        Qty
-                      </label>
-                      <input
-                        type="number"
-                        min="0.01"
-                        step="any"
-                        aria-label={`Quantity for item ${idx + 1}`}
-                        value={item.quantity}
-                        onChange={(e) =>
-                          updateItem(idx, { quantity: Number(e.target.value) || 0 })
-                        }
-                        className="w-full px-2 py-1.5 text-xs font-mono-num rounded-md bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440]"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[10px] text-[#707B73] dark:text-[#8793A1] mb-0.5">
-                        Unit
-                      </label>
-                      <input
-                        aria-label={`Unit for item ${idx + 1}`}
-                        value={item.unit || ''}
-                        onChange={(e) => updateItem(idx, { unit: e.target.value })}
-                        placeholder="Item"
-                        className="w-full px-2 py-1.5 text-xs rounded-md bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440]"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[10px] text-[#707B73] dark:text-[#8793A1] mb-0.5">
-                        Unit Price
-                      </label>
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        aria-label={`Unit price for item ${idx + 1}`}
-                        value={item.unitPrice}
-                        onChange={(e) =>
-                          updateItem(idx, { unitPrice: Number(e.target.value) || 0 })
-                        }
-                        className="w-full px-2 py-1.5 text-xs font-mono-num rounded-md bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440]"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[10px] text-[#707B73] dark:text-[#8793A1] mb-0.5">
-                        Disc.
-                      </label>
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        aria-label={`Discount for item ${idx + 1}`}
-                        value={item.discountValue ?? 0}
-                        onChange={(e) =>
-                          updateItem(idx, { discountValue: Number(e.target.value) || 0 })
-                        }
-                        className="w-full px-2 py-1.5 text-xs font-mono-num rounded-md bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440]"
-                      />
-                    </div>
-                    {taxEnabled && (
-                      <div>
-                        <label className="block text-[10px] text-[#707B73] dark:text-[#8793A1] mb-0.5">
-                          {taxLabel || 'Tax'} %
-                        </label>
-                        <input
-                          type="number"
-                          min="0"
-                          max="100"
-                          step="0.1"
-                          aria-label={`Tax rate for item ${idx + 1}`}
-                          value={item.taxRate ?? 0}
-                          onChange={(e) =>
-                            updateItem(idx, { taxRate: Number(e.target.value) || 0 })
-                          }
-                          className="w-full px-2 py-1.5 text-xs font-mono-num rounded-md bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440]"
-                        />
-                      </div>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Discounts, Optional Tax & UPI Toggle */}
-          <div className="bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440] rounded-lg p-4 space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className={labelCls}>Invoice Discount</label>
-                <div className="flex gap-1.5">
-                  <select
-                    aria-label="Invoice discount type"
-                    value={discountType}
-                    onChange={(e) => setDiscountType(e.target.value as DiscountType)}
-                    className="px-2.5 py-2 text-xs rounded-md bg-[#F5F6F3] dark:bg-[#0D1218] border border-[#C9D1CA] dark:border-[#293440]"
-                  >
-                    <option value="percentage">%</option>
-                    <option value="fixed">Flat</option>
-                  </select>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    aria-label="Invoice discount value"
-                    value={discountValue}
-                    onChange={(e) => setDiscountValue(e.target.value)}
-                    className={`${inputCls} font-mono-num`}
-                  />
-                </div>
-              </div>
-              <div>
-                <label htmlFor="inv-extra-charges" className={labelCls}>
-                  Additional Charges
-                </label>
-                <input
-                  id="inv-extra-charges"
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={additionalCharges}
-                  onChange={(e) => setAdditionalCharges(e.target.value)}
-                  className={`${inputCls} font-mono-num`}
-                />
-              </div>
-            </div>
-
-            {/* Optional Tax Toggle */}
-            <div className="pt-3 border-t border-[#C9D1CA] dark:border-[#293440] space-y-3">
-              <label className="flex items-center justify-between gap-3 cursor-pointer">
-                <div>
-                  <span className="text-xs font-medium text-[#202722] dark:text-[#F3F5F7]">
-                    Add tax to this invoice?
-                  </span>
-                  <p className="text-[11px] text-[#707B73] dark:text-[#8793A1]">
-                    Turn on to apply GST, VAT, or custom tax rates.
-                  </p>
-                </div>
-                <input
-                  type="checkbox"
-                  aria-label="Add tax to this invoice"
-                  checked={taxEnabled}
-                  onChange={(e) => {
-                    const checked = e.target.checked;
-                    setTaxEnabled(checked);
-                    if (checked) {
-                      const rate = Number(invoiceTaxRate) || settings.defaultTaxRate || 18;
-                      if (!Number(invoiceTaxRate)) setInvoiceTaxRate(String(rate));
-                      setItems((prev) =>
-                        prev.map((it) => ({
-                          ...it,
-                          taxRate: it.taxRate && it.taxRate > 0 ? it.taxRate : rate,
-                        }))
-                      );
-                    }
-                  }}
-                  className="w-4 h-4 accent-[#5489AA] rounded cursor-pointer"
-                />
-              </label>
-
-              {taxEnabled && (
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
-                  <div>
-                    <label htmlFor="inv-tax-label" className={labelCls}>
-                      Tax Label
-                    </label>
-                    <input
-                      id="inv-tax-label"
-                      value={taxLabel}
-                      onChange={(e) => setTaxLabel(e.target.value)}
-                      placeholder="GST / VAT / Tax"
-                      className={inputCls}
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="inv-tax-mode" className={labelCls}>
-                      Tax Pricing
-                    </label>
-                    <select
-                      id="inv-tax-mode"
-                      value={taxMode}
-                      onChange={(e) => setTaxMode(e.target.value as TaxMode)}
-                      className={inputCls}
-                    >
-                      <option value="exclusive">Tax Exclusive</option>
-                      <option value="inclusive">Tax Inclusive</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label htmlFor="inv-tax-rate" className={labelCls}>
-                      Default Tax %
-                    </label>
-                    <input
-                      id="inv-tax-rate"
-                      type="number"
-                      min="0"
-                      max="100"
-                      step="0.1"
-                      value={invoiceTaxRate}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setInvoiceTaxRate(val);
-                        const num = Number(val) || 0;
-                        setItems((prev) => prev.map((it) => ({ ...it, taxRate: num })));
-                      }}
-                      className={`${inputCls} font-mono-num`}
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Optional UPI QR Code Toggle */}
-            <div className="pt-3 border-t border-[#C9D1CA] dark:border-[#293440]">
-              <label className="flex items-center justify-between gap-3 cursor-pointer">
-                <div>
-                  <span className="text-xs font-medium text-[#202722] dark:text-[#F3F5F7]">
-                    Include UPI Payment QR Code
-                  </span>
-                  <p className="text-[11px] text-[#707B73] dark:text-[#8793A1]">
-                    {settingsHasUpi || editingInvoice?.upiSnapshot?.upiId
-                      ? `UPI ID: ${resolvedUpiSnapshot?.upiId || settings.upiId} (${
-                          resolvedUpiSnapshot?.qrMode === 'static' ? 'Static QR' : 'Dynamic balance QR'
-                        })`
-                      : 'Configure your UPI ID in Settings → UPI Payments to enable QR codes.'}
-                  </p>
-                </div>
-                <input
-                  type="checkbox"
-                  aria-label="Include UPI payment QR code"
-                  disabled={!settingsHasUpi && !editingInvoice?.upiSnapshot?.upiId}
-                  checked={includeUpiQr}
-                  onChange={(e) => setIncludeUpiQr(e.target.checked)}
-                  className="w-4 h-4 accent-[#5489AA] rounded cursor-pointer disabled:opacity-40"
-                />
-              </label>
-            </div>
-          </div>
-
           {/* Collapsed Additional Details Accordion */}
-          <div className="bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440] rounded-lg overflow-hidden">
+          <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl overflow-hidden">
             <button
               type="button"
               onClick={() => setShowAdditional((v) => !v)}
               aria-expanded={showAdditional}
-              className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-[#E8ECE8]/50 dark:hover:bg-[#17212C] transition-colors"
+              className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between text-left hover:bg-[#F8FAFC] dark:hover:bg-[#16202C] transition-colors"
             >
               <div>
-                <span className="text-xs font-semibold text-[#202722] dark:text-[#F3F5F7]">
-                  Additional Details
+                <span className="text-xs font-semibold text-[#111827] dark:text-[#F3F6FA]">
+                  Additional details
                 </span>
-                <p className="text-[11px] text-[#707B73] dark:text-[#8793A1]">
+                <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
                   Addresses, tax IDs, payment instructions, notes, signature & custom fields
                 </p>
               </div>
               {showAdditional ? (
-                <ChevronDown className="w-4 h-4 text-[#707B73]" />
+                <ChevronDown className="w-4 h-4 text-[#64748B] dark:text-[#94A3B8]" />
               ) : (
-                <ChevronRight className="w-4 h-4 text-[#707B73]" />
+                <ChevronRight className="w-4 h-4 text-[#64748B] dark:text-[#94A3B8]" />
               )}
             </button>
 
             {showAdditional && (
-              <div className="p-4 pt-2 border-t border-[#C9D1CA] dark:border-[#293440] space-y-3.5">
+              <div className="p-4 sm:p-5 pt-3 border-t border-[#E5EAF0] dark:border-[#1F2A37] space-y-3.5">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label htmlFor="inv-terms" className={labelCls}>
@@ -1625,21 +1701,21 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                 </div>
 
                 {/* Custom Fields */}
-                <div className="pt-2 border-t border-[#C9D1CA] dark:border-[#293440] space-y-2">
+                <div className="pt-2 border-t border-[#E5EAF0] dark:border-[#1F2A37] space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-medium text-[#515B54] dark:text-[#B7C0CA]">
+                    <span className="text-xs font-medium text-[#64748B] dark:text-[#94A3B8]">
                       Custom Fields
                     </span>
                     <button
                       type="button"
                       onClick={addCustomField}
-                      className="text-xs font-medium text-[#416F8D] dark:text-[#83B8D8] hover:underline inline-flex items-center gap-1"
+                      className="text-xs font-medium text-[#2B82C9] dark:text-[#60A5FA] hover:underline inline-flex items-center gap-1"
                     >
                       <Plus className="w-3 h-3" /> Add Field
                     </button>
                   </div>
                   {customFields.length === 0 ? (
-                    <p className="text-[11px] text-[#707B73] dark:text-[#8793A1]">
+                    <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
                       Optional key-value metadata (e.g., SAC Code, Project Code).
                     </p>
                   ) : (
@@ -1657,7 +1733,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                                 )
                               )
                             }
-                            className="w-1/3 px-2.5 py-1.5 text-xs rounded-md bg-[#F5F6F3] dark:bg-[#0D1218] border border-[#C9D1CA] dark:border-[#293440]"
+                            className="w-1/3 px-2.5 py-1.5 text-xs rounded-lg bg-[#F8FAFC] dark:bg-[#0D141D] border border-[#E5EAF0] dark:border-[#1F2A37] focus:outline-none focus:border-[#2B82C9]"
                           />
                           <input
                             aria-label={`Custom field ${i + 1} value`}
@@ -1670,7 +1746,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                                 )
                               )
                             }
-                            className="flex-1 px-2.5 py-1.5 text-xs rounded-md bg-[#F5F6F3] dark:bg-[#0D1218] border border-[#C9D1CA] dark:border-[#293440]"
+                            className="flex-1 px-2.5 py-1.5 text-xs rounded-lg bg-[#F8FAFC] dark:bg-[#0D141D] border border-[#E5EAF0] dark:border-[#1F2A37] focus:outline-none focus:border-[#2B82C9]"
                           />
                           <button
                             type="button"
@@ -1678,7 +1754,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                             onClick={() =>
                               setCustomFields((prev) => prev.filter((row) => row.id !== cf.id))
                             }
-                            className="p-1 text-[#707B73] hover:text-rose-500"
+                            className="p-1 text-[#64748B] hover:text-rose-500"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -1690,17 +1766,10 @@ export const InvoiceEditorModal: React.FC<Props> = ({
               </div>
             )}
           </div>
-
-          <div className="flex items-center justify-between text-xs text-[#515B54] dark:text-[#B7C0CA] pt-1">
-            <span>Calculated Grand Total ({currency})</span>
-            <span className="font-mono-num text-base font-semibold text-[#202722] dark:text-[#F3F5F7]">
-              {formatMoney(liveTotals.grandTotal, currency)}
-            </span>
-          </div>
         </div>
 
         {/* Right Live A4 White-Paper Preview */}
-        <div className="xl:col-span-6 overflow-y-auto p-6 bg-[#ECEFEC] dark:bg-[#080B0F]">
+        <div className="xl:col-span-6 xl:h-full min-h-0 xl:overflow-y-auto p-4 sm:p-6 bg-[#F1F5F9] dark:bg-[#0A0F16]">
           <div className="max-w-[780px] mx-auto">
             <InvoiceTemplateRenderer
               invoice={previewInvoice}
@@ -1710,5 +1779,6 @@ export const InvoiceEditorModal: React.FC<Props> = ({
         </div>
       </div>
     </div>
+    </ModalPortal>
   );
 };

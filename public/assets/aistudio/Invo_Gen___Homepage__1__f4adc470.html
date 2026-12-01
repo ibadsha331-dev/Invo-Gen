@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Invo Gen – Invoices that fill themselves in</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Inter+Tight:wght@500;600&family=Instrument+Serif:ital@1&family=Bricolage+Grotesque:wght@500;600&family=Newsreader:ital,wght@1,400&family=Space+Grotesk:wght@500;600&family=Fraunces:ital,wght@1,400&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f7f9fb;--side:#eef2f6;--card:#fff;--ink:#111827;--mute:#64748b;--line:#e2e8f0;--pri:#1e78b4;--soft:#dcebf7;--drop:#f0f6fd;--ok:#16a34a;--warn:#d97706;--bad:#dc2626;--sh:0 24px 50px -22px rgba(15,60,100,.35);--b:'Inter',system-ui,sans-serif;--h:'Inter Tight','Inter',sans-serif;--s:'Instrument Serif',serif;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+:root[data-font="b"]{--h:'Bricolage Grotesque','Inter',sans-serif;--s:'Newsreader',serif}
+:root[data-font="c"]{--h:'Space Grotesk','Inter',sans-serif;--s:'Fraunces',serif}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0e161f;--side:#131d28;--card:#16212d;--ink:#e8eef5;--mute:#8da0b3;--line:#24313f;--pri:#3b9ae0;--soft:#14324a;--drop:#12263a;--sh:0 24px 50px -22px #000}}
+:root[data-theme="dark"]{--bg:#0e161f;--side:#131d28;--card:#16212d;--ink:#e8eef5;--mute:#8da0b3;--line:#24313f;--pri:#3b9ae0;--soft:#14324a;--drop:#12263a;--sh:0 24px 50px -22px #000}
+*{box-sizing:border-box;margin:0}
+html{scroll-behavior:smooth;scroll-padding-top:76px}
+body{background:var(--bg);color:var(--ink);font:400 16px/1.55 var(--b);overflow-x:hidden}
+a{color:inherit;text-decoration:none}
+.w{max-width:1080px;margin:0 auto;padding:0 24px}
+nav{position:fixed;top:env(safe-area-inset-top,0px);left:0;right:0;z-index:30;background:color-mix(in srgb,var(--bg) 82%,transparent);backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
+nav .w{display:flex;align-items:center;gap:22px;height:60px}
+.logo{font:600 15px var(--h);letter-spacing:.04em;display:flex;align-items:center;gap:8px}
+.logo i{width:22px;height:22px;border-radius:6px;background:var(--pri)}
+.nl{display:flex;gap:22px;margin-left:auto;font-size:14px;color:var(--mute)}
+.nl a:hover{color:var(--ink)}
+.btn{display:inline-flex;align-items:center;gap:6px;padding:11px 20px;border-radius:10px;font:500 15px var(--b);border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer;transition:transform .2s,box-shadow .2s}
+.btn:hover{transform:translateY(-2px);box-shadow:0 8px 18px -10px rgba(0,0,0,.4)}
+.btn.p{background:var(--pri);border-color:var(--pri);color:#fff}
+.sm{padding:8px 14px;font-size:14px}
+.ctl{display:flex;gap:8px}
+.ctl select,.ctl button{height:34px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px;font:500 13px var(--b);padding:0 8px;cursor:pointer}
+:focus-visible{outline:2px solid var(--pri);outline-offset:3px}
+h1,h2{font-family:var(--h);font-weight:600;letter-spacing:-.035em;line-height:1.02}
+h1{font-size:clamp(40px,6.4vw,80px)}
+h2{font-size:clamp(28px,3.8vw,46px)}
+em{font-family:var(--s);font-style:italic;font-weight:400;letter-spacing:-.01em}
+.lead{color:var(--mute);max-width:440px}
+.cta{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:28px}
+.ob{position:absolute;z-index:1;transition:filter .3s}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--sh);padding:14px 16px;font-size:13px}
+.card small{color:var(--mute);display:block;font-size:12px}
+.card b{font:600 20px var(--h);display:block;letter-spacing:-.02em}
+.pill{display:inline-block;padding:2px 9px;border-radius:99px;font-size:12px;font-weight:500;background:var(--soft);color:var(--pri)}
+.pill.paid{background:#dcfce7;color:#15803d}.pill.pend{background:#fef3c7;color:#b45309}.pill.od{background:#fee2e2;color:#b91c1c}.pill.dr{background:var(--side);color:var(--mute)}.pill.gh{background:#ede9fe;color:#6d28d9}
+.note{width:150px;padding:20px 16px;background:#f6d86b;color:#3b3000;font:italic 400 22px/1.15 var(--s);box-shadow:var(--sh);border-radius:2px}
+.note:before{content:"";position:absolute;top:-9px;left:42px;width:60px;height:18px;background:rgba(255,255,255,.55)}
+.stamp{border:3px solid var(--ok);color:var(--ok);padding:4px 16px;border-radius:6px;font:600 28px var(--h);letter-spacing:.12em;opacity:0;rotate:-9deg;animation:slam .5s .9s cubic-bezier(.3,1.6,.5,1) forwards}
+@keyframes slam{from{opacity:0;scale:2.2}to{opacity:.9;scale:1}}
+.coins{display:flex}.coins span{width:46px;height:46px;border-radius:50%;margin-left:-12px;display:grid;place-items:center;font:600 20px var(--h);color:#fff;background:radial-gradient(circle at 30% 28%,#9bd0f5,var(--pri) 60%);box-shadow:0 8px 14px -6px rgba(0,0,0,.45);border:2px solid rgba(255,255,255,.4)}
+.clip{width:16px;height:46px;border:3px solid #9aa7b5;border-radius:9px;position:absolute;top:-22px;right:18px;rotate:8deg}
+.clip:after{content:"";position:absolute;left:1px;top:8px;width:6px;height:30px;border:2px solid #9aa7b5;border-radius:5px}
+.qr{display:block;width:84px;height:84px;margin-bottom:8px}
+.o1{left:5%;top:16%;rotate:-6deg}.o2{left:9%;top:60%;rotate:-5deg}.o3{right:5%;top:15%;rotate:5deg}.o4{right:7%;top:56%;rotate:-3deg}.o5{left:42%;bottom:5%}.o6{left:24%;bottom:8%}.o7{right:26%;bottom:9%}
+.hero{position:relative;overflow:hidden}
+.hero:before{content:"";position:absolute;inset:0;background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);background-size:44px 44px;-webkit-mask-image:radial-gradient(ellipse 70% 65% at 68% 48%,#000,transparent 75%);mask-image:radial-gradient(ellipse 70% 65% at 68% 48%,#000,transparent 75%);opacity:.8}
+.hg{position:relative;display:grid;grid-template-columns:1fr 1.05fr;gap:30px;align-items:center;min-height:100vh;padding-top:84px;padding-bottom:50px}
+.hero .lead{margin:20px 0 0}.hero .cta{justify-content:flex-start}
+.hs{position:relative;height:540px;perspective:1500px}
+.ring{position:absolute;left:50%;top:50%;width:470px;height:470px;margin:-235px 0 0 -235px;border:1px dashed var(--pri);border-radius:50%;opacity:.5;animation:spin 70s linear infinite}
+.ring span{position:absolute;width:38px;height:38px;border-radius:50%;background:var(--card);border:1px solid var(--line);display:grid;place-items:center;font:600 16px var(--h);color:var(--pri);box-shadow:var(--sh)}
+.ring span:nth-child(1){left:50%;top:-19px;margin-left:-19px}.ring span:nth-child(2){right:-19px;top:50%;margin-top:-19px}.ring span:nth-child(3){bottom:-19px;left:50%;margin-left:-19px}.ring span:nth-child(4){left:-19px;top:50%;margin-top:-19px}
+@keyframes spin{to{rotate:360deg}}
+.sheets{position:absolute;left:50%;top:50%;width:300px;height:400px;margin:-200px 0 0 -150px;transform-style:preserve-3d;transform:rotateY(var(--ry,-16deg)) rotateX(var(--rx,8deg)) rotate(2deg);transition:transform .2s ease-out}
+.sh{position:absolute;inset:0;border-radius:14px;border:1px solid var(--line);background:var(--card)}
+.s1{transform:translateZ(-90px) translate(-46px,24px);opacity:.55}.s2{transform:translateZ(-45px) translate(-23px,12px);opacity:.85}
+.s3{padding:20px;box-shadow:var(--sh);display:flex;flex-direction:column;font-size:13px}
+.s3 .hd{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:16px}
+.s3 .hd b{font:600 18px var(--h);display:block;letter-spacing:-.02em}
+.ln{display:flex;justify-content:space-between;padding:11px 0;border-top:1px solid var(--line);opacity:0;transform:translateX(-10px);animation:ln .5s forwards}
+@keyframes ln{to{opacity:1;transform:none}}
+.tt{margin-top:auto;display:flex;justify-content:space-between;align-items:flex-end;border-top:1px solid var(--ink);padding-top:12px}
+.tt b{font:600 30px var(--h);letter-spacing:-.03em}
+.chip{z-index:3}.c1{left:-3%;bottom:12%;opacity:0;scale:.9;transition:opacity .5s,scale .5s}.c2{right:-2%;top:5%}.c3{left:4%;top:8%;padding:8px 12px}
+@media (max-width:900px){.hg{grid-template-columns:1fr;min-height:0;padding-top:96px}.hs{height:470px}.ring{width:380px;height:380px;margin:-190px 0 0 -190px}.c1{left:0}.c2{right:0}}
+.blk{padding:110px 0}
+.show{display:grid;grid-template-columns:.7fr 1.3fr;gap:48px;align-items:center}
+.stage{position:relative;perspective:1600px;padding-bottom:70px}
+.win{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:var(--sh);overflow:hidden;transform:rotateX(6deg) rotateY(-9deg);display:grid;grid-template-columns:130px 1fr;font-size:12px}
+.side{background:var(--side);padding:14px 10px;display:grid;gap:3px;align-content:start;color:var(--mute)}
+.side b{font:600 12px var(--h);letter-spacing:.06em;color:var(--ink);padding:2px 8px 10px}
+.side span{padding:6px 8px;border-radius:7px}.side .on{background:var(--soft);color:var(--pri)}
+.main{padding:18px;display:grid;gap:12px}
+.main h4{font:600 20px var(--h);letter-spacing:-.02em}
+.kp{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.kp div{border:1px solid var(--line);border-radius:10px;padding:9px;color:var(--mute)}.kp b{display:block;color:var(--ink);font:600 16px var(--h)}
+.tr{display:grid;grid-template-columns:1fr 1.2fr .8fr .8fr;padding:8px 2px;border-top:1px solid var(--line);align-items:center}
+.ed{position:absolute;right:-14px;bottom:0;width:250px;transform:rotate(3deg);padding:16px}
+.ed .r{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line)}
+.bento{display:grid;grid-template-columns:repeat(6,1fr);gap:14px;margin-top:48px}
+.f{grid-column:span 2;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:22px;min-height:210px;display:flex;flex-direction:column;justify-content:space-between;transition:transform .25s,border-color .25s}
+.f:hover{transform:translateY(-4px);border-color:var(--pri)}
+.f.t{grid-column:span 3}
+.f h3{font:600 17px var(--h);letter-spacing:-.01em}.f p{color:var(--mute);font-size:14px}
+.vis{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:18px}
+.tog{width:38px;height:22px;border-radius:99px;background:var(--line);position:relative;cursor:pointer;border:0;transition:.25s}
+.tog:after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:.25s}
+.tog[aria-pressed=true]{background:var(--pri)}.tog[aria-pressed=true]:after{left:19px}
+.steps{position:relative;display:grid;grid-template-columns:repeat(4,1fr);gap:20px;margin-top:56px}
+.steps:before,.pg{content:"";position:absolute;left:0;right:0;top:23px;height:2px;background:var(--line)}
+.pg{background:var(--pri);right:auto;width:0}
+.st .n{position:relative;z-index:1;width:48px;height:48px;border-radius:50%;background:var(--bg);border:2px solid var(--line);display:grid;place-items:center;font:600 16px var(--h);transition:.4s}
+.st.on .n{background:var(--pri);border-color:var(--pri);color:#fff}
+.st h3{font:600 17px var(--h);margin:16px 0 4px}.st p{color:var(--mute);font-size:14px}
+.fin{text-align:center;padding:130px 0}
+.fin h2{font-size:clamp(34px,5.4vw,66px);max-width:720px;margin:0 auto}
+footer{border-top:1px solid var(--line);padding:28px 0;font-size:14px;color:var(--mute)}
+footer .w{display:flex;flex-wrap:wrap;gap:18px;justify-content:space-between;align-items:center}
+.fl{display:flex;gap:20px}
+.rv{opacity:0;transform:translateY(22px);transition:opacity .7s,transform .7s cubic-bezier(.2,.7,.2,1)}.rv.in{opacity:1;transform:none}
+@media (max-width:900px){.show{grid-template-columns:1fr}.bento{grid-template-columns:1fr 1fr}.f,.f.t{grid-column:span 2}.steps{grid-template-columns:1fr}.steps:before,.pg{display:none}.nl{display:none}.ctl{margin-left:auto}.o2,.o4,.o6,.o7{display:none}.o1{left:-4%;top:9%;scale:.75}.o3{right:-4%;top:8%;scale:.75}.o5{left:34%}.side{display:none}.win{grid-template-columns:1fr}.ed{right:0}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}.rv,.stamp{opacity:1;transform:none}}
+</style>
+</head>
+<body>
+<nav><div class="w">
+ <a class="logo" href="#top"><i></i>INVO GEN</a>
+ <div class="nl"><a href="#product">Product</a><a href="#features">Features</a><a href="#how">How it works</a></div>
+ <div class="ctl"><select id="fs" aria-label="Font pairing"><option value="a">Inter Tight + Instrument</option><option value="b">Bricolage + Newsreader</option><option value="c">Space Grotesk + Fraunces</option></select><button id="th" aria-label="Toggle theme">◐</button></div>
+ <a class="btn p sm" href="/create">Create Your Invoice</a>
+</div></nav>
+
+<main id="top">
+<header class="hero"><div class="w hg">
+ <div>
+  <h1>Invoices that<br><em>fill themselves in.</em></h1>
+  <p class="lead">Create, send and track invoices in minutes. Made for freelancers.</p>
+  <div class="cta"><a class="btn p" href="/create">Create Your Invoice</a><a class="btn" href="#features">Explore Features</a></div>
+ </div>
+ <div class="hs" id="hs">
+  <div class="ring"><span>₹</span><span>$</span><span>€</span><span>£</span></div>
+  <div class="sheets" id="sheets"><div class="sh s1"></div><div class="sh s2"></div>
+   <div class="sh s3"><div class="hd"><div><small style="color:var(--mute)">Invoice</small><b>INV-0044</b></div><i class="pill dr" id="pill">Draft</i></div>
+    <div class="ln" style="animation-delay:.5s"><span>Logo design</span><b style="font:500 13px var(--b)">₹4,000</b></div>
+    <div class="ln" style="animation-delay:.8s"><span>Video edit</span><b style="font:500 13px var(--b)">₹6,500</b></div>
+    <div class="ln" style="animation-delay:1.1s"><span>Motion pack</span><b style="font:500 13px var(--b)">₹3,500</b></div>
+    <div class="tt"><small style="color:var(--mute)">Total</small><b id="tot">₹0</b></div></div>
+  </div>
+  <div class="ob chip c1 card" id="c1" data-s=".1"><small>Payment received</small><b>₹14,000</b></div>
+  <div class="ob chip c2 card" data-s=".08"><svg class="qr" data-qr viewBox="0 0 11 11" shape-rendering="crispEdges"></svg><small>Scan to pay · UPI</small></div>
+  <div class="ob chip c3 card" data-s=".05"><small>Due in 14 days</small></div>
+ </div>
+</div></header>
+
+<section class="blk" id="product"><div class="w show">
+ <div class="rv"><h2>Your whole billing desk, <em>one screen.</em></h2><p class="lead" style="margin-top:16px">Dashboard, editor and payments in one calm workspace.</p></div>
+ <div class="stage rv"><div class="win" id="win">
+  <div class="side"><b>INVO GEN</b><span class="on">Overview</span><span>Invoices</span><span>Clients</span><span>Projects</span><span>Payments</span><span>Reports</span></div>
+  <div class="main"><h4>Overview</h4>
+   <div class="kp"><div>Revenue<b>₹6,000</b></div><div>Paid<b>₹4,000</b></div><div>Pending<b>₹1,200</b></div><div>Overdue<b>₹800</b></div></div>
+   <div><div class="tr"><span>INV-0043</span><span>Client</span><span>₹2,600</span><span><i class="pill">Sent</i></span></div><div class="tr"><span>INV-0042</span><span>Client</span><span>₹600</span><span><i class="pill paid">Paid</i></span></div><div class="tr"><span>INV-0041</span><span>Client</span><span>₹800</span><span><i class="pill od">Overdue</i></span></div></div>
+  </div></div>
+  <div class="card ed"><small>New invoice · INV-0044</small><div class="r"><span>Video edit</span><b style="font-size:14px;display:inline">₹2,000</b></div><div class="r"><span>Motion pack</span><b style="font-size:14px;display:inline">₹600</b></div><div style="display:flex;justify-content:space-between;align-items:end;padding-top:10px"><small>Total</small><b>₹2,600</b></div></div>
+ </div>
+</div></section>
+
+<section class="blk" id="features" style="padding-top:20px"><div class="w">
+ <h2 class="rv" style="max-width:560px">Everything an invoice needs. <em>Nothing it doesn’t.</em></h2>
+ <div class="bento">
+  <div class="f t rv"><div class="vis"><span class="card" style="padding:8px 12px;flex:1">Video edit · <b style="display:inline;font-size:14px">₹2,000</b></span><span class="card" style="padding:8px 12px">+ Add item</span></div><div><h3>Simple creation</h3><p>Add items. The total adds itself.</p></div></div>
+  <div class="f t rv"><div class="vis"><i class="pill dr">Draft</i><i class="pill">Sent</i><i class="pill pend">Pending</i><i class="pill paid">Paid</i><i class="pill od">Overdue</i><i class="pill gh">Ghosted</i></div><div><h3>Payment status</h3><p>Know who has paid at a glance.</p></div></div>
+  <div class="f rv"><div class="vis"><div class="coins"><span>₹</span><span>$</span><span>€</span></div></div><div><h3>Multi-currency</h3><p>Bill anyone, anywhere.</p></div></div>
+  <div class="f rv"><div class="vis"><span style="color:var(--mute)">GST</span><button class="tog" id="tax" aria-pressed="false" aria-label="Toggle tax"></button><b id="tv" style="font:600 18px var(--h)">₹2,600</b></div><div><h3>Optional tax</h3><p>Switch GST on only when needed.</p></div></div>
+  <div class="f rv"><div class="vis"><svg class="qr" data-qr viewBox="0 0 11 11" shape-rendering="crispEdges" style="margin:0"></svg></div><div><h3>UPI QR code</h3><p>Clients scan and pay.</p></div></div>
+  <div class="f t rv"><div class="vis"><span class="card" style="padding:8px 12px">Templates</span><span class="card" style="padding:8px 12px">Clients</span><span class="card" style="padding:8px 12px">Reports</span></div><div><h3>Dashboard and management</h3><p>Invoices, clients and projects in one place.</p></div></div>
+  <div class="f t rv"><div class="vis"><span class="card" style="padding:8px 12px">UPI · 28 Nov · <b style="display:inline;font-size:14px">₹2,000</b></span></div><div><h3>Record payments</h3><p>Log a payment and the balance updates.</p></div></div>
+ </div>
+</div></section>
+
+<section class="blk" id="how"><div class="w">
+ <h2 class="rv">Four steps. <em>Done.</em></h2>
+ <div class="steps" id="steps"><div class="pg" id="pg"></div>
+  <div class="st rv"><div class="n">1</div><h3>Create</h3><p>Pick a client, add items.</p></div>
+  <div class="st rv"><div class="n">2</div><h3>Customize</h3><p>Preview it live.</p></div>
+  <div class="st rv"><div class="n">3</div><h3>Send</h3><p>Share it with your client.</p></div>
+  <div class="st rv"><div class="n">4</div><h3>Get paid</h3><p>Track every payment.</p></div>
+ </div>
+</div></section>
+
+<section class="fin"><div class="w"><h2 class="rv">Start the next one. <em>It takes two minutes.</em></h2><div class="cta rv"><a class="btn p" href="/create">Create Your Invoice</a></div></div></section>
+</main>
+
+<footer><div class="w"><a class="logo" href="#top"><i></i>INVO GEN</a><div class="fl"><a href="#features">Features</a><a href="#how">How it works</a><a href="/create">Create</a></div><span>© 2026 Invo Gen</span></div></footer>
+
+<script>
+(function(){
+ var R=document.documentElement;
+ function g(k){try{return localStorage.getItem(k)}catch(e){}}function s(k,v){try{localStorage.setItem(k,v)}catch(e){}}
+ var fs=document.getElementById('fs');if(g('ig-font')){R.dataset.font=g('ig-font');fs.value=g('ig-font')}else R.dataset.font='a';
+ if(g('ig-theme'))R.dataset.theme=g('ig-theme');
+ fs.onchange=function(){R.dataset.font=fs.value;s('ig-font',fs.value)};
+ document.getElementById('th').onclick=function(){var d=R.dataset.theme==='dark'||(!R.dataset.theme&&matchMedia('(prefers-color-scheme:dark)').matches);R.dataset.theme=d?'light':'dark';s('ig-theme',R.dataset.theme)};
+ document.querySelectorAll('[data-qr]').forEach(function(el){var h='',x=7;function r(){x=(x*9301+49297)%233280;return x/233280}
+  function f(a,b){return'<rect x="'+a+'" y="'+b+'" width="3" height="3" fill="currentColor"/><rect x="'+(a+.6)+'" y="'+(b+.6)+'" width="1.8" height="1.8" fill="var(--card)"/><rect x="'+(a+1)+'" y="'+(b+1)+'" width="1" height="1" fill="currentColor"/>'}
+  for(var i=0;i<11;i++)for(var j=0;j<11;j++){var c=(i<4&&j<4)||(i>6&&j<4)||(i<4&&j>6);if(!c&&r()>.5)h+='<rect x="'+i+'" y="'+j+'" width="1" height="1" fill="currentColor"/>'}
+  el.innerHTML=h+f(0,0)+f(8,0)+f(0,8)});
+ var tax=document.getElementById('tax'),tv=document.getElementById('tv');
+ tax.onclick=function(){var on=tax.getAttribute('aria-pressed')!=='true';tax.setAttribute('aria-pressed',on);tv.textContent=on?'₹3,068':'₹2,600'};
+ var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target)}})},{threshold:.15});
+ document.querySelectorAll('.rv').forEach(function(el,i){el.style.transitionDelay=(i%3)*80+'ms';io.observe(el)});
+ if(matchMedia('(prefers-reduced-motion:reduce)').matches)return;
+ var ob=document.querySelectorAll('.ob'),win=document.getElementById('win'),st=document.querySelectorAll('.st'),pg=document.getElementById('pg'),sc=document.getElementById('steps');
+ function tick(){var y=scrollY;
+  if(y<1200)ob.forEach(function(o){o.style.translate='0 '+(-y*o.dataset.s*3)+'px'});
+  var r=win.parentNode.getBoundingClientRect(),p=Math.max(-1,Math.min(1,(r.top+r.height/2-innerHeight/2)/innerHeight));
+  win.style.transform='rotateX('+(6+p*8)+'deg) rotateY('+(-9+p*6)+'deg)';
+  var b=sc.getBoundingClientRect(),k=Math.max(0,Math.min(1,(innerHeight*.75-b.top)/(b.height+100)));
+  pg.style.width=(k*100)+'%';st.forEach(function(e,i){e.classList.toggle('on',k>=i/4+.04)})}
+ addEventListener('scroll',function(){requestAnimationFrame(tick)},{passive:true});tick();
+ addEventListener('pointermove',function(e){var x=e.clientX/innerWidth-.5,y=e.clientY/innerHeight-.5;if(scrollY<600)ob.forEach(function(o){o.style.marginLeft=(x*o.dataset.s*160)+'px';o.style.marginTop=(y*o.dataset.s*160)+'px'})});
+})();
+</script>
+<script>
+(function(){var rm=matchMedia('(prefers-reduced-motion:reduce)').matches,tot=document.getElementById('tot'),pill=document.getElementById('pill'),c1=document.getElementById('c1'),T=14000;
+function fmt(n){return '₹'+Math.round(n).toLocaleString('en-IN')}
+function setP(t,c){pill.textContent=t;pill.className='pill '+c}
+function show(){c1.style.opacity=1;c1.style.scale=1}
+if(rm){document.querySelectorAll('.ln').forEach(function(l){l.style.animation='none';l.style.opacity=1;l.style.transform='none'});tot.textContent=fmt(T);setP('Paid','paid');show()}else{
+ setTimeout(function(){var t0=performance.now();(function f(n){var k=Math.min(1,(n-t0)/1200);tot.textContent=fmt(T*(1-Math.pow(1-k,3)));if(k<1)requestAnimationFrame(f)})(t0)},1500);
+ setTimeout(function(){setP('Sent','')},3200);
+ setTimeout(function(){setP('Paid','paid');show()},4800);
+ var hs=document.getElementById('hs'),sh=document.getElementById('sheets');
+ hs.addEventListener('pointermove',function(e){var r=hs.getBoundingClientRect(),x=(e.clientX-r.left)/r.width-.5,y=(e.clientY-r.top)/r.height-.5;sh.style.setProperty('--ry',(-16+x*14)+'deg');sh.style.setProperty('--rx',(8-y*12)+'deg')});
+ hs.addEventListener('pointerleave',function(){sh.style.removeProperty('--ry');sh.style.removeProperty('--rx')})}
+})();
+</script>
+</body>
+</html>

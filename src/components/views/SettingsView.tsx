@@ -4,6 +4,7 @@ import {
   Database,
   Download,
   LogOut,
+  Monitor,
   Moon,
   QrCode,
   RotateCcw,
@@ -56,9 +57,7 @@ export const SettingsView: React.FC = () => {
     pushToast,
   } = useAppData();
 
-  const [tab, setTab] = useState<
-    'business' | 'invoice' | 'upi' | 'appearance' | 'account'
-  >('business');
+  const [sectionView, setSectionView] = useState<'overview' | 'extended' | 'account'>('overview');
 
   // Business form
   const [bizName, setBizName] = useState(businessProfile.businessName);
@@ -128,13 +127,18 @@ export const SettingsView: React.FC = () => {
   );
   const [upiError, setUpiError] = useState('');
 
+  // Appearance selection (supports Light, Dark, and System OS sync)
+  const [appearanceChoice, setAppearanceChoice] = useState<'light' | 'dark' | 'system'>(
+    settings.theme
+  );
+
   // Account & loading feedback
   const [displayName, setDisplayName] = useState(activeUserName);
   const [newPassword, setNewPassword] = useState('');
   const [confirmDeleteAcc, setConfirmDeleteAcc] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [uploadingQr, setUploadingQr] = useState(false);
-  const [savingSection, setSavingSection] = useState<'business' | 'invoice' | 'upi' | null>(null);
+  const [savingAll, setSavingAll] = useState(false);
 
   const upiIdIsValid = useMemo(() => validateUpiId(upiId), [upiId]);
   const sampleUpiUri = useMemo(() => {
@@ -178,7 +182,10 @@ export const SettingsView: React.FC = () => {
     setUploadingQr(true);
     const reader = new FileReader();
     reader.onload = () => {
-      if (typeof reader.result === 'string') setUpiStaticQrDataUrl(reader.result);
+      if (typeof reader.result === 'string') {
+        setUpiStaticQrDataUrl(reader.result);
+        setUpiQrMode('static');
+      }
       setUploadingQr(false);
     };
     reader.onerror = () => {
@@ -210,34 +217,133 @@ export const SettingsView: React.FC = () => {
     URL.revokeObjectURL(url);
   };
 
+  const handleSaveAll = async () => {
+    setUpiError('');
+    const trimmedId = upiId.trim();
+
+    if (trimmedId && !validateUpiId(trimmedId)) {
+      setUpiError('Enter a valid UPI ID (e.g., name@okaxis or studio@hdfcbank).');
+      return;
+    }
+    if (upiEnabled && upiQrMode === 'dynamic' && !validateUpiId(trimmedId)) {
+      setUpiError('A valid UPI ID is required for Dynamic UPI QR codes.');
+      return;
+    }
+    if (upiEnabled && upiQrMode === 'static' && !upiStaticQrDataUrl) {
+      setUpiError('Please upload a Static QR image or switch to Dynamic QR.');
+      return;
+    }
+
+    setSavingAll(true);
+    try {
+      await updateBusinessProfile({
+        businessName: bizName.trim() || businessProfile.businessName,
+        logoDataUrl: bizLogo,
+        email: bizEmail,
+        phone: bizPhone,
+        address: bizAddress,
+        website: bizWebsite,
+        country: bizCountry,
+        taxNumber: bizTax,
+      });
+
+      const cleanedDefaultTheme = cleanColorThemeForStorage(
+        hasCustomDefaultTheme
+          ? defaultColorTheme
+          : TEMPLATE_DEFAULT_THEMES[defaultTemplate]
+      );
+
+      await updateSettings({
+        invoicePrefix: prefix.trim() || 'INV',
+        nextInvoiceNumber: Math.max(1, Number(nextNumber) || 1),
+        defaultCurrency,
+        defaultTaxEnabled,
+        defaultTaxLabel: defaultTaxLabel.trim() || 'GST',
+        defaultTaxRate: Math.max(0, Number(defaultTaxRate) || 0),
+        taxMode,
+        defaultPaymentTerms: paymentTerms,
+        defaultNotes,
+        defaultPaymentInstructions: paymentInstructions,
+        bankDetails,
+        paymentLink,
+        defaultTemplate,
+        defaultAccentColor: hasCustomDefaultTheme
+          ? defaultColorTheme.primary
+          : '',
+        ...(cleanedDefaultTheme
+          ? { defaultColorTheme: cleanedDefaultTheme }
+          : {}),
+        upiEnabled,
+        upiId: trimmedId,
+        upiPayeeName: upiPayeeName.trim() || bizName || businessProfile.businessName,
+        upiQrMode,
+        upiStaticQrDataUrl,
+        upiInstructions: upiInstructions.trim(),
+      });
+    } finally {
+      setSavingAll(false);
+    }
+  };
+
+  const handleThemeChoice = (choice: 'light' | 'dark' | 'system') => {
+    setAppearanceChoice(choice);
+    if (choice === 'system') {
+      const prefersDark =
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-color-scheme: dark)').matches;
+      void updateSettings({ theme: prefersDark ? 'dark' : 'light' });
+    } else {
+      void updateSettings({ theme: choice });
+    }
+  };
+
   const cardCls =
-    'bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440] rounded-lg p-6';
+    'bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-5 sm:p-6';
   const inputCls =
-    'w-full px-3 py-2 text-sm rounded-md bg-[#F5F6F3] dark:bg-[#0D1218] border border-[#C9D1CA] dark:border-[#293440] text-[#202722] dark:text-[#F3F5F7] focus:outline-none focus:border-[#5489AA] dark:focus:border-[#83B8D8]';
-  const labelCls = 'block text-xs text-[#515B54] dark:text-[#B7C0CA] mb-1';
-  const primaryBtnCls =
-    'px-5 py-2 text-xs font-medium rounded-md bg-[#5489AA] hover:bg-[#416F8D] text-white inline-flex items-center gap-2 transition-colors';
+    'w-full px-3 py-2 text-sm rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] focus:outline-none focus:border-[#2B82C9] dark:focus:border-[#3B96DF]';
+  const labelCls = 'block text-xs font-medium text-[#64748B] dark:text-[#94A3B8] mb-1.5';
 
   return (
-    <div className="space-y-6 max-w-4xl">
-      <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-lg bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440] w-fit">
+    <div className="space-y-6 max-w-5xl font-sans">
+      {/* Page Header */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-[24px] font-semibold tracking-tight text-[#111827] dark:text-[#F3F6FA] leading-tight">
+            Settings
+          </h1>
+          <p className="text-[13px] text-[#64748B] dark:text-[#94A3B8] mt-1">
+            Business profile, defaults and appearance
+          </p>
+        </div>
+
+        <button
+          type="button"
+          disabled={savingAll}
+          onClick={() => void handleSaveAll()}
+          className="px-4 py-2 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center gap-1.5 disabled:opacity-60 transition-colors shadow-xs"
+        >
+          {savingAll ? <InlineSpinner className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5" />}
+          {savingAll ? 'Saving...' : 'Save changes'}
+        </button>
+      </div>
+
+      {/* Section Switcher Pills */}
+      <div className="flex flex-wrap items-center gap-1.5">
         {(
           [
-            ['business', 'Business Profile'],
-            ['invoice', 'Invoice Defaults'],
-            ['upi', 'UPI Payments'],
-            ['appearance', 'Appearance'],
+            ['overview', 'General & Defaults'],
+            ['extended', 'Templates, Themes & Bank'],
             ['account', 'Account & Data'],
           ] as const
         ).map(([id, label]) => (
           <button
             key={id}
             type="button"
-            onClick={() => setTab(id)}
-            className={`px-3.5 py-2 text-xs font-medium rounded-md transition-colors ${
-              tab === id
-                ? 'bg-[#5489AA] text-white'
-                : 'text-[#515B54] dark:text-[#B7C0CA] hover:text-[#202722] dark:hover:text-[#F3F5F7]'
+            onClick={() => setSectionView(id)}
+            className={`px-3.5 py-1.5 text-xs font-medium rounded-full border transition-colors ${
+              sectionView === id
+                ? 'bg-[#E5F1FA] dark:bg-[#17304A] border-[#7FB6E3] dark:border-[#3B96DF] text-[#1E6091] dark:text-[#6FB7EE]'
+                : 'bg-white dark:bg-[#111923] border-[#E5EAF0] dark:border-[#1F2A37] text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA]'
             }`}
           >
             {label}
@@ -245,50 +351,17 @@ export const SettingsView: React.FC = () => {
         ))}
       </div>
 
-      {tab === 'business' && (
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            setSavingSection('business');
-            try {
-              await updateBusinessProfile({
-                businessName: bizName,
-                logoDataUrl: bizLogo,
-                email: bizEmail,
-                phone: bizPhone,
-                address: bizAddress,
-                website: bizWebsite,
-                country: bizCountry,
-                taxNumber: bizTax,
-              });
-            } finally {
-              setSavingSection(null);
-            }
-          }}
-          className={`${cardCls} space-y-5`}
-        >
-          <div className="flex flex-wrap items-center gap-4">
-            <div className="w-16 h-16 rounded-lg border border-[#C9D1CA] dark:border-[#293440] bg-[#F5F6F3] dark:bg-[#0D1218] flex items-center justify-center overflow-hidden">
-              {uploadingLogo ? (
-                <InlineSpinner className="w-5 h-5 text-[#5489AA]" />
-              ) : bizLogo ? (
-                <img
-                  src={bizLogo}
-                  alt="Business logo"
-                  className="w-full h-full object-contain p-1"
-                />
-              ) : (
-                <span className="text-xs text-[#707B73] dark:text-[#8793A1]">No logo</span>
-              )}
-            </div>
-            <div className="space-y-1.5">
-              <label className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-md border border-[#C9D1CA] dark:border-[#293440] cursor-pointer hover:bg-[#E8ECE8] dark:hover:bg-[#17212C]">
-                {uploadingLogo ? (
-                  <InlineSpinner className="w-3.5 h-3.5 text-[#416F8D] dark:text-[#83B8D8]" />
-                ) : (
-                  <Upload className="w-3.5 h-3.5 text-[#416F8D] dark:text-[#83B8D8]" />
-                )}
-                {uploadingLogo ? 'Reading logo...' : 'Upload Logo (PNG/JPG)'}
+      {sectionView === 'overview' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
+          {/* Card 1: Business profile */}
+          <section className={`${cardCls} space-y-4`}>
+            <div className="flex items-center justify-between">
+              <h2 className="text-[15px] font-semibold text-[#111827] dark:text-[#F3F6FA]">
+                Business profile
+              </h2>
+              <label className="text-xs font-medium text-[#2B82C9] dark:text-[#60A5FA] hover:underline cursor-pointer inline-flex items-center gap-1">
+                {uploadingLogo ? <InlineSpinner className="w-3 h-3" /> : <Upload className="w-3 h-3" />}
+                {bizLogo ? 'Change logo' : 'Upload logo'}
                 <input
                   type="file"
                   accept="image/png,image/jpeg"
@@ -296,158 +369,388 @@ export const SettingsView: React.FC = () => {
                   className="hidden"
                 />
               </label>
-              {bizLogo && (
+            </div>
+
+            {bizLogo && (
+              <div className="flex items-center gap-3">
+                <div className="w-12 h-12 rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F8FAFC] dark:bg-[#0D131C] flex items-center justify-center overflow-hidden">
+                  <img src={bizLogo} alt="Business logo" className="w-full h-full object-contain p-1" />
+                </div>
                 <button
                   type="button"
                   onClick={() => setBizLogo('')}
-                  className="block text-[11px] text-rose-500 hover:underline"
+                  className="text-xs text-rose-500 hover:underline"
                 >
                   Remove logo
                 </button>
-              )}
-            </div>
-          </div>
+              </div>
+            )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className={labelCls}>Business / Studio Name *</label>
+              <label htmlFor="s-biz-name" className={labelCls}>Business name</label>
               <input
+                id="s-biz-name"
                 required
                 value={bizName}
                 onChange={(e) => setBizName(e.target.value)}
                 className={inputCls}
               />
             </div>
+
             <div>
-              <label className={labelCls}>Business Email</label>
+              <label htmlFor="s-biz-email" className={labelCls}>Email</label>
               <input
+                id="s-biz-email"
                 type="email"
                 value={bizEmail}
                 onChange={(e) => setBizEmail(e.target.value)}
                 className={inputCls}
               />
             </div>
-            <div>
-              <label className={labelCls}>Phone</label>
-              <input
-                value={bizPhone}
-                onChange={(e) => setBizPhone(e.target.value)}
-                className={inputCls}
-              />
-            </div>
-            <div>
-              <label className={labelCls}>Website</label>
-              <input
-                value={bizWebsite}
-                onChange={(e) => setBizWebsite(e.target.value)}
-                className={inputCls}
-              />
-            </div>
-            <div>
-              <label className={labelCls}>Country</label>
-              <input
-                value={bizCountry}
-                onChange={(e) => setBizCountry(e.target.value)}
-                className={inputCls}
-              />
-            </div>
-            <div>
-              <label className={labelCls}>Tax / VAT / GST ID</label>
-              <input
-                value={bizTax}
-                onChange={(e) => setBizTax(e.target.value)}
-                className={inputCls}
-              />
-            </div>
-          </div>
 
-          <div>
-            <label className={labelCls}>Business Address</label>
-            <textarea
-              rows={3}
-              value={bizAddress}
-              onChange={(e) => setBizAddress(e.target.value)}
-              className={inputCls}
-            />
-          </div>
-
-          <button
-            type="submit"
-            disabled={savingSection === 'business'}
-            className={`${primaryBtnCls} disabled:opacity-60`}
-          >
-            {savingSection === 'business' ? <InlineSpinner className="w-4 h-4" /> : <Save className="w-4 h-4" />}
-            {savingSection === 'business' ? 'Saving...' : 'Save Business Profile'}
-          </button>
-        </form>
-      )}
-
-      {tab === 'invoice' && (
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            const cleanedDefaultTheme = cleanColorThemeForStorage(
-              hasCustomDefaultTheme
-                ? defaultColorTheme
-                : TEMPLATE_DEFAULT_THEMES[defaultTemplate]
-            );
-            await updateSettings({
-              invoicePrefix: prefix.trim() || 'INV',
-              nextInvoiceNumber: Math.max(1, Number(nextNumber) || 1),
-              defaultCurrency,
-              defaultTaxEnabled,
-              defaultTaxLabel: defaultTaxLabel.trim() || 'GST',
-              defaultTaxRate: Math.max(0, Number(defaultTaxRate) || 0),
-              taxMode,
-              defaultPaymentTerms: paymentTerms,
-              defaultNotes,
-              defaultPaymentInstructions: paymentInstructions,
-              bankDetails,
-              paymentLink,
-              defaultTemplate,
-              defaultAccentColor: hasCustomDefaultTheme
-                ? defaultColorTheme.primary
-                : '',
-              ...(cleanedDefaultTheme
-                ? { defaultColorTheme: cleanedDefaultTheme }
-                : {}),
-            });
-          }}
-          className={`${cardCls} space-y-5`}
-        >
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
-              <label className={labelCls}>Invoice Prefix</label>
-              <input
-                value={prefix}
-                onChange={(e) => setPrefix(e.target.value)}
-                className={`${inputCls} font-mono-num`}
+              <label htmlFor="s-biz-addr" className={labelCls}>Address</label>
+              <textarea
+                id="s-biz-addr"
+                rows={2}
+                value={bizAddress}
+                onChange={(e) => setBizAddress(e.target.value)}
+                className={inputCls}
               />
             </div>
-            <div>
-              <label className={labelCls}>Next Invoice Number</label>
-              <input
-                type="number"
-                min="1"
-                value={nextNumber}
-                onChange={(e) => setNextNumber(e.target.value)}
-                className={`${inputCls} font-mono-num`}
-              />
+
+            <div className="grid grid-cols-2 gap-3 pt-1">
+              <div>
+                <label htmlFor="s-biz-phone" className={labelCls}>Phone</label>
+                <input
+                  id="s-biz-phone"
+                  value={bizPhone}
+                  onChange={(e) => setBizPhone(e.target.value)}
+                  className={inputCls}
+                />
+              </div>
+              <div>
+                <label htmlFor="s-biz-tax" className={labelCls}>Tax / GST ID</label>
+                <input
+                  id="s-biz-tax"
+                  value={bizTax}
+                  onChange={(e) => setBizTax(e.target.value)}
+                  className={inputCls}
+                />
+              </div>
             </div>
+          </section>
+
+          {/* Card 2: Invoice defaults */}
+          <section className={`${cardCls} space-y-4`}>
+            <h2 className="text-[15px] font-semibold text-[#111827] dark:text-[#F3F6FA]">
+              Invoice defaults
+            </h2>
+
             <div>
-              <label className={labelCls}>Default Currency</label>
+              <label htmlFor="s-inv-cur" className={labelCls}>Currency</label>
               <select
+                id="s-inv-cur"
                 value={defaultCurrency}
                 onChange={(e) => setDefaultCurrency(e.target.value as CurrencyCode)}
                 className={inputCls}
               >
                 {CURRENCY_LIST.map((c) => (
                   <option key={c.code} value={c.code}>
-                    {c.code} — {c.name}
+                    {c.code} ({c.symbol}) — {c.name}
                   </option>
                 ))}
               </select>
             </div>
+
+            <div>
+              <label htmlFor="s-inv-terms" className={labelCls}>Payment terms / Due in</label>
+              <input
+                id="s-inv-terms"
+                value={paymentTerms}
+                onChange={(e) => setPaymentTerms(e.target.value)}
+                placeholder="e.g. Net 15"
+                className={inputCls}
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="s-inv-prefix" className={labelCls}>Prefix</label>
+                <input
+                  id="s-inv-prefix"
+                  value={prefix}
+                  onChange={(e) => setPrefix(e.target.value)}
+                  className={`${inputCls} font-inter-num`}
+                />
+              </div>
+              <div>
+                <label htmlFor="s-inv-next" className={labelCls}>Next #</label>
+                <input
+                  id="s-inv-next"
+                  type="number"
+                  min="1"
+                  value={nextNumber}
+                  onChange={(e) => setNextNumber(e.target.value)}
+                  className={`${inputCls} font-inter-num`}
+                />
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37] space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-[#111827] dark:text-[#F3F6FA]">
+                  Default tax ({defaultTaxLabel || 'GST'})
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={defaultTaxEnabled}
+                  onClick={() => setDefaultTaxEnabled((v) => !v)}
+                  className={`px-3 py-1 text-xs font-medium rounded-full transition-colors ${
+                    defaultTaxEnabled
+                      ? 'bg-[#2B82C9] text-white'
+                      : 'bg-[#E5EAF0] dark:bg-[#1F2A37] text-[#64748B] dark:text-[#94A3B8]'
+                  }`}
+                >
+                  {defaultTaxEnabled ? `On (${defaultTaxRate}%)` : 'Off'}
+                </button>
+              </div>
+              {defaultTaxEnabled && (
+                <div className="grid grid-cols-3 gap-2">
+                  <input
+                    aria-label="Default Tax Label"
+                    value={defaultTaxLabel}
+                    onChange={(e) => setDefaultTaxLabel(e.target.value)}
+                    placeholder="GST"
+                    className={inputCls}
+                  />
+                  <input
+                    aria-label="Default Tax Rate (%)"
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="0.1"
+                    value={defaultTaxRate}
+                    onChange={(e) => setDefaultTaxRate(e.target.value)}
+                    className={`${inputCls} font-inter-num`}
+                  />
+                  <select
+                    aria-label="Default Tax Mode"
+                    value={taxMode}
+                    onChange={(e) => setTaxMode(e.target.value as TaxMode)}
+                    className={inputCls}
+                  >
+                    <option value="exclusive">Excl.</option>
+                    <option value="inclusive">Incl.</option>
+                  </select>
+                </div>
+              )}
+            </div>
+          </section>
+
+          {/* Card 3: UPI QR code */}
+          <section className={`${cardCls} space-y-4`}>
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-[15px] font-semibold text-[#111827] dark:text-[#F3F6FA]">
+                UPI QR code
+              </h2>
+              <label className="inline-flex items-center gap-2 text-xs font-medium text-[#64748B] dark:text-[#94A3B8] cursor-pointer">
+                <input
+                  type="checkbox"
+                  aria-label="Enable UPI QR on new invoices"
+                  checked={upiEnabled}
+                  onChange={(e) => setUpiEnabled(e.target.checked)}
+                  className="w-4 h-4 accent-[#2B82C9] rounded cursor-pointer"
+                />
+                Enabled
+              </label>
+            </div>
+
+            {upiError && (
+              <div className="text-xs bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-300 rounded-lg p-3">
+                {upiError}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="settings-upi-id" className={labelCls}>UPI ID (VPA)</label>
+                <input
+                  id="settings-upi-id"
+                  value={upiId}
+                  onChange={(e) => {
+                    setUpiId(e.target.value);
+                    setUpiError('');
+                  }}
+                  placeholder="e.g. aarav@okicici"
+                  className={`${inputCls} font-inter-num`}
+                />
+                {upiId.trim() && (
+                  <p
+                    className={`text-[11px] mt-1 flex items-center gap-1 ${
+                      upiIdIsValid
+                        ? 'text-[#1D8A4E] dark:text-emerald-400'
+                        : 'text-[#C83A3A] dark:text-rose-400'
+                    }`}
+                  >
+                    {upiIdIsValid ? (
+                      <>
+                        <CheckCircle2 className="w-3 h-3" /> Valid VPA
+                      </>
+                    ) : (
+                      'Expected handle@bank'
+                    )}
+                  </p>
+                )}
+              </div>
+              <div>
+                <label htmlFor="settings-upi-payee" className={labelCls}>Payee name</label>
+                <input
+                  id="settings-upi-payee"
+                  value={upiPayeeName}
+                  onChange={(e) => setUpiPayeeName(e.target.value)}
+                  placeholder={businessProfile.businessName}
+                  className={inputCls}
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setUpiQrMode('dynamic')}
+                className={`px-3 py-2 rounded-lg border text-xs font-medium text-left transition-colors ${
+                  upiQrMode === 'dynamic'
+                    ? 'border-[#7FB6E3] dark:border-[#3B96DF] bg-[#E5F1FA] dark:bg-[#17304A] text-[#1E6091] dark:text-[#6FB7EE]'
+                    : 'border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F8FAFC] dark:bg-[#0D131C] text-[#64748B] dark:text-[#94A3B8]'
+                }`}
+              >
+                Dynamic QR
+              </button>
+              <button
+                type="button"
+                onClick={() => setUpiQrMode('static')}
+                className={`px-3 py-2 rounded-lg border text-xs font-medium text-left transition-colors ${
+                  upiQrMode === 'static'
+                    ? 'border-[#7FB6E3] dark:border-[#3B96DF] bg-[#E5F1FA] dark:bg-[#17304A] text-[#1E6091] dark:text-[#6FB7EE]'
+                    : 'border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F8FAFC] dark:bg-[#0D131C] text-[#64748B] dark:text-[#94A3B8]'
+                }`}
+              >
+                Static QR Image
+              </button>
+            </div>
+
+            {/* Dashed sky-blue QR box matching PDF Page 8 */}
+            <div className="p-4 rounded-xl border border-dashed border-[#7FB6E3] dark:border-[#244E74] bg-[#F3F8FD] dark:bg-[#0D1926] flex items-center gap-4">
+              <div className="w-16 h-16 rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white flex items-center justify-center overflow-hidden shrink-0">
+                {uploadingQr ? (
+                  <InlineSpinner className="w-5 h-5 text-[#2B82C9]" />
+                ) : upiQrMode === 'static' && upiStaticQrDataUrl ? (
+                  <img
+                    src={upiStaticQrDataUrl}
+                    alt="Static UPI QR"
+                    className="w-full h-full object-contain p-1"
+                  />
+                ) : (
+                  <QrCode className="w-7 h-7 text-[#2B82C9]" />
+                )}
+              </div>
+              <div className="space-y-1.5 min-w-0">
+                <p className="text-xs font-medium text-[#111827] dark:text-[#F3F6FA]">
+                  {upiQrMode === 'static' ? 'Static UPI QR image' : 'Auto-generated dynamic QR'}
+                </p>
+                <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8] truncate">
+                  {upiQrMode === 'static'
+                    ? upiStaticQrDataUrl
+                      ? 'Uploaded and ready on invoices'
+                      : 'Upload QR from GPay, PhonePe, or Paytm'
+                    : sampleUpiUri || 'Enter UPI ID above to preview QR'}
+                </p>
+                <div className="flex items-center gap-3">
+                  <label className="text-xs font-medium text-[#2B82C9] dark:text-[#60A5FA] hover:underline cursor-pointer">
+                    {upiStaticQrDataUrl ? 'Replace QR' : 'Upload QR'}
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      onChange={handleStaticQrUpload}
+                      className="hidden"
+                    />
+                  </label>
+                  {upiStaticQrDataUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setUpiStaticQrDataUrl('')}
+                      className="text-xs text-rose-500 hover:underline"
+                    >
+                      Remove
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* Card 4: Appearance */}
+          <section className={`${cardCls} space-y-4`}>
+            <div>
+              <h2 className="text-[15px] font-semibold text-[#111827] dark:text-[#F3F6FA]">
+                Appearance
+              </h2>
+              <p className="text-xs text-[#64748B] dark:text-[#94A3B8] mt-1">
+                Switch workspace theme. Invoice documents always preserve white paper formatting.
+              </p>
+            </div>
+
+            <div>
+              <span className={labelCls}>Theme</span>
+              <div className="grid grid-cols-3 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => handleThemeChoice('light')}
+                  className={`px-3 py-2.5 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors ${
+                    appearanceChoice === 'light' && settings.theme === 'light'
+                      ? 'border-[#7FB6E3] bg-[#E5F1FA] text-[#1E6091]'
+                      : 'border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F8FAFC] dark:bg-[#0D131C] text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA]'
+                  }`}
+                >
+                  <Sun className="w-3.5 h-3.5" /> Light
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleThemeChoice('dark')}
+                  className={`px-3 py-2.5 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors ${
+                    appearanceChoice === 'dark' && settings.theme === 'dark'
+                      ? 'border-[#3B96DF] bg-[#17304A] text-[#6FB7EE]'
+                      : 'border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F8FAFC] dark:bg-[#0D131C] text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA]'
+                  }`}
+                >
+                  <Moon className="w-3.5 h-3.5" /> Dark
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleThemeChoice('system')}
+                  className={`px-3 py-2.5 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors ${
+                    appearanceChoice === 'system'
+                      ? 'border-[#7FB6E3] dark:border-[#3B96DF] bg-[#E5F1FA] dark:bg-[#17304A] text-[#1E6091] dark:text-[#6FB7EE]'
+                      : 'border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F8FAFC] dark:bg-[#0D131C] text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA]'
+                  }`}
+                >
+                  <Monitor className="w-3.5 h-3.5" /> System
+                </button>
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {sectionView === 'extended' && (
+        <div className={`${cardCls} space-y-5`}>
+          <h2 className="text-[15px] font-semibold text-[#111827] dark:text-[#F3F6FA]">
+            Templates, Color Themes & Payment Details
+          </h2>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
               <label className={labelCls}>Default Template</label>
               <select
@@ -469,13 +772,24 @@ export const SettingsView: React.FC = () => {
               </select>
             </div>
             <div>
-              <label className={labelCls}>Default Payment Terms</label>
+              <label className={labelCls}>Website</label>
               <input
-                value={paymentTerms}
-                onChange={(e) => setPaymentTerms(e.target.value)}
+                value={bizWebsite}
+                onChange={(e) => setBizWebsite(e.target.value)}
                 className={inputCls}
               />
             </div>
+            <div>
+              <label className={labelCls}>Country</label>
+              <input
+                value={bizCountry}
+                onChange={(e) => setBizCountry(e.target.value)}
+                className={inputCls}
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className={labelCls}>Payment Link</label>
               <input
@@ -484,70 +798,24 @@ export const SettingsView: React.FC = () => {
                 className={inputCls}
               />
             </div>
-          </div>
-
-          {/* Default Tax Options */}
-          <div className="p-4 rounded-md bg-[#F5F6F3] dark:bg-[#0D1218] border border-[#C9D1CA] dark:border-[#293440] space-y-3">
-            <label className="flex items-center justify-between gap-3 cursor-pointer">
-              <div>
-                <span className="text-xs font-medium text-[#202722] dark:text-[#F3F5F7]">
-                  Add tax to new invoices by default
-                </span>
-                <p className="text-[11px] text-[#707B73] dark:text-[#8793A1]">
-                  Leave unchecked if you prefer tax-free freelance invoices unless toggled per invoice.
-                </p>
-              </div>
+            <div>
+              <label className={labelCls}>UPI Payment Instructions</label>
               <input
-                type="checkbox"
-                checked={defaultTaxEnabled}
-                onChange={(e) => setDefaultTaxEnabled(e.target.checked)}
-                className="w-4 h-4 accent-[#5489AA] rounded cursor-pointer"
+                value={upiInstructions}
+                onChange={(e) => setUpiInstructions(e.target.value)}
+                placeholder="e.g. Scan using GPay, PhonePe, or Paytm"
+                className={inputCls}
               />
-            </label>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div>
-                <label className={labelCls}>Default Tax Label</label>
-                <input
-                  value={defaultTaxLabel}
-                  onChange={(e) => setDefaultTaxLabel(e.target.value)}
-                  placeholder="GST / VAT / Tax"
-                  className={inputCls}
-                />
-              </div>
-              <div>
-                <label className={labelCls}>Default Tax Rate (%)</label>
-                <input
-                  type="number"
-                  min="0"
-                  max="100"
-                  step="0.1"
-                  value={defaultTaxRate}
-                  onChange={(e) => setDefaultTaxRate(e.target.value)}
-                  className={`${inputCls} font-mono-num`}
-                />
-              </div>
-              <div>
-                <label className={labelCls}>Default Tax Mode</label>
-                <select
-                  value={taxMode}
-                  onChange={(e) => setTaxMode(e.target.value as TaxMode)}
-                  className={inputCls}
-                >
-                  <option value="exclusive">Tax Exclusive</option>
-                  <option value="inclusive">Tax Inclusive</option>
-                </select>
-              </div>
             </div>
           </div>
 
           {/* Default Invoice Color Theme */}
-          <div className="space-y-3">
+          <div className="space-y-3 pt-2 border-t border-[#E5EAF0] dark:border-[#1F2A37]">
             <div className="flex items-center justify-between">
               <div>
                 <span className={labelCls}>Default Invoice Color Theme</span>
-                <p className="text-[11px] text-[#707B73] dark:text-[#8793A1]">
-                  Active: <strong className="text-[#202722] dark:text-[#F3F5F7]">{defaultColorTheme.name}</strong>
+                <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
+                  Active: <strong className="text-[#111827] dark:text-[#F3F6FA]">{defaultColorTheme.name}</strong>
                 </p>
               </div>
               {hasCustomDefaultTheme && (
@@ -557,7 +825,7 @@ export const SettingsView: React.FC = () => {
                     setDefaultColorTheme(TEMPLATE_DEFAULT_THEMES[defaultTemplate]);
                     setHasCustomDefaultTheme(false);
                   }}
-                  className="text-[11px] text-[#416F8D] dark:text-[#83B8D8] hover:underline inline-flex items-center gap-1"
+                  className="text-[11px] text-[#2B82C9] dark:text-[#60A5FA] hover:underline inline-flex items-center gap-1"
                 >
                   <RotateCcw className="w-3 h-3" /> Use template default
                 </button>
@@ -579,10 +847,10 @@ export const SettingsView: React.FC = () => {
                       setDefaultColorTheme(preset);
                       setHasCustomDefaultTheme(true);
                     }}
-                    className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-md border transition-colors ${
+                    className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border transition-colors ${
                       selected
-                        ? 'border-[#5489AA] dark:border-[#83B8D8] bg-[#E1EDF4] dark:bg-[#203B50]'
-                        : 'border-[#C9D1CA] dark:border-[#293440] bg-[#F5F6F3] dark:bg-[#0D1218]'
+                        ? 'border-[#2B82C9] dark:border-[#3B96DF] bg-[#E5F1FA] dark:bg-[#17304A]'
+                        : 'border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F8FAFC] dark:bg-[#0D131C]'
                     }`}
                   >
                     <span
@@ -610,13 +878,13 @@ export const SettingsView: React.FC = () => {
                   );
                   setHasCustomDefaultTheme(true);
                 }}
-                className="w-7 h-7 p-0 border border-[#C9D1CA] dark:border-[#293440] rounded cursor-pointer bg-transparent"
+                className="w-7 h-7 p-0 border border-[#E5EAF0] dark:border-[#1F2A37] rounded cursor-pointer bg-transparent"
               />
             </div>
 
             {(settings.customThemes?.length ?? 0) > 0 && (
               <div className="pt-2 space-y-2">
-                <span className="block text-[11px] font-medium text-[#515B54] dark:text-[#B7C0CA]">
+                <span className="block text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8]">
                   Saved Custom Themes ({settings.customThemes!.length}/12)
                 </span>
                 <div className="flex flex-wrap gap-2">
@@ -628,10 +896,10 @@ export const SettingsView: React.FC = () => {
                     return (
                       <div
                         key={saved.id}
-                        className={`inline-flex items-center gap-2 px-2.5 py-1.5 rounded-md border text-xs ${
+                        className={`inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-xs ${
                           active
-                            ? 'border-[#5489AA] dark:border-[#83B8D8] bg-[#E1EDF4] dark:bg-[#203B50]'
-                            : 'border-[#C9D1CA] dark:border-[#293440] bg-[#F5F6F3] dark:bg-[#0D1218]'
+                            ? 'border-[#2B82C9] dark:border-[#3B96DF] bg-[#E5F1FA] dark:bg-[#17304A]'
+                            : 'border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F8FAFC] dark:bg-[#0D131C]'
                         }`}
                       >
                         <button
@@ -640,7 +908,7 @@ export const SettingsView: React.FC = () => {
                             setDefaultColorTheme(saved.theme);
                             setHasCustomDefaultTheme(true);
                           }}
-                          className="inline-flex items-center gap-1.5 text-[#202722] dark:text-[#F3F5F7]"
+                          className="inline-flex items-center gap-1.5 text-[#111827] dark:text-[#F3F6FA]"
                         >
                           <span
                             className="w-3 h-3 rounded-xs border border-black/10"
@@ -658,7 +926,7 @@ export const SettingsView: React.FC = () => {
                               ),
                             })
                           }
-                          className="text-[#707B73] hover:text-rose-500"
+                          className="text-[#64748B] hover:text-rose-500"
                         >
                           <Trash2 className="w-3 h-3" />
                         </button>
@@ -697,272 +965,16 @@ export const SettingsView: React.FC = () => {
               className={inputCls}
             />
           </div>
-
-          <button type="submit" className={primaryBtnCls}>
-            <Save className="w-4 h-4" /> Save Invoice Defaults
-          </button>
-        </form>
-      )}
-
-      {tab === 'upi' && (
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            setUpiError('');
-            const trimmedId = upiId.trim();
-
-            if (trimmedId && !validateUpiId(trimmedId)) {
-              setUpiError('Enter a valid UPI ID (e.g., name@okaxis or studio@hdfcbank).');
-              return;
-            }
-            if (upiEnabled && upiQrMode === 'dynamic' && !validateUpiId(trimmedId)) {
-              setUpiError('A valid UPI ID is required for Dynamic UPI QR codes.');
-              return;
-            }
-            if (upiEnabled && upiQrMode === 'static' && !upiStaticQrDataUrl) {
-              setUpiError('Please upload a Static QR image or switch to Dynamic QR.');
-              return;
-            }
-
-            await updateSettings({
-              upiEnabled,
-              upiId: trimmedId,
-              upiPayeeName: upiPayeeName.trim() || businessProfile.businessName,
-              upiQrMode,
-              upiStaticQrDataUrl,
-              upiInstructions: upiInstructions.trim(),
-            });
-          }}
-          className={`${cardCls} space-y-5`}
-        >
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <h3 className="text-base font-semibold text-[#202722] dark:text-[#F3F5F7] flex items-center gap-2">
-                <QrCode className="w-4 h-4 text-[#416F8D] dark:text-[#83B8D8]" />
-                UPI Payment & QR Code
-              </h3>
-              <p className="text-xs text-[#707B73] dark:text-[#8793A1] mt-1">
-                Generate scannable UPI QR codes on invoices and PDFs. Disabled until you save your UPI details.
-              </p>
-            </div>
-            <label className="inline-flex items-center gap-2 text-xs font-medium cursor-pointer shrink-0">
-              <input
-                type="checkbox"
-                aria-label="Enable UPI QR on new invoices"
-                checked={upiEnabled}
-                onChange={(e) => setUpiEnabled(e.target.checked)}
-                className="w-4 h-4 accent-[#5489AA] rounded cursor-pointer"
-              />
-              Enable UPI QR
-            </label>
-          </div>
-
-          {upiError && (
-            <div className="text-xs bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-300 rounded-md p-3">
-              {upiError}
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="settings-upi-id" className={labelCls}>
-                UPI ID (VPA)
-              </label>
-              <input
-                id="settings-upi-id"
-                value={upiId}
-                onChange={(e) => {
-                  setUpiId(e.target.value);
-                  setUpiError('');
-                }}
-                placeholder="e.g. aarav@okicici"
-                className={`${inputCls} font-mono-num`}
-              />
-              {upiId.trim() && (
-                <p
-                  className={`text-[11px] mt-1 flex items-center gap-1 ${
-                    upiIdIsValid
-                      ? 'text-emerald-700 dark:text-emerald-400'
-                      : 'text-rose-600 dark:text-rose-400'
-                  }`}
-                >
-                  {upiIdIsValid ? (
-                    <>
-                      <CheckCircle2 className="w-3 h-3" /> Valid UPI ID format
-                    </>
-                  ) : (
-                    'Invalid UPI ID format (expected handle@bank)'
-                  )}
-                </p>
-              )}
-            </div>
-            <div>
-              <label htmlFor="settings-upi-payee" className={labelCls}>
-                Payee Name
-              </label>
-              <input
-                id="settings-upi-payee"
-                value={upiPayeeName}
-                onChange={(e) => setUpiPayeeName(e.target.value)}
-                placeholder={businessProfile.businessName}
-                className={inputCls}
-              />
-            </div>
-          </div>
-
-          <div>
-            <label htmlFor="settings-upi-instructions" className={labelCls}>
-              Optional UPI Payment Instructions
-            </label>
-            <input
-              id="settings-upi-instructions"
-              value={upiInstructions}
-              onChange={(e) => setUpiInstructions(e.target.value)}
-              placeholder="e.g. Scan using GPay, PhonePe, or Paytm and share UTR reference"
-              className={inputCls}
-            />
-          </div>
-
-          <div className="space-y-2">
-            <span className={labelCls}>QR Code Mode</span>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={() => setUpiQrMode('dynamic')}
-                className={`p-3.5 rounded-md border text-left transition-colors ${
-                  upiQrMode === 'dynamic'
-                    ? 'border-[#5489AA] dark:border-[#83B8D8] bg-[#D5E5EF] dark:bg-[#203B50]'
-                    : 'border-[#C9D1CA] dark:border-[#293440] bg-[#F5F6F3] dark:bg-[#0D1218]'
-                }`}
-              >
-                <p className="text-xs font-semibold text-[#202722] dark:text-[#F3F5F7]">
-                  Dynamic QR (Recommended)
-                </p>
-                <p className="text-[11px] text-[#515B54] dark:text-[#B7C0CA] mt-1">
-                  Auto-encodes the exact unpaid invoice balance and invoice number into each QR code.
-                </p>
-              </button>
-              <button
-                type="button"
-                onClick={() => setUpiQrMode('static')}
-                className={`p-3.5 rounded-md border text-left transition-colors ${
-                  upiQrMode === 'static'
-                    ? 'border-[#5489AA] dark:border-[#83B8D8] bg-[#D5E5EF] dark:bg-[#203B50]'
-                    : 'border-[#C9D1CA] dark:border-[#293440] bg-[#F5F6F3] dark:bg-[#0D1218]'
-                }`}
-              >
-                <p className="text-xs font-semibold text-[#202722] dark:text-[#F3F5F7]">
-                  Static QR Image
-                </p>
-                <p className="text-[11px] text-[#515B54] dark:text-[#B7C0CA] mt-1">
-                  Upload your fixed UPI QR screenshot from GPay, PhonePe, or Paytm.
-                </p>
-              </button>
-            </div>
-          </div>
-
-          {upiQrMode === 'static' && (
-            <div className="p-4 rounded-md bg-[#F5F6F3] dark:bg-[#0D1218] border border-[#C9D1CA] dark:border-[#293440] flex flex-wrap items-center gap-4">
-              <div className="w-20 h-20 rounded-md border border-[#C9D1CA] dark:border-[#293440] bg-white flex items-center justify-center overflow-hidden">
-                {uploadingQr ? (
-                  <InlineSpinner className="w-5 h-5 text-[#5489AA]" />
-                ) : upiStaticQrDataUrl ? (
-                  <img
-                    src={upiStaticQrDataUrl}
-                    alt="Static UPI QR"
-                    className="w-full h-full object-contain p-1"
-                  />
-                ) : (
-                  <QrCode className="w-6 h-6 text-[#707B73]" />
-                )}
-              </div>
-              <div className="space-y-1.5">
-                <label className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-md border border-[#C9D1CA] dark:border-[#293440] bg-white dark:bg-[#17212C] cursor-pointer hover:bg-[#E8ECE8] dark:hover:bg-[#1F2C3B]">
-                  {uploadingQr ? (
-                    <InlineSpinner className="w-3.5 h-3.5 text-[#416F8D] dark:text-[#83B8D8]" />
-                  ) : (
-                    <Upload className="w-3.5 h-3.5 text-[#416F8D] dark:text-[#83B8D8]" />
-                  )}
-                  {uploadingQr ? 'Reading QR...' : 'Upload Static QR (PNG/JPG)'}
-                  <input
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    onChange={handleStaticQrUpload}
-                    className="hidden"
-                  />
-                </label>
-                {upiStaticQrDataUrl && (
-                  <button
-                    type="button"
-                    onClick={() => setUpiStaticQrDataUrl('')}
-                    className="block text-[11px] text-rose-500 hover:underline"
-                  >
-                    Remove QR image
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-
-          {upiQrMode === 'dynamic' && sampleUpiUri && (
-            <div className="p-3 rounded-md bg-[#F5F6F3] dark:bg-[#0D1218] border border-[#C9D1CA] dark:border-[#293440]">
-              <p className="text-[11px] font-medium text-[#707B73] dark:text-[#8793A1]">
-                Sample UPI Payload (₹1,000.00):
-              </p>
-              <p className="font-mono-num text-[11px] text-[#202722] dark:text-[#F3F5F7] break-all mt-1">
-                {sampleUpiUri}
-              </p>
-            </div>
-          )}
-
-          <button type="submit" className={primaryBtnCls}>
-            <Save className="w-4 h-4" /> Save UPI Settings
-          </button>
-        </form>
-      )}
-
-      {tab === 'appearance' && (
-        <div className={`${cardCls} space-y-4`}>
-          <h3 className="text-base font-semibold text-[#202722] dark:text-[#F3F5F7]">
-            Application Theme
-          </h3>
-          <p className="text-xs text-[#515B54] dark:text-[#B7C0CA]">
-            Switch between crisp Light Mode and Midnight Dark Mode across the workspace. Invoice sheets always keep white paper formatting.
-          </p>
-          <div className="flex flex-wrap gap-3">
-            <button
-              type="button"
-              onClick={() => void updateSettings({ theme: 'light' })}
-              className={`px-4 py-3 rounded-lg border text-xs font-medium inline-flex items-center gap-2 transition-colors ${
-                settings.theme === 'light'
-                  ? 'border-[#5489AA] bg-[#D5E5EF] text-[#202722]'
-                  : 'border-[#C9D1CA] dark:border-[#293440] text-[#515B54] dark:text-[#B7C0CA]'
-              }`}
-            >
-              <Sun className="w-4 h-4 text-[#416F8D]" /> Light Mode
-            </button>
-            <button
-              type="button"
-              onClick={() => void updateSettings({ theme: 'dark' })}
-              className={`px-4 py-3 rounded-lg border text-xs font-medium inline-flex items-center gap-2 transition-colors ${
-                settings.theme === 'dark'
-                  ? 'border-[#83B8D8] bg-[#203B50] text-[#F3F5F7]'
-                  : 'border-[#C9D1CA] dark:border-[#293440] text-[#515B54] dark:text-[#B7C0CA]'
-              }`}
-            >
-              <Moon className="w-4 h-4 text-[#83B8D8]" /> Midnight Dark
-            </button>
-          </div>
         </div>
       )}
 
-      {tab === 'account' && (
+      {sectionView === 'account' && (
         <div className="space-y-6">
           <div className={`${cardCls} space-y-4`}>
-            <h3 className="text-base font-semibold text-[#202722] dark:text-[#F3F5F7]">
+            <h2 className="text-[15px] font-semibold text-[#111827] dark:text-[#F3F6FA]">
               Account Profile
-            </h3>
-            <p className="text-xs text-[#515B54] dark:text-[#B7C0CA]">
+            </h2>
+            <p className="text-xs text-[#64748B] dark:text-[#94A3B8]">
               Signed in via{' '}
               {authMode === 'firebase'
                 ? 'Firebase Cloud Account'
@@ -982,7 +994,7 @@ export const SettingsView: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => void updateUserDisplayName(displayName)}
-                      className="px-3 py-2 text-xs font-medium rounded-md bg-[#5489AA] hover:bg-[#416F8D] text-white"
+                      className="px-3.5 py-2 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white"
                     >
                       Save
                     </button>
@@ -1016,7 +1028,7 @@ export const SettingsView: React.FC = () => {
                           });
                         }
                       }}
-                      className="px-3 py-2 text-xs font-medium rounded-md border border-[#C9D1CA] dark:border-[#293440]"
+                      className="px-3.5 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C]"
                     >
                       Update
                     </button>
@@ -1027,48 +1039,48 @@ export const SettingsView: React.FC = () => {
           </div>
 
           <div className={`${cardCls} space-y-4`}>
-            <h3 className="text-base font-semibold text-[#202722] dark:text-[#F3F5F7]">
+            <h2 className="text-[15px] font-semibold text-[#111827] dark:text-[#F3F6FA]">
               Data Backup & Workspace Actions
-            </h3>
+            </h2>
             <div className="flex flex-wrap gap-3">
               <button
                 type="button"
                 onClick={handleBackupJson}
-                className="px-4 py-2 text-xs font-medium rounded-md border border-[#C9D1CA] dark:border-[#293440] hover:bg-[#E8ECE8] dark:hover:bg-[#17212C] inline-flex items-center gap-2"
+                className="px-4 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-2"
               >
-                <Download className="w-3.5 h-3.5 text-[#416F8D] dark:text-[#83B8D8]" />{' '}
+                <Download className="w-3.5 h-3.5 text-[#2B82C9] dark:text-[#60A5FA]" />{' '}
                 Download JSON Backup
               </button>
               {authMode === 'firebase' ? (
                 <button
                   type="button"
                   onClick={() => void loadSampleDataIntoFirebase()}
-                  className="px-4 py-2 text-xs font-medium rounded-md border border-[#C9D1CA] dark:border-[#293440] hover:bg-[#E8ECE8] dark:hover:bg-[#17212C] inline-flex items-center gap-2"
+                  className="px-4 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-2"
                 >
-                  <Database className="w-3.5 h-3.5 text-[#416F8D] dark:text-[#83B8D8]" />{' '}
+                  <Database className="w-3.5 h-3.5 text-[#2B82C9] dark:text-[#60A5FA]" />{' '}
                   Load Starter Studio Data
                 </button>
               ) : (
                 <button
                   type="button"
                   onClick={() => void resetSandboxData()}
-                  className="px-4 py-2 text-xs font-medium rounded-md border border-[#C9D1CA] dark:border-[#293440] hover:bg-[#E8ECE8] dark:hover:bg-[#17212C] inline-flex items-center gap-2"
+                  className="px-4 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-2"
                 >
-                  <Database className="w-3.5 h-3.5 text-[#416F8D] dark:text-[#83B8D8]" />{' '}
+                  <Database className="w-3.5 h-3.5 text-[#2B82C9] dark:text-[#60A5FA]" />{' '}
                   Reset Sandbox Data
                 </button>
               )}
               <button
                 type="button"
                 onClick={() => void logout()}
-                className="px-4 py-2 text-xs font-medium rounded-md border border-[#C9D1CA] dark:border-[#293440] hover:bg-[#E8ECE8] dark:hover:bg-[#17212C] inline-flex items-center gap-2"
+                className="px-4 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-2"
               >
                 <LogOut className="w-3.5 h-3.5" /> Sign Out
               </button>
               <button
                 type="button"
                 onClick={() => setConfirmDeleteAcc(true)}
-                className="px-4 py-2 text-xs font-medium rounded-md border border-rose-500/40 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 inline-flex items-center gap-2"
+                className="px-4 py-2 text-xs font-medium rounded-lg border border-rose-500/40 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 inline-flex items-center gap-2"
               >
                 <Trash2 className="w-3.5 h-3.5" /> Delete Account
               </button>
@@ -1092,3 +1104,4 @@ export const SettingsView: React.FC = () => {
     </div>
   );
 };
+

@@ -7,8 +7,8 @@ import {
   ChevronRight,
   CreditCard,
   FileText,
-  FolderKanban,
-  LayoutDashboard,
+  Folder,
+  LayoutGrid,
   LogOut,
   Menu,
   Moon,
@@ -44,10 +44,10 @@ type PageId =
   | 'settings';
 
 const NAV_ITEMS: { id: PageId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
-  { id: 'dashboard', label: 'Overview', icon: LayoutDashboard },
+  { id: 'dashboard', label: 'Overview', icon: LayoutGrid },
   { id: 'invoices', label: 'Invoices', icon: FileText },
   { id: 'clients', label: 'Clients', icon: Users },
-  { id: 'projects', label: 'Projects', icon: FolderKanban },
+  { id: 'projects', label: 'Projects', icon: Folder },
   { id: 'payments', label: 'Payments', icon: CreditCard },
   { id: 'transactions', label: 'Transactions', icon: ArrowLeftRight },
   { id: 'reports', label: 'Reports', icon: BarChart3 },
@@ -101,13 +101,14 @@ export const WorkspaceShell: React.FC = () => {
   const [prefillClientId, setPrefillClientId] = useState<string | undefined>();
   const [prefillProject, setPrefillProject] = useState<Project | null>(null);
   const [selectedClientId, setSelectedClientId] = useState<string | undefined>();
+  const [openNewClient, setOpenNewClient] = useState(false);
   const [selectedProjectId, setSelectedProjectId] = useState<string | undefined>();
+  const [openNewProject, setOpenNewProject] = useState(false);
   const [openNewPayment, setOpenNewPayment] = useState(false);
 
-  // Header menus
+  // Utility menus
   const [globalSearch, setGlobalSearch] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
-  const [quickMenuOpen, setQuickMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [avatarError, setAvatarError] = useState(false);
@@ -120,8 +121,10 @@ export const WorkspaceShell: React.FC = () => {
     setSelectedInvoiceId(target.page === 'invoices' ? target.invoiceId : undefined);
     setOpenNewInvoice(target.page === 'invoices' && target.action === 'new');
     setSelectedClientId(target.page === 'clients' ? target.clientId : undefined);
+    setOpenNewClient(target.page === 'clients' && target.action === 'new');
     setSelectedProjectId(target.page === 'projects' ? target.projectId : undefined);
-    setOpenNewPayment(false);
+    setOpenNewProject(target.page === 'projects' && target.action === 'new');
+    setOpenNewPayment(target.page === 'payments' && target.action === 'new');
   };
 
   const searchResults = useMemo(() => {
@@ -181,7 +184,6 @@ export const WorkspaceShell: React.FC = () => {
     return out;
   }, [globalSearch, invoices, clients, projects]);
 
-  const currentNav = NAV_ITEMS.find((n) => n.id === activePage) ?? NAV_ITEMS[0];
   const initials =
     activeUserName
       .split(/\s+/)
@@ -192,31 +194,40 @@ export const WorkspaceShell: React.FC = () => {
 
   const renderSidebarContent = () => (
     <div className="flex flex-col h-full">
-      <div className="px-4 py-3.5 border-b border-[#C9D1CA] dark:border-[#293440] flex items-center justify-between gap-2">
-        {!sidebarCollapsed && (
-          <span className="text-sm font-semibold tracking-tight text-[#202722] dark:text-[#F3F5F7] whitespace-nowrap">
-            INVO GEN
-          </span>
-        )}
+      {/* Brand Header */}
+      <div className={`px-4 pt-5 pb-3 flex items-center gap-2 ${sidebarCollapsed ? 'flex-col justify-center' : 'justify-between'}`}>
+        <div className="flex items-center gap-2.5 min-w-0">
+          <img
+            src="/assets/aistudio/paper-note_a248144a.png"
+            alt="INVO GEN logo"
+            className="w-5 h-5 object-contain shrink-0 dark:invert"
+          />
+          {!sidebarCollapsed && (
+            <span className="font-display text-[15px] font-bold tracking-tight text-[#111827] dark:text-[#F3F6FA] whitespace-nowrap">
+              INVO GEN
+            </span>
+          )}
+        </div>
         <button
           type="button"
           aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           onClick={() => setSidebarCollapsed((c) => !c)}
-          className="hidden lg:inline-flex p-1.5 rounded-md text-[#515B54] dark:text-[#B7C0CA] hover:bg-[#C9D1CA]/40 dark:hover:bg-[#17212C]"
+          className="hidden lg:inline-flex p-1.5 rounded-md text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA] hover:bg-[#E5EAF0]/70 dark:hover:bg-[#16202C] transition-colors"
         >
-          {sidebarCollapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
+          {sidebarCollapsed ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronLeft className="w-3.5 h-3.5" />}
         </button>
         <button
           type="button"
           aria-label="Close navigation menu"
           onClick={() => setMobileNavOpen(false)}
-          className="lg:hidden p-1.5 rounded-md text-[#515B54] dark:text-[#B7C0CA]"
+          className="lg:hidden p-1.5 rounded-md text-[#64748B] dark:text-[#94A3B8]"
         >
           <X className="w-4 h-4" />
         </button>
       </div>
 
-      <nav className="flex-1 p-2.5 space-y-0.5 overflow-y-auto" aria-label="Main workspace navigation">
+      {/* Primary Navigation */}
+      <nav className="flex-1 px-3 py-2 space-y-1 overflow-y-auto" aria-label="Main workspace navigation">
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const active = activePage === item.id;
@@ -225,16 +236,16 @@ export const WorkspaceShell: React.FC = () => {
               key={item.id}
               type="button"
               onClick={() => navigate({ page: item.id })}
-              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-[13px] transition-colors ${
+              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-[13.5px] transition-colors ${
                 active
-                  ? 'bg-[#D5E5EF] dark:bg-[#203B50] text-[#202722] dark:text-[#F3F5F7] font-medium'
-                  : 'text-[#515B54] dark:text-[#B7C0CA] hover:bg-[#E8ECE8] dark:hover:bg-[#17212C] hover:text-[#202722] dark:hover:text-[#F3F5F7]'
+                  ? 'bg-[#E1EFFA] dark:bg-[#17304A] text-[#111827] dark:text-[#F3F6FA] font-medium'
+                  : 'text-[#475569] dark:text-[#94A3B8] hover:bg-[#E8EEF4] dark:hover:bg-[#16202C] hover:text-[#111827] dark:hover:text-[#F3F6FA]'
               }`}
               title={sidebarCollapsed ? item.label : undefined}
             >
               <Icon
                 className={`w-4 h-4 shrink-0 ${
-                  active ? 'text-[#416F8D] dark:text-[#83B8D8]' : 'text-[#515B54] dark:text-[#8793A1]'
+                  active ? 'text-[#2B82C9] dark:text-[#6FB7EE]' : 'text-[#64748B] dark:text-[#94A3B8]'
                 }`}
               />
               {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
@@ -243,38 +254,141 @@ export const WorkspaceShell: React.FC = () => {
         })}
       </nav>
 
-      <div className="p-2.5 border-t border-[#C9D1CA] dark:border-[#293440] space-y-2">
+      {/* Sidebar Utilities: Search, Theme, Notifications & Account */}
+      <div className="p-3 border-t border-[#E5EAF0] dark:border-[#1F2A37] space-y-2.5">
+        {!sidebarCollapsed && (
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-[#94A3B8] absolute left-2.5 top-2.5" />
+            <input
+              type="search"
+              aria-label="Global workspace search"
+              value={globalSearch}
+              onFocus={() => setSearchFocused(true)}
+              onBlur={() => setTimeout(() => setSearchFocused(false), 180)}
+              onChange={(e) => setGlobalSearch(e.target.value)}
+              placeholder="Search..."
+              className="w-full pl-8 pr-2.5 py-1.5 text-xs rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] placeholder-[#94A3B8] focus:outline-none focus:border-[#2B82C9] dark:focus:border-[#3B96DF]"
+            />
+            {searchFocused && searchResults.length > 0 && (
+              <div className="absolute left-0 right-0 bottom-full mb-1.5 bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl shadow-lg overflow-hidden z-50">
+                {searchResults.map((res, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onMouseDown={res.onSelect}
+                    className="w-full px-3 py-2 text-left hover:bg-[#F2F5F8] dark:hover:bg-[#16202C] flex items-center justify-between gap-2 border-b last:border-b-0 border-[#E5EAF0] dark:border-[#1F2A37]"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium truncate">{res.label}</p>
+                      <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8] truncate">{res.sub}</p>
+                    </div>
+                    <span className="text-[10px] font-medium text-[#2B82C9] dark:text-[#6FB7EE] shrink-0">
+                      {res.type}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="flex items-center justify-between gap-1.5">
+          <button
+            type="button"
+            aria-label="Toggle dark or light theme"
+            title={settings.theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            onClick={() => void updateSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' })}
+            className="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923] text-xs text-[#475569] dark:text-[#CBD5E1] hover:text-[#111827] dark:hover:text-[#F3F6FA] transition-colors"
+          >
+            {settings.theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+            {!sidebarCollapsed && <span>{settings.theme === 'dark' ? 'Light' : 'Dark'}</span>}
+          </button>
+
+          <div className="relative">
+            <button
+              type="button"
+              aria-label="Notifications"
+              title="Notifications"
+              onClick={() => setNotifOpen((o) => !o)}
+              className="relative p-1.5 rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923] text-[#475569] dark:text-[#CBD5E1] hover:text-[#111827] dark:hover:text-[#F3F6FA] transition-colors"
+            >
+              <Bell className="w-3.5 h-3.5" />
+              {unreadCount > 0 && (
+                <span className="absolute -top-1 -right-1 px-1 min-w-[14px] h-3.5 rounded-full bg-[#2B82C9] text-white text-[9px] font-semibold flex items-center justify-center">
+                  {unreadCount}
+                </span>
+              )}
+            </button>
+
+            {notifOpen && (
+              <div className="absolute left-0 bottom-full mb-2 w-72 bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl shadow-xl p-3 space-y-2 z-50">
+                <div className="flex items-center justify-between px-1">
+                  <span className="text-xs font-semibold">Notifications</span>
+                  {unreadCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => void markAllNotificationsRead()}
+                      className="text-[11px] text-[#2B82C9] dark:text-[#6FB7EE] hover:underline"
+                    >
+                      Mark all read
+                    </button>
+                  )}
+                </div>
+                <div className="divide-y divide-[#E5EAF0] dark:divide-[#1F2A37] max-h-60 overflow-y-auto">
+                  {notifications.length === 0 ? (
+                    <p className="text-xs text-[#64748B] dark:text-[#94A3B8] py-4 text-center">No notifications.</p>
+                  ) : (
+                    notifications.map((n) => (
+                      <button
+                        key={n.id}
+                        type="button"
+                        onClick={() => void markNotificationRead(n.id)}
+                        className={`w-full text-left py-2 px-1.5 rounded hover:bg-[#F2F5F8] dark:hover:bg-[#16202C] ${
+                          n.read ? 'opacity-60' : ''
+                        }`}
+                      >
+                        <p className="text-xs font-medium">{n.title}</p>
+                        <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8] mt-0.5">{n.message}</p>
+                      </button>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
         {authMode === 'sandbox' && !sidebarCollapsed && (
-          <div className="p-2.5 rounded-md bg-white/80 dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440] space-y-2">
-            <p className="text-[11px] font-medium text-[#515B54] dark:text-[#B7C0CA]">Local Workspace</p>
+          <div className="p-2.5 rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] space-y-2">
+            <p className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8]">Local Workspace</p>
             <button
               type="button"
               onClick={() => setAuthModalOpen(true)}
-              className="w-full py-1.5 px-2.5 text-xs font-medium rounded-md bg-[#5489AA] hover:bg-[#416F8D] text-white transition-colors"
+              className="w-full py-1.5 px-2.5 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#216CAD] text-white transition-colors"
             >
               Sign In to Sync
             </button>
           </div>
         )}
 
-        <div className="flex items-center gap-2.5 px-2 py-1.5">
+        <div className="flex items-center gap-2.5 px-1.5 py-1">
           {activeUserPhoto && !avatarError ? (
             <img
               src={activeUserPhoto}
               alt={activeUserName}
               referrerPolicy="no-referrer"
               onError={() => setAvatarError(true)}
-              className="w-7 h-7 rounded-full object-cover shrink-0 border border-[#C9D1CA] dark:border-[#293440]"
+              className="w-7 h-7 rounded-full object-cover shrink-0 border border-[#E5EAF0] dark:border-[#1F2A37]"
             />
           ) : (
-            <div className="w-7 h-7 rounded-full bg-[#E1EDF4] dark:bg-[#203B50] border border-[#C9D1CA] dark:border-[#293440] text-[#416F8D] dark:text-[#83B8D8] flex items-center justify-center text-[11px] font-semibold shrink-0">
+            <div className="w-7 h-7 rounded-full bg-[#E5F1FA] dark:bg-[#17304A] text-[#2B82C9] dark:text-[#6FB7EE] flex items-center justify-center text-[11px] font-semibold shrink-0">
               {initials}
             </div>
           )}
           {!sidebarCollapsed && (
             <div className="min-w-0 flex-1">
-              <p className="text-xs font-medium text-[#202722] dark:text-[#F3F5F7] truncate">{activeUserName}</p>
-              <p className="text-[11px] text-[#515B54] dark:text-[#8793A1] truncate">{activeUserEmail}</p>
+              <p className="text-xs font-medium text-[#111827] dark:text-[#F3F6FA] truncate">{activeUserName}</p>
+              <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8] truncate">{activeUserEmail}</p>
             </div>
           )}
           {!sidebarCollapsed && (
@@ -283,7 +397,7 @@ export const WorkspaceShell: React.FC = () => {
               aria-label="Sign out"
               title="Sign out"
               onClick={() => void logout()}
-              className="p-1.5 rounded-md text-[#515B54] dark:text-[#8793A1] hover:text-rose-600 dark:hover:text-rose-400"
+              className="p-1.5 rounded-md text-[#64748B] dark:text-[#94A3B8] hover:text-rose-600 dark:hover:text-rose-400"
             >
               <LogOut className="w-3.5 h-3.5" />
             </button>
@@ -294,10 +408,10 @@ export const WorkspaceShell: React.FC = () => {
   );
 
   return (
-    <div className="min-h-screen flex bg-[#F5F6F3] dark:bg-[#0D1218] text-[#202722] dark:text-[#F3F5F7]">
+    <div className="min-h-screen flex bg-[#F8FAFC] dark:bg-[#0A0F16] text-[#111827] dark:text-[#F3F6FA]">
       {/* Desktop Sidebar */}
       <aside
-        className={`no-print hidden lg:flex flex-col shrink-0 bg-[#E3E7E3] dark:bg-[#0B0F14] border-r border-[#C9D1CA] dark:border-[#293440] transition-all duration-150 ${
+        className={`no-print hidden lg:flex flex-col shrink-0 bg-[#F2F5F8] dark:bg-[#0D131C] border-r border-[#E5EAF0] dark:border-[#1F2A37] transition-all duration-150 ${
           sidebarCollapsed ? 'w-16' : 'w-60'
         }`}
       >
@@ -308,7 +422,7 @@ export const WorkspaceShell: React.FC = () => {
       {mobileNavOpen && (
         <div className="no-print fixed inset-0 z-50 lg:hidden flex">
           <div className="fixed inset-0 bg-black/50" onClick={() => setMobileNavOpen(false)} />
-          <aside className="relative w-60 max-w-[80vw] bg-[#E3E7E3] dark:bg-[#0B0F14] border-r border-[#C9D1CA] dark:border-[#293440] z-10">
+          <aside className="relative w-60 max-w-[80vw] bg-[#F2F5F8] dark:bg-[#0D131C] border-r border-[#E5EAF0] dark:border-[#1F2A37] z-10">
             {renderSidebarContent()}
           </aside>
         </div>
@@ -316,193 +430,37 @@ export const WorkspaceShell: React.FC = () => {
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Application Header */}
-        <header className="no-print sticky top-0 z-30 bg-[#F5F6F3]/95 dark:bg-[#0D1218]/95 backdrop-blur-sm border-b border-[#C9D1CA] dark:border-[#293440] px-4 sm:px-6 py-2.5 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
+        {/* Compact Mobile Top Bar */}
+        <header className="no-print lg:hidden sticky top-0 z-30 bg-[#F8FAFC]/95 dark:bg-[#0A0F16]/95 backdrop-blur-sm border-b border-[#E5EAF0] dark:border-[#1F2A37] px-4 py-2.5 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               aria-label="Open navigation menu"
               onClick={() => setMobileNavOpen(true)}
-              className="lg:hidden p-1.5 rounded-md border border-[#C9D1CA] dark:border-[#293440] bg-white dark:bg-[#111821]"
+              className="p-1.5 rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923]"
             >
               <Menu className="w-4 h-4" />
             </button>
-            <div className="min-w-0">
-              <h1 className="text-sm sm:text-base font-semibold tracking-tight text-[#202722] dark:text-[#F3F5F7] truncate">
-                {currentNav.label}
-              </h1>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            {/* Global Search */}
-            <div className="relative hidden md:block w-60">
-              <Search className="w-3.5 h-3.5 text-[#707B73] dark:text-[#8793A1] absolute left-2.5 top-2.5" />
-              <input
-                type="search"
-                aria-label="Global workspace search"
-                value={globalSearch}
-                onFocus={() => setSearchFocused(true)}
-                onBlur={() => setTimeout(() => setSearchFocused(false), 180)}
-                onChange={(e) => setGlobalSearch(e.target.value)}
-                placeholder="Search invoices, clients..."
-                className="w-full pl-8 pr-3 py-1.5 text-xs rounded-md bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440] text-[#202722] dark:text-[#F3F5F7] placeholder-[#707B73] dark:placeholder-[#8793A1] focus:outline-none focus:border-[#5489AA] dark:focus:border-[#83B8D8]"
+            <div className="flex items-center gap-2 min-w-0">
+              <img
+                src="/assets/aistudio/paper-note_a248144a.png"
+                alt="INVO GEN logo"
+                className="w-4 h-4 object-contain shrink-0 dark:invert"
               />
-              {searchFocused && searchResults.length > 0 && (
-                <div className="absolute left-0 right-0 mt-1.5 bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440] rounded-lg shadow-lg overflow-hidden z-40">
-                  {searchResults.map((res, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      onMouseDown={res.onSelect}
-                      className="w-full px-3 py-2 text-left hover:bg-[#E8ECE8] dark:hover:bg-[#17212C] flex items-center justify-between gap-2 border-b last:border-b-0 border-[#C9D1CA] dark:border-[#293440]"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-xs font-medium truncate">{res.label}</p>
-                        <p className="text-[11px] text-[#515B54] dark:text-[#B7C0CA] truncate">{res.sub}</p>
-                      </div>
-                      <span className="text-[10px] font-medium text-[#416F8D] dark:text-[#83B8D8] shrink-0">
-                        {res.type}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* Theme Toggle */}
-            <button
-              type="button"
-              aria-label="Toggle dark or light theme"
-              onClick={() => void updateSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' })}
-              className="p-1.5 rounded-md border border-[#C9D1CA] dark:border-[#293440] bg-white dark:bg-[#111821] text-[#515B54] dark:text-[#B7C0CA] hover:text-[#202722] dark:hover:text-[#F3F5F7]"
-            >
-              {settings.theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-            </button>
-
-            {/* Notifications */}
-            <div className="relative">
-              <button
-                type="button"
-                aria-label="Notifications"
-                onClick={() => {
-                  setNotifOpen((o) => !o);
-                  setQuickMenuOpen(false);
-                }}
-                className="relative p-1.5 rounded-md border border-[#C9D1CA] dark:border-[#293440] bg-white dark:bg-[#111821] text-[#515B54] dark:text-[#B7C0CA] hover:text-[#202722] dark:hover:text-[#F3F5F7]"
-              >
-                <Bell className="w-4 h-4" />
-                {unreadCount > 0 && (
-                  <span className="absolute -top-1 -right-1 px-1 min-w-[15px] h-3.5 rounded-full bg-[#5489AA] text-white text-[10px] font-semibold flex items-center justify-center">
-                    {unreadCount}
-                  </span>
-                )}
-              </button>
-              {notifOpen && (
-                <div className="absolute right-0 mt-2 w-80 bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440] rounded-lg shadow-lg p-3 space-y-2 z-40">
-                  <div className="flex items-center justify-between px-1">
-                    <span className="text-xs font-semibold">Notifications</span>
-                    {unreadCount > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => void markAllNotificationsRead()}
-                        className="text-[11px] text-[#416F8D] dark:text-[#83B8D8] hover:underline"
-                      >
-                        Mark all read
-                      </button>
-                    )}
-                  </div>
-                  <div className="divide-y divide-[#C9D1CA] dark:divide-[#293440] max-h-64 overflow-y-auto">
-                    {notifications.length === 0 ? (
-                      <p className="text-xs text-[#515B54] dark:text-[#B7C0CA] py-4 text-center">No notifications.</p>
-                    ) : (
-                      notifications.map((n) => (
-                        <button
-                          key={n.id}
-                          type="button"
-                          onClick={() => void markNotificationRead(n.id)}
-                          className={`w-full text-left py-2 px-1.5 rounded hover:bg-[#E8ECE8] dark:hover:bg-[#17212C] ${
-                            n.read ? 'opacity-60' : ''
-                          }`}
-                        >
-                          <p className="text-xs font-medium">{n.title}</p>
-                          <p className="text-[11px] text-[#515B54] dark:text-[#B7C0CA] mt-0.5">{n.message}</p>
-                        </button>
-                      ))
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Quick Actions */}
-            <div className="relative">
-              <button
-                type="button"
-                aria-label="Quick Action"
-                onClick={() => {
-                  setQuickMenuOpen((o) => !o);
-                  setNotifOpen(false);
-                }}
-                className="px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-md bg-[#5489AA] hover:bg-[#416F8D] text-white inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Quick Action</span>
-                <span className="sm:hidden">New</span>
-              </button>
-              {quickMenuOpen && (
-                <div className="absolute right-0 mt-2 w-44 bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440] rounded-lg shadow-lg p-1 z-40">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQuickMenuOpen(false);
-                      setPrefillClientId(undefined);
-                      setPrefillProject(null);
-                      navigate({ page: 'invoices', action: 'new' });
-                    }}
-                    className="w-full text-left px-3 py-1.5 text-xs font-medium rounded hover:bg-[#E8ECE8] dark:hover:bg-[#17212C]"
-                  >
-                    Create Invoice
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQuickMenuOpen(false);
-                      navigate({ page: 'clients' });
-                    }}
-                    className="w-full text-left px-3 py-1.5 text-xs font-medium rounded hover:bg-[#E8ECE8] dark:hover:bg-[#17212C]"
-                  >
-                    Manage Clients
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQuickMenuOpen(false);
-                      navigate({ page: 'projects' });
-                    }}
-                    className="w-full text-left px-3 py-1.5 text-xs font-medium rounded hover:bg-[#E8ECE8] dark:hover:bg-[#17212C]"
-                  >
-                    Manage Projects
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQuickMenuOpen(false);
-                      setActivePage('payments');
-                      setOpenNewPayment(true);
-                    }}
-                    className="w-full text-left px-3 py-1.5 text-xs font-medium rounded hover:bg-[#E8ECE8] dark:hover:bg-[#17212C]"
-                  >
-                    Record Payment
-                  </button>
-                </div>
-              )}
+              <span className="font-display text-sm font-bold tracking-tight truncate">INVO GEN</span>
             </div>
           </div>
+          <button
+            type="button"
+            onClick={() => navigate({ page: 'invoices', action: 'new' })}
+            className="px-3 py-1.5 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#216CAD] text-white inline-flex items-center gap-1"
+          >
+            <Plus className="w-3.5 h-3.5" /> New invoice
+          </button>
         </header>
 
         {/* Main Viewport */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1280px] w-full mx-auto">
+        <main className="flex-1 px-5 py-6 sm:px-8 sm:py-8 lg:px-10 lg:py-9 max-w-[1220px] w-full mx-auto">
           {loadingData ? (
             activePage === 'dashboard' ? <DashboardSkeleton /> : <SkeletonTable rows={6} />
           ) : (
@@ -533,6 +491,8 @@ export const WorkspaceShell: React.FC = () => {
               {activePage === 'clients' && (
                 <ClientsView
                   initialClientId={selectedClientId}
+                  initialOpenNew={openNewClient}
+                  onClearOpenNew={() => setOpenNewClient(false)}
                   onNavigate={navigate}
                   onQuickCreateInvoiceForClient={(cid) => {
                     setPrefillClientId(cid);
@@ -542,12 +502,15 @@ export const WorkspaceShell: React.FC = () => {
                   }}
                   onQuickCreateProjectForClient={() => {
                     setActivePage('projects');
+                    setOpenNewProject(true);
                   }}
                 />
               )}
               {activePage === 'projects' && (
                 <ProjectsView
                   initialProjectId={selectedProjectId}
+                  initialOpenNew={openNewProject}
+                  onClearOpenNew={() => setOpenNewProject(false)}
                   onNavigate={navigate}
                   onCreateInvoiceFromProject={(prj) => {
                     setPrefillProject(prj);
@@ -557,7 +520,12 @@ export const WorkspaceShell: React.FC = () => {
                   }}
                 />
               )}
-              {activePage === 'payments' && <PaymentsView initialOpenRecord={openNewPayment} />}
+              {activePage === 'payments' && (
+                <PaymentsView
+                  initialOpenRecord={openNewPayment}
+                  onNavigate={navigate}
+                />
+              )}
               {activePage === 'transactions' && <TransactionsView />}
               {activePage === 'reports' && <ReportsView />}
               {activePage === 'settings' && <SettingsView />}

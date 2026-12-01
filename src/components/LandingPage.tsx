@@ -1,245 +1,95 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowRight, ArrowUpRight, Moon, Sun } from 'lucide-react';
 import { useAppData } from '../context/AppDataContext';
 import { AuthModal } from './AuthModal';
-import { InlineSpinner, Reveal } from './ui/MotionPrimitives';
-import { INVOICE_THEME_PRESETS } from '../lib/invoiceColors';
 
-const TEMPLATE_OPTIONS = [
-  { id: 'minimal-editorial', name: 'Minimal / Editorial' },
-  { id: 'bold-statement', name: 'Bold / Statement' },
-  { id: 'modern-card', name: 'Modern / Card' },
-  { id: 'creative-agency', name: 'Creative / Agency' },
-] as const;
+type HeroPillStatus = 'draft' | 'sent' | 'paid';
 
-type ShowcaseTemplateId = (typeof TEMPLATE_OPTIONS)[number]['id'];
+const QR_CELLS: Array<{ x: number; y: number }> = (() => {
+  const cells: Array<{ x: number; y: number }> = [];
+  let seed = 7;
+  const rand = () => {
+    seed = (seed * 9301 + 49297) % 233280;
+    return seed / 233280;
+  };
+  for (let i = 0; i < 11; i++) {
+    for (let j = 0; j < 11; j++) {
+      const inFinder = (i < 4 && j < 4) || (i > 6 && j < 4) || (i < 4 && j > 6);
+      if (!inFinder && rand() > 0.5) {
+        cells.push({ x: i, y: j });
+      }
+    }
+  }
+  return cells;
+})();
 
-const FEATURES = [
-  {
-    id: 'invoicing',
-    title: 'Invoicing',
-    desc: 'Structured A4 documents with 12 currencies, optional tax toggles, and crisp PDF export.',
-  },
-  {
-    id: 'payments',
-    title: 'Payments & UPI',
-    desc: 'Log partial or full settlements and generate dynamic UPI Scan to Pay QR codes for unpaid balances.',
-  },
-  {
-    id: 'projects',
-    title: 'Projects',
-    desc: 'Track client deliverables across statuses and turn finished work into an invoice in one click.',
-  },
-  {
-    id: 'overview',
-    title: 'Business Overview',
-    desc: 'Currency-isolated summaries for received, outstanding, overdue, and total invoiced amounts.',
-  },
-] as const;
+const QR_FINDERS: Array<{ x: number; y: number }> = [
+  { x: 0, y: 0 },
+  { x: 8, y: 0 },
+  { x: 0, y: 8 },
+];
 
-/** Small, aligned SVG/CSS 3D miniature floating invoice sheet (top-left lighting) */
-const Mini3DInvoiceArtifact: React.FC = () => (
-  <div
-    className="w-28 select-none"
-    style={{ transform: 'perspective(600px) rotateY(12deg) rotateX(6deg)' }}
+const QrCodeGraphic: React.FC<{ marginBottomZero?: boolean }> = ({ marginBottomZero }) => (
+  <svg
+    className="ig-qr"
+    viewBox="0 0 11 11"
+    shapeRendering="crispEdges"
+    style={marginBottomZero ? { margin: 0 } : undefined}
+    aria-hidden="true"
   >
-    <svg
-      viewBox="0 0 112 136"
-      className="w-full h-auto drop-shadow-[0_14px_20px_rgba(15,23,42,0.16)] dark:drop-shadow-[0_16px_24px_rgba(0,0,0,0.65)]"
-      fill="none"
-    >
-      {/* Back depth layer */}
-      <rect x="10" y="10" width="96" height="120" rx="8" fill="#D5E5EF" className="dark:fill-[#1A2634]" />
-      {/* Front paper sheet */}
+    {QR_CELLS.map((cell) => (
       <rect
-        x="4"
-        y="4"
-        width="96"
-        height="120"
-        rx="8"
-        fill="#FFFFFF"
-        stroke="#C9D1CA"
-        strokeWidth="1.2"
-        className="dark:stroke-[#3B4855]"
+        key={`${cell.x}-${cell.y}`}
+        x={cell.x}
+        y={cell.y}
+        width="1"
+        height="1"
+        fill="currentColor"
       />
-      {/* Top-left subtle specular edge */}
-      <path d="M12 5H92" stroke="#FFFFFF" strokeWidth="1.5" strokeLinecap="round" opacity="0.8" />
-      <rect x="14" y="16" width="28" height="5" rx="2" fill="#202722" />
-      <rect x="66" y="16" width="24" height="5" rx="2" fill="#5489AA" />
-      <line x1="14" y1="30" x2="90" y2="30" stroke="#E8ECE8" strokeWidth="1.2" />
-      <rect x="14" y="39" width="46" height="4" rx="1.5" fill="#707B73" opacity="0.55" />
-      <rect x="70" y="39" width="20" height="4" rx="1.5" fill="#202722" opacity="0.8" />
-      <rect x="14" y="51" width="38" height="4" rx="1.5" fill="#707B73" opacity="0.45" />
-      <rect x="70" y="51" width="20" height="4" rx="1.5" fill="#202722" opacity="0.8" />
-      <rect x="14" y="63" width="42" height="4" rx="1.5" fill="#707B73" opacity="0.45" />
-      <rect x="70" y="63" width="20" height="4" rx="1.5" fill="#202722" opacity="0.8" />
-      <line x1="14" y1="82" x2="90" y2="82" stroke="#E8ECE8" strokeWidth="1.2" />
-      <rect x="52" y="92" width="38" height="16" rx="4" fill="#E1EDF4" />
-      <rect x="58" y="98" width="26" height="4.5" rx="1.5" fill="#416F8D" />
-    </svg>
-  </div>
+    ))}
+    {QR_FINDERS.map((finder) => (
+      <g key={`f-${finder.x}-${finder.y}`}>
+        <rect x={finder.x} y={finder.y} width="3" height="3" fill="currentColor" />
+        <rect
+          x={finder.x + 0.6}
+          y={finder.y + 0.6}
+          width="1.8"
+          height="1.8"
+          fill="var(--ig-card)"
+        />
+        <rect
+          x={finder.x + 1}
+          y={finder.y + 1}
+          width="1"
+          height="1"
+          fill="currentColor"
+        />
+      </g>
+    ))}
+  </svg>
 );
 
-/** Small, aligned SVG/CSS 3D dimensional currency disc & payment badge (top-left lighting) */
-const Mini3DPaymentArtifact: React.FC = () => (
-  <div
-    className="w-28 flex flex-col items-end gap-2.5 select-none"
-    style={{ transform: 'perspective(600px) rotateY(-12deg) rotateX(6deg)' }}
-  >
-    <svg
-      viewBox="0 0 112 96"
-      className="w-full h-auto drop-shadow-[0_14px_20px_rgba(15,23,42,0.16)] dark:drop-shadow-[0_16px_24px_rgba(0,0,0,0.65)]"
-      fill="none"
-    >
-      {/* Dimensional Currency Disc */}
-      <ellipse cx="44" cy="48" rx="22" ry="22" fill="#416F8D" />
-      <ellipse cx="41" cy="44" rx="22" ry="22" fill="#5489AA" stroke="#83B8D8" strokeWidth="1.2" />
-      <path
-        d="M35 36H47M35 42H47M35 42C41 42 44 45 44 49C44 52 40 54 35 54L45 60"
-        stroke="#FFFFFF"
-        strokeWidth="2.2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      {/* Compact Payment Settled Badge */}
-      <rect
-        x="48"
-        y="52"
-        width="58"
-        height="30"
-        rx="6"
-        fill="#FFFFFF"
-        stroke="#C9D1CA"
-        strokeWidth="1.2"
-        className="dark:fill-[#111821] dark:stroke-[#293440]"
-      />
-      <circle cx="60" cy="67" r="5" fill="#10B981" fillOpacity="0.18" />
-      <path
-        d="M57.5 67L59.3 68.8L62.8 65.2"
-        stroke="#10B981"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <rect x="70" y="62" width="26" height="4" rx="1.5" fill="#202722" className="dark:fill-[#F3F5F7]" />
-      <rect x="70" y="69" width="18" height="3.5" rx="1.5" fill="#707B73" className="dark:fill-[#8793A1]" />
-    </svg>
-  </div>
-);
-
-/** Clean restrained layered SVG icon for each minimal feature item */
-const LayeredFeatureIcon: React.FC<{ kind: (typeof FEATURES)[number]['id'] }> = ({ kind }) => {
-  if (kind === 'invoicing') {
-    return (
-      <svg viewBox="0 0 28 28" className="w-6 h-6 shrink-0" fill="none" aria-hidden="true">
-        <rect x="6" y="4" width="17" height="21" rx="3" fill="#5489AA" fillOpacity="0.18" />
-        <rect
-          x="4"
-          y="2"
-          width="17"
-          height="21"
-          rx="3"
-          className="fill-white dark:fill-[#111821] stroke-[#5489AA] dark:stroke-[#83B8D8]"
-          strokeWidth="1.4"
-        />
-        <path d="M8 8H17M8 12H15M8 16H13" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-      </svg>
-    );
-  }
-  if (kind === 'payments') {
-    return (
-      <svg viewBox="0 0 28 28" className="w-6 h-6 shrink-0" fill="none" aria-hidden="true">
-        <circle cx="15" cy="15" r="9" fill="#5489AA" fillOpacity="0.18" />
-        <circle
-          cx="13"
-          cy="13"
-          r="9"
-          className="fill-white dark:fill-[#111821] stroke-[#5489AA] dark:stroke-[#83B8D8]"
-          strokeWidth="1.4"
-        />
-        <path d="M9.5 13L12 15.5L16.8 10.5" stroke="#10B981" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-    );
-  }
-  if (kind === 'projects') {
-    return (
-      <svg viewBox="0 0 28 28" className="w-6 h-6 shrink-0" fill="none" aria-hidden="true">
-        <rect x="5" y="7" width="19" height="16" rx="3" fill="#5489AA" fillOpacity="0.18" />
-        <rect
-          x="3"
-          y="5"
-          width="19"
-          height="16"
-          rx="3"
-          className="fill-white dark:fill-[#111821] stroke-[#5489AA] dark:stroke-[#83B8D8]"
-          strokeWidth="1.4"
-        />
-        <path d="M3 10H22" stroke="currentColor" strokeWidth="1.3" opacity="0.5" />
-        <rect x="7" y="13.5" width="7" height="3.5" rx="1" fill="#5489AA" />
-      </svg>
-    );
-  }
-  return (
-    <svg viewBox="0 0 28 28" className="w-6 h-6 shrink-0" fill="none" aria-hidden="true">
-      <rect x="5" y="5" width="19" height="19" rx="3" fill="#5489AA" fillOpacity="0.18" />
-      <rect
-        x="3"
-        y="3"
-        width="19"
-        height="19"
-        rx="3"
-        className="fill-white dark:fill-[#111821] stroke-[#5489AA] dark:stroke-[#83B8D8]"
-        strokeWidth="1.4"
-      />
-      <path d="M7.5 17V13M12.5 17V9M17.5 17V11" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-    </svg>
-  );
-};
+const formatInr = (value: number): string => `₹${Math.round(value).toLocaleString('en-IN')}`;
 
 export const LandingPage: React.FC = () => {
   const { enterSandboxMode, settings, updateSettings } = useAppData();
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authInitialMode, setAuthInitialMode] = useState<'login' | 'signup'>('login');
   const [busy, setBusy] = useState(false);
-  const [activeTemplate, setActiveTemplate] = useState<ShowcaseTemplateId>('minimal-editorial');
-  const [previewThemeIdx, setPreviewThemeIdx] = useState(1);
 
-  const visualWrapperRef = useRef<HTMLDivElement>(null);
-  const [parallaxY, setParallaxY] = useState(0);
+  const [taxEnabled, setTaxEnabled] = useState(false);
+  const [heroTotal, setHeroTotal] = useState(0);
+  const [heroStatus, setHeroStatus] = useState<HeroPillStatus>('draft');
+  const [chipPaidVisible, setChipPaidVisible] = useState(false);
 
-  const activeTheme = INVOICE_THEME_PRESETS[previewThemeIdx] ?? INVOICE_THEME_PRESETS[0];
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
-
-    let rafId = 0;
-    const updateParallax = () => {
-      rafId = 0;
-      const el = visualWrapperRef.current;
-      if (!el) return;
-      const rect = el.getBoundingClientRect();
-      const viewportMid = window.innerHeight * 0.5;
-      const elMid = rect.top + rect.height * 0.5;
-      const offset = Math.max(-14, Math.min(14, (viewportMid - elMid) * 0.035));
-      setParallaxY(offset);
-    };
-
-    const onScroll = () => {
-      if (!rafId) {
-        rafId = window.requestAnimationFrame(updateParallax);
-      }
-    };
-
-    updateParallax();
-    window.addEventListener('scroll', onScroll, { passive: true });
-    return () => {
-      window.removeEventListener('scroll', onScroll);
-      if (rafId) window.cancelAnimationFrame(rafId);
-    };
-  }, []);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const hsRef = useRef<HTMLDivElement>(null);
+  const sheetsRef = useRef<HTMLDivElement>(null);
+  const winRef = useRef<HTMLDivElement>(null);
+  const stepsRef = useRef<HTMLDivElement>(null);
+  const pgRef = useRef<HTMLDivElement>(null);
 
   const handleOpenWorkspace = async () => {
+    if (busy) return;
     setBusy(true);
     try {
       await enterSandboxMode();
@@ -253,387 +103,627 @@ export const LandingPage: React.FC = () => {
     setAuthModalOpen(true);
   };
 
-  const scrollToSection = (id: string) => {
-    const el = document.getElementById(id);
-    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const handleToggleTheme = () => {
+    void updateSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' });
   };
 
+  // Hero count-up + status transitions
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const targetTotal = 14000;
+
+    if (reduced) {
+      setHeroTotal(targetTotal);
+      setHeroStatus('paid');
+      setChipPaidVisible(true);
+      return;
+    }
+
+    let rafId = 0;
+    const countTimer = window.setTimeout(() => {
+      const t0 = performance.now();
+      const step = (now: number) => {
+        const k = Math.min(1, (now - t0) / 1200);
+        setHeroTotal(targetTotal * (1 - Math.pow(1 - k, 3)));
+        if (k < 1) {
+          rafId = window.requestAnimationFrame(step);
+        }
+      };
+      rafId = window.requestAnimationFrame(step);
+    }, 1500);
+
+    const sentTimer = window.setTimeout(() => {
+      setHeroStatus('sent');
+    }, 3200);
+
+    const paidTimer = window.setTimeout(() => {
+      setHeroStatus('paid');
+      setChipPaidVisible(true);
+    }, 4800);
+
+    return () => {
+      window.clearTimeout(countTimer);
+      window.clearTimeout(sentTimer);
+      window.clearTimeout(paidTimer);
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, []);
+
+  // Scroll reveals, parallax, 3D desk tilt, and 4-step progress bar
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root || typeof window === 'undefined') return;
+
+    const reveals = Array.from(root.querySelectorAll<HTMLElement>('.ig-rv'));
+    const io = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            entry.target.classList.add('in');
+            io.unobserve(entry.target);
+          }
+        });
+      },
+      { threshold: 0.15 }
+    );
+    reveals.forEach((el, i) => {
+      el.style.transitionDelay = `${(i % 3) * 80}ms`;
+      io.observe(el);
+    });
+
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) {
+      reveals.forEach((el) => el.classList.add('in'));
+      const stepEls = Array.from(root.querySelectorAll<HTMLElement>('.ig-st'));
+      stepEls.forEach((el) => el.classList.add('on'));
+      if (pgRef.current) pgRef.current.style.width = '100%';
+      return () => {
+        io.disconnect();
+      };
+    }
+
+    const obEls = Array.from(root.querySelectorAll<HTMLElement>('.ig-ob'));
+    const stepEls = Array.from(root.querySelectorAll<HTMLElement>('.ig-st'));
+    let scrollRaf = 0;
+
+    const tick = () => {
+      scrollRaf = 0;
+      const y = window.scrollY;
+      if (y < 1200) {
+        obEls.forEach((o) => {
+          const speed = Number(o.dataset.s || 0);
+          o.style.translate = `0 ${-y * speed * 3}px`;
+        });
+      }
+
+      const winEl = winRef.current;
+      if (winEl && winEl.parentElement) {
+        const r = winEl.parentElement.getBoundingClientRect();
+        const p = Math.max(-1, Math.min(1, (r.top + r.height / 2 - window.innerHeight / 2) / window.innerHeight));
+        winEl.style.transform = `rotateX(${6 + p * 8}deg) rotateY(${-9 + p * 6}deg)`;
+      }
+
+      const stepsEl = stepsRef.current;
+      const pgEl = pgRef.current;
+      if (stepsEl && pgEl) {
+        const b = stepsEl.getBoundingClientRect();
+        const k = Math.max(0, Math.min(1, (window.innerHeight * 0.75 - b.top) / (b.height + 100)));
+        pgEl.style.width = `${k * 100}%`;
+        stepEls.forEach((el, i) => {
+          el.classList.toggle('on', k >= i / 4 + 0.04);
+        });
+      }
+    };
+
+    const onScroll = () => {
+      if (!scrollRaf) {
+        scrollRaf = window.requestAnimationFrame(tick);
+      }
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (window.scrollY >= 600) return;
+      const x = e.clientX / window.innerWidth - 0.5;
+      const y = e.clientY / window.innerHeight - 0.5;
+      obEls.forEach((o) => {
+        const speed = Number(o.dataset.s || 0);
+        o.style.marginLeft = `${x * speed * 160}px`;
+        o.style.marginTop = `${y * speed * 160}px`;
+      });
+    };
+
+    tick();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+
+    return () => {
+      io.disconnect();
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('pointermove', onPointerMove);
+      if (scrollRaf) window.cancelAnimationFrame(scrollRaf);
+    };
+  }, []);
+
+  const handleStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const hs = hsRef.current;
+    const sheets = sheetsRef.current;
+    if (!hs || !sheets) return;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    const r = hs.getBoundingClientRect();
+    const x = (e.clientX - r.left) / r.width - 0.5;
+    const y = (e.clientY - r.top) / r.height - 0.5;
+    sheets.style.setProperty('--ry', `${-16 + x * 14}deg`);
+    sheets.style.setProperty('--rx', `${8 - y * 12}deg`);
+  };
+
+  const handleStagePointerLeave = () => {
+    const sheets = sheetsRef.current;
+    if (!sheets) return;
+    sheets.style.removeProperty('--ry');
+    sheets.style.removeProperty('--rx');
+  };
+
+  const pillClass =
+    heroStatus === 'paid' ? 'ig-pill paid' : heroStatus === 'sent' ? 'ig-pill' : 'ig-pill dr';
+  const pillLabel = heroStatus === 'paid' ? 'Paid' : heroStatus === 'sent' ? 'Sent' : 'Draft';
+
   return (
-    <div className="min-h-screen bg-[#F5F6F3] dark:bg-[#080B0F] text-[#202722] dark:text-[#F3F5F7] selection:bg-[#D5E5EF] dark:selection:bg-[#203B50] transition-colors">
-      {/* 1. Minimal Navigation */}
-      <header className="sticky top-0 z-40 bg-[#F5F6F3]/90 dark:bg-[#080B0F]/90 backdrop-blur-md border-b border-[#C9D1CA] dark:border-[#293440]">
-        <div className="max-w-[1080px] mx-auto px-5 sm:px-8 h-16 flex items-center justify-between gap-4">
-          <a
-            href="#top"
-            className="text-sm font-semibold tracking-tight text-[#202722] dark:text-[#F3F5F7] flex items-center gap-2.5"
-          >
-            <span className="w-2 h-2 rounded-xs bg-[#5489AA] dark:bg-[#83B8D8]" aria-hidden="true" />
+    <div ref={rootRef} className="ig-landing">
+      <nav className="ig-nav" aria-label="Main navigation">
+        <div className="ig-w">
+          <a className="ig-logo" href="#top">
+            <img
+              src="/assets/aistudio/paper-note_a248144a.png"
+              alt="INVO GEN logo"
+              className="w-[22px] h-[22px] object-contain shrink-0 dark:invert"
+            />
             INVO GEN
           </a>
 
-          <nav className="hidden md:flex items-center gap-7 text-[13px] font-medium text-[#515B54] dark:text-[#B7C0CA]" aria-label="Homepage navigation">
-            <button
-              type="button"
-              onClick={() => scrollToSection('preview')}
-              className="hover:text-[#202722] dark:hover:text-[#F3F5F7] transition-colors"
-            >
-              Preview
-            </button>
-            <button
-              type="button"
-              onClick={() => scrollToSection('features')}
-              className="hover:text-[#202722] dark:hover:text-[#F3F5F7] transition-colors"
-            >
-              Features
-            </button>
-          </nav>
+          <div className="ig-nl">
+            <a href="#product">Product</a>
+            <a href="#features">Features</a>
+            <a href="#how">How it works</a>
+          </div>
 
-          <div className="flex items-center gap-2">
+          <div className="ig-ctl">
             <button
               type="button"
-              aria-label="Toggle dark or light theme"
-              onClick={() => void updateSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' })}
-              className="p-2 rounded-md border border-[#C9D1CA] dark:border-[#293440] bg-white dark:bg-[#111821] text-[#515B54] dark:text-[#B7C0CA] hover:text-[#202722] dark:hover:text-[#F3F5F7] transition-colors"
+              onClick={handleToggleTheme}
+              aria-label="Toggle theme"
+              title="Toggle light or dark theme"
             >
-              {settings.theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-            </button>
-            <button
-              type="button"
-              onClick={() => openAuth('login')}
-              className="px-3.5 py-2 text-[13px] font-medium text-[#515B54] dark:text-[#B7C0CA] hover:text-[#202722] dark:hover:text-[#F3F5F7] rounded-md transition-colors"
-            >
-              Sign In
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={handleOpenWorkspace}
-              className="px-4 py-2 text-[13px] font-medium rounded-md bg-[#202722] hover:bg-black dark:bg-[#F3F5F7] dark:hover:bg-white text-white dark:text-[#080B0F] transition-colors inline-flex items-center gap-1.5 disabled:opacity-60"
-            >
-              {busy && <InlineSpinner />}
-              {busy ? 'Opening...' : 'Open Workspace'}
-              {!busy && <ArrowRight className="w-3.5 h-3.5" />}
+              ◐
             </button>
           </div>
+
+          <button
+            type="button"
+            disabled={busy}
+            onClick={handleOpenWorkspace}
+            className="ig-btn ig-p ig-sm"
+          >
+            {busy ? 'Opening...' : 'Create Your Invoice'}
+          </button>
         </div>
-      </header>
+      </nav>
 
       <main id="top">
-        {/* 2 & 3. Main Headline + Short Caption + Open Workspace CTA */}
-        <section className="max-w-[1080px] mx-auto px-5 sm:px-8 pt-16 sm:pt-24 pb-12 sm:pb-16 relative">
-          <div className="flex items-center justify-between gap-6">
-            <div className="hidden lg:flex items-center justify-start shrink-0" aria-hidden="true">
-              <Mini3DInvoiceArtifact />
-            </div>
-
-            <div className="max-w-2xl mx-auto text-center space-y-5">
-              <h1 className="text-[38px] sm:text-[52px] lg:text-[58px] font-semibold tracking-[-0.03em] leading-[1.08] text-[#202722] dark:text-[#F3F5F7]">
-                Your business.{' '}
-                <span className="block sm:inline">Your numbers.</span>
-                <span className="block font-serif-display italic font-normal text-[#416F8D] dark:text-[#83B8D8] tracking-normal mt-1">
-                  One workspace.
-                </span>
+        <header className="ig-hero">
+          <div className="ig-w ig-hg">
+            <div>
+              <h1>
+                Invoices that
+                <br />
+                <em>fill themselves in.</em>
               </h1>
-
-              <p className="text-[15px] sm:text-base text-[#515B54] dark:text-[#B7C0CA] max-w-xl mx-auto leading-relaxed">
-                Create invoices, manage projects, track payments and keep your business organized — all in one
-                simple workspace.
+              <p className="ig-lead">
+                Create, send and track invoices in minutes. Made for freelancers.
               </p>
-
-              <div className="pt-2 flex flex-col items-center gap-3">
+              <div className="ig-cta">
                 <button
                   type="button"
                   disabled={busy}
                   onClick={handleOpenWorkspace}
-                  className="px-5 py-2.5 text-sm font-medium rounded-md bg-[#202722] hover:bg-black dark:bg-[#F3F5F7] dark:hover:bg-white text-white dark:text-[#080B0F] transition-colors inline-flex items-center gap-2 disabled:opacity-60"
+                  className="ig-btn ig-p"
                 >
-                  {busy && <InlineSpinner />}
-                  {busy ? 'Opening Workspace...' : 'Open Workspace'}
-                  {!busy && <ArrowRight className="w-4 h-4" />}
+                  {busy ? 'Opening...' : 'Create Your Invoice'}
                 </button>
-
+                <a className="ig-btn" href="#features">
+                  Explore Features
+                </a>
+              </div>
+              <div className="mt-4">
                 <button
                   type="button"
                   onClick={() => openAuth('login')}
-                  className="text-xs text-[#707B73] dark:text-[#8793A1] hover:text-[#202722] dark:hover:text-[#F3F5F7] transition-colors inline-flex items-center gap-1"
+                  className="text-[13px] font-medium hover:underline"
+                  style={{ color: 'var(--ig-mute)' }}
                 >
-                  Sign in with Google or Email
-                  <ArrowUpRight className="w-3 h-3" />
+                  Sign in to existing workspace →
                 </button>
               </div>
             </div>
 
-            <div className="hidden lg:flex items-center justify-end shrink-0" aria-hidden="true">
-              <Mini3DPaymentArtifact />
+            <div
+              ref={hsRef}
+              className="ig-hs"
+              onPointerMove={handleStagePointerMove}
+              onPointerLeave={handleStagePointerLeave}
+            >
+              <div className="ig-ring" aria-hidden="true">
+                <span>₹</span>
+                <span>$</span>
+                <span>€</span>
+                <span>£</span>
+              </div>
+
+              <div ref={sheetsRef} className="ig-sheets">
+                <div className="ig-sh-card ig-s1" />
+                <div className="ig-sh-card ig-s2" />
+                <div className="ig-sh-card ig-s3">
+                  <div className="ig-hd">
+                    <div>
+                      <small style={{ color: 'var(--ig-mute)' }}>Invoice</small>
+                      <b>INV-0044</b>
+                    </div>
+                    <i className={pillClass}>{pillLabel}</i>
+                  </div>
+
+                  <div className="ig-ln" style={{ animationDelay: '.5s' }}>
+                    <span>Logo design</span>
+                    <b style={{ font: '500 13px var(--ig-b)', fontVariantNumeric: 'tabular-nums' }}>
+                      ₹4,000
+                    </b>
+                  </div>
+                  <div className="ig-ln" style={{ animationDelay: '.8s' }}>
+                    <span>Video edit</span>
+                    <b style={{ font: '500 13px var(--ig-b)', fontVariantNumeric: 'tabular-nums' }}>
+                      ₹6,500
+                    </b>
+                  </div>
+                  <div className="ig-ln" style={{ animationDelay: '1.1s' }}>
+                    <span>Motion pack</span>
+                    <b style={{ font: '500 13px var(--ig-b)', fontVariantNumeric: 'tabular-nums' }}>
+                      ₹3,500
+                    </b>
+                  </div>
+
+                  <div className="ig-tt">
+                    <small style={{ color: 'var(--ig-mute)' }}>Total</small>
+                    <b>{formatInr(heroTotal)}</b>
+                  </div>
+                </div>
+              </div>
+
+              <div
+                className="ig-ob ig-chip ig-c1 ig-card"
+                data-s=".1"
+                style={{
+                  opacity: chipPaidVisible ? 1 : 0,
+                  scale: chipPaidVisible ? '1' : '0.9',
+                }}
+              >
+                <small>Payment received</small>
+                <b>₹14,000</b>
+              </div>
+
+              <div className="ig-ob ig-chip ig-c2 ig-card" data-s=".08">
+                <QrCodeGraphic />
+                <small>Scan to pay · UPI</small>
+              </div>
+
+              <div className="ig-ob ig-chip ig-c3 ig-card" data-s=".05">
+                <small>Due in 14 days</small>
+              </div>
+            </div>
+          </div>
+        </header>
+
+        <section className="ig-blk" id="product">
+          <div className="ig-w ig-show">
+            <div className="ig-rv">
+              <h2>
+                Your whole billing desk, <em>one screen.</em>
+              </h2>
+              <p className="ig-lead" style={{ marginTop: 16 }}>
+                Dashboard, editor and payments in one calm workspace.
+              </p>
+            </div>
+
+            <div className="ig-stage ig-rv">
+              <div ref={winRef} className="ig-win">
+                <div className="ig-side-nav">
+                  <b className="flex items-center gap-1.5">
+                    <img
+                      src="/assets/aistudio/paper-note_a248144a.png"
+                      alt=""
+                      className="w-3.5 h-3.5 object-contain shrink-0 dark:invert"
+                    />
+                    INVO GEN
+                  </b>
+                  <span className="on">Overview</span>
+                  <span>Invoices</span>
+                  <span>Clients</span>
+                  <span>Projects</span>
+                  <span>Payments</span>
+                  <span>Reports</span>
+                </div>
+
+                <div className="ig-main">
+                  <h4>Overview</h4>
+                  <div className="ig-kp">
+                    <div>
+                      Revenue<b>₹6,000</b>
+                    </div>
+                    <div>
+                      Paid<b>₹4,000</b>
+                    </div>
+                    <div>
+                      Pending<b>₹1,200</b>
+                    </div>
+                    <div>
+                      Overdue<b>₹800</b>
+                    </div>
+                  </div>
+                  <div>
+                    <div className="ig-tr">
+                      <span>INV-0043</span>
+                      <span>Client</span>
+                      <span className="tabular-nums">₹2,600</span>
+                      <span>
+                        <i className="ig-pill">Sent</i>
+                      </span>
+                    </div>
+                    <div className="ig-tr">
+                      <span>INV-0042</span>
+                      <span>Client</span>
+                      <span className="tabular-nums">₹600</span>
+                      <span>
+                        <i className="ig-pill paid">Paid</i>
+                      </span>
+                    </div>
+                    <div className="ig-tr">
+                      <span>INV-0041</span>
+                      <span>Client</span>
+                      <span className="tabular-nums">₹800</span>
+                      <span>
+                        <i className="ig-pill od">Overdue</i>
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="ig-card ig-ed">
+                <small>New invoice · INV-0044</small>
+                <div className="ig-r">
+                  <span>Video edit</span>
+                  <b style={{ fontSize: 14, display: 'inline' }}>₹2,000</b>
+                </div>
+                <div className="ig-r">
+                  <span>Motion pack</span>
+                  <b style={{ fontSize: 14, display: 'inline' }}>₹600</b>
+                </div>
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'flex-end',
+                    paddingTop: 10,
+                  }}
+                >
+                  <small>Total</small>
+                  <b>₹2,600</b>
+                </div>
+              </div>
             </div>
           </div>
         </section>
 
-        {/* 4. One Carefully Designed Interactive Product Visual */}
-        <section id="preview" className="max-w-[960px] mx-auto px-5 sm:px-8 pb-20 sm:pb-24">
-          <Reveal>
-            <div
-              ref={visualWrapperRef}
-              style={{ transform: `translate3d(0, ${parallaxY}px, 0)` }}
-              className="bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440] rounded-xl p-4 sm:p-6 shadow-sm transition-transform duration-150 ease-out"
-            >
-              {/* Controls bar */}
-              <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#C9D1CA] dark:border-[#293440]">
-                <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Invoice preview template">
-                  {TEMPLATE_OPTIONS.map((tpl) => (
-                    <button
-                      key={tpl.id}
-                      type="button"
-                      onClick={() => setActiveTemplate(tpl.id)}
-                      className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
-                        activeTemplate === tpl.id
-                          ? 'bg-[#D5E5EF] dark:bg-[#203B50] text-[#416F8D] dark:text-[#83B8D8]'
-                          : 'text-[#515B54] dark:text-[#B7C0CA] hover:bg-[#E8ECE8] dark:hover:bg-[#17212C]'
-                      }`}
-                    >
-                      {tpl.name}
-                    </button>
-                  ))}
-                </div>
+        <section className="ig-blk" id="features" style={{ paddingTop: 20 }}>
+          <div className="ig-w">
+            <h2 className="ig-rv" style={{ maxWidth: 560 }}>
+              Everything an invoice needs. <em>Nothing it doesn’t.</em>
+            </h2>
 
-                <div className="flex items-center gap-1.5" role="group" aria-label="Invoice preview color theme">
-                  {INVOICE_THEME_PRESETS.slice(0, 5).map((preset, idx) => (
-                    <button
-                      key={preset.presetId}
-                      type="button"
-                      aria-label={`Preview ${preset.name} invoice theme`}
-                      onClick={() => setPreviewThemeIdx(idx)}
-                      className={`w-4 h-4 rounded-full border transition-transform ${
-                        previewThemeIdx === idx
-                          ? 'ring-2 ring-offset-1 ring-[#5489AA] dark:ring-[#83B8D8] border-white scale-110'
-                          : 'border-black/20 dark:border-white/20 opacity-80 hover:opacity-100'
-                      }`}
-                      style={{ backgroundColor: preset.primary }}
-                    />
-                  ))}
+            <div className="ig-bento">
+              <div className="ig-f ig-t ig-rv">
+                <div className="ig-vis">
+                  <span className="ig-card" style={{ padding: '8px 12px', flex: 1 }}>
+                    Video edit · <b style={{ display: 'inline', fontSize: 14 }}>₹2,000</b>
+                  </span>
+                  <span className="ig-card" style={{ padding: '8px 12px' }}>
+                    + Add item
+                  </span>
+                </div>
+                <div>
+                  <h3>Simple creation</h3>
+                  <p>Add items. The total adds itself.</p>
                 </div>
               </div>
 
-              {/* Single Crisp A4 Invoice Sheet Preview */}
-              <div className="mt-5 bg-[#F5F6F3] dark:bg-[#080B0F] border border-[#C9D1CA]/80 dark:border-[#293440] rounded-lg p-4 sm:p-8">
-                <div className="max-w-[660px] mx-auto bg-white text-[#202722] border border-slate-200 rounded-md overflow-hidden shadow-sm">
-                  {activeTemplate === 'bold-statement' && (
-                    <div
-                      className="px-6 py-4 text-white flex items-center justify-between border-b-4"
-                      style={{
-                        backgroundColor: activeTheme.darkPrimary,
-                        borderBottomColor: activeTheme.primary,
-                      }}
-                    >
-                      <div>
-                        <p className="text-[11px] uppercase tracking-widest opacity-80">Aarav Mehta Studio</p>
-                        <p className="text-lg font-bold tracking-tight mt-0.5">INVOICE</p>
-                      </div>
-                      <div className="text-right font-mono-num text-xs">
-                        <p className="font-semibold">INV-1001</p>
-                        <p className="opacity-80 text-[11px] mt-0.5">Due 14 Apr 2026</p>
-                      </div>
-                    </div>
-                  )}
+              <div className="ig-f ig-t ig-rv">
+                <div className="ig-vis">
+                  <i className="ig-pill dr">Draft</i>
+                  <i className="ig-pill">Sent</i>
+                  <i className="ig-pill pend">Pending</i>
+                  <i className="ig-pill paid">Paid</i>
+                  <i className="ig-pill od">Overdue</i>
+                  <i className="ig-pill gh">Ghosted</i>
+                </div>
+                <div>
+                  <h3>Payment status</h3>
+                  <p>Know who has paid at a glance.</p>
+                </div>
+              </div>
 
-                  {activeTemplate === 'minimal-editorial' && (
-                    <div
-                      className="px-6 pt-6 pb-4 border-b flex items-baseline justify-between"
-                      style={{ borderColor: activeTheme.border }}
-                    >
-                      <div>
-                        <p
-                          className="text-2xl font-semibold"
-                          style={{ fontFamily: 'var(--font-editorial)', color: activeTheme.primary }}
-                        >
-                          Invoice
-                        </p>
-                        <p className="text-xs text-slate-500 mt-0.5">Aarav Mehta Studio · Bengaluru</p>
-                      </div>
-                      <div className="text-right font-mono-num text-xs">
-                        <p className="font-semibold text-slate-900">INV-1001</p>
-                        <p className="text-slate-500 text-[11px]">Issued 30 Mar 2026</p>
-                      </div>
-                    </div>
-                  )}
-
-                  {activeTemplate === 'modern-card' && (
-                    <div>
-                      <div className="h-1.5" style={{ backgroundColor: activeTheme.primary }} />
-                      <div className="px-6 py-4 flex items-center justify-between border-b border-slate-200">
-                        <div>
-                          <p className="text-sm font-bold text-slate-900">Aarav Mehta Studio</p>
-                          <p className="text-[11px] text-slate-500">Product Design & Advisory</p>
-                        </div>
-                        <span
-                          className="px-2.5 py-1 rounded text-xs font-mono-num font-semibold border"
-                          style={{
-                            backgroundColor: activeTheme.lightBg,
-                            borderColor: activeTheme.border,
-                            color: activeTheme.primary,
-                          }}
-                        >
-                          INV-1001
-                        </span>
-                      </div>
-                    </div>
-                  )}
-
-                  {activeTemplate === 'creative-agency' && (
-                    <div className="flex border-b border-slate-200">
-                      <div className="w-2 shrink-0" style={{ backgroundColor: activeTheme.primary }} />
-                      <div className="flex-1 px-5 py-4 flex items-center justify-between">
-                        <div>
-                          <p className="text-xs font-extrabold uppercase tracking-wider text-slate-900">
-                            Aarav Mehta Studio
-                          </p>
-                          <p className="text-[11px] text-slate-500 mt-0.5">Design Partner</p>
-                        </div>
-                        <p
-                          className="text-base font-black tracking-tight"
-                          style={{ color: activeTheme.primary }}
-                        >
-                          INV-1001
-                        </p>
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="p-6 space-y-5 text-xs">
-                    <div className="grid grid-cols-2 gap-4">
-                      <div>
-                        <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
-                          Bill To
-                        </p>
-                        <p className="font-semibold text-slate-900 mt-1">Aurum Fintech Pvt Ltd</p>
-                        <p className="text-slate-500">Indiranagar, Bengaluru</p>
-                      </div>
-                      <div className="text-right">
-                        <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
-                          Payment Terms
-                        </p>
-                        <p className="font-medium text-slate-900 mt-1">Net 15 · INR</p>
-                        <p className="text-slate-500">Tax: Off by default</p>
-                      </div>
-                    </div>
-
-                    <div className="border border-slate-200 rounded overflow-hidden">
-                      <div
-                        className="px-3.5 py-2 flex items-center justify-between text-[11px] font-semibold"
-                        style={{
-                          backgroundColor:
-                            activeTemplate === 'minimal-editorial'
-                              ? activeTheme.lightBg
-                              : activeTheme.tableHeader,
-                          color:
-                            activeTemplate === 'minimal-editorial'
-                              ? activeTheme.primary
-                              : '#FFFFFF',
-                        }}
-                      >
-                        <span>Deliverable</span>
-                        <span>Amount</span>
-                      </div>
-                      <div className="divide-y divide-slate-100">
-                        <div className="px-3.5 py-2.5 flex items-center justify-between">
-                          <span className="text-slate-700">Design System & Token Library</span>
-                          <span className="font-mono-num font-medium text-slate-900">₹1,05,000.00</span>
-                        </div>
-                        <div className="px-3.5 py-2.5 flex items-center justify-between">
-                          <span className="text-slate-700">Checkout Flow Prototype</span>
-                          <span className="font-mono-num font-medium text-slate-900">₹40,000.00</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between pt-1">
-                      <span className="text-[11px] text-slate-500">
-                        UPI Scan to Pay · Balance reconciled automatically
-                      </span>
-                      <div
-                        className="px-3 py-1.5 rounded font-mono-num text-xs font-semibold text-white"
-                        style={{ backgroundColor: activeTheme.totalHighlight }}
-                      >
-                        Total · ₹1,45,000.00
-                      </div>
-                    </div>
+              <div className="ig-f ig-rv">
+                <div className="ig-vis">
+                  <div className="ig-coins">
+                    <span>₹</span>
+                    <span>$</span>
+                    <span>€</span>
                   </div>
+                </div>
+                <div>
+                  <h3>Multi-currency</h3>
+                  <p>Bill anyone, anywhere.</p>
+                </div>
+              </div>
+
+              <div className="ig-f ig-rv">
+                <div className="ig-vis">
+                  <span style={{ color: 'var(--ig-mute)' }}>GST</span>
+                  <button
+                    type="button"
+                    className="ig-tog"
+                    aria-pressed={taxEnabled}
+                    aria-label="Toggle tax"
+                    onClick={() => setTaxEnabled((prev) => !prev)}
+                  />
+                  <b style={{ font: '600 18px var(--ig-h)', fontVariantNumeric: 'tabular-nums' }}>
+                    {taxEnabled ? '₹3,068' : '₹2,600'}
+                  </b>
+                </div>
+                <div>
+                  <h3>Optional tax</h3>
+                  <p>Switch GST on only when needed.</p>
+                </div>
+              </div>
+
+              <div className="ig-f ig-rv">
+                <div className="ig-vis">
+                  <QrCodeGraphic marginBottomZero />
+                </div>
+                <div>
+                  <h3>UPI QR code</h3>
+                  <p>Clients scan and pay.</p>
+                </div>
+              </div>
+
+              <div className="ig-f ig-t ig-rv">
+                <div className="ig-vis">
+                  <span className="ig-card" style={{ padding: '8px 12px' }}>
+                    Templates
+                  </span>
+                  <span className="ig-card" style={{ padding: '8px 12px' }}>
+                    Clients
+                  </span>
+                  <span className="ig-card" style={{ padding: '8px 12px' }}>
+                    Reports
+                  </span>
+                </div>
+                <div>
+                  <h3>Dashboard and management</h3>
+                  <p>Invoices, clients and projects in one place.</p>
+                </div>
+              </div>
+
+              <div className="ig-f ig-t ig-rv">
+                <div className="ig-vis">
+                  <span className="ig-card" style={{ padding: '8px 12px' }}>
+                    UPI · 28 Nov · <b style={{ display: 'inline', fontSize: 14 }}>₹2,000</b>
+                  </span>
+                </div>
+                <div>
+                  <h3>Record payments</h3>
+                  <p>Log a payment and the balance updates.</p>
                 </div>
               </div>
             </div>
-          </Reveal>
+          </div>
         </section>
 
-        {/* 5. Small Minimal Features Section */}
-        <section
-          id="features"
-          className="max-w-[960px] mx-auto px-5 sm:px-8 pb-20 sm:pb-24"
-        >
-          <Reveal>
-            <div className="border-t border-[#C9D1CA] dark:border-[#293440] pt-12">
-              <div className="flex flex-wrap items-baseline justify-between gap-4 mb-10">
-                <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight text-[#202722] dark:text-[#F3F5F7]">
-                  Focused daily{' '}
-                  <span className="font-serif-display italic font-normal text-[#416F8D] dark:text-[#83B8D8]">
-                    essentials.
-                  </span>
-                </h2>
-                <p className="text-xs text-[#515B54] dark:text-[#B7C0CA]">
-                  No enterprise clutter. Ready for everyday freelance work.
-                </p>
+        <section className="ig-blk" id="how">
+          <div className="ig-w">
+            <h2 className="ig-rv">
+              Four steps. <em>Done.</em>
+            </h2>
+            <div ref={stepsRef} className="ig-steps">
+              <div ref={pgRef} className="ig-pg" />
+              <div className="ig-st ig-rv">
+                <div className="ig-n">1</div>
+                <h3>Create</h3>
+                <p>Pick a client, add items.</p>
               </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 border-t border-b border-[#C9D1CA] dark:border-[#293440] divide-y md:divide-y-0">
-                {FEATURES.map((feat, idx) => (
-                  <div
-                    key={feat.id}
-                    className={`py-6 flex items-start gap-4 ${
-                      idx % 2 === 1 ? 'md:pl-8 md:border-l md:border-[#C9D1CA] dark:md:border-[#293440]' : 'md:pr-8'
-                    } ${idx >= 2 ? 'md:border-t md:border-[#C9D1CA] dark:md:border-[#293440]' : ''}`}
-                  >
-                    <div className="mt-0.5 text-[#202722] dark:text-[#F3F5F7]">
-                      <LayeredFeatureIcon kind={feat.id} />
-                    </div>
-                    <div className="space-y-1">
-                      <h3 className="text-sm font-semibold text-[#202722] dark:text-[#F3F5F7]">
-                        {feat.title}
-                      </h3>
-                      <p className="text-xs text-[#515B54] dark:text-[#B7C0CA] leading-relaxed">
-                        {feat.desc}
-                      </p>
-                    </div>
-                  </div>
-                ))}
+              <div className="ig-st ig-rv">
+                <div className="ig-n">2</div>
+                <h3>Customize</h3>
+                <p>Preview it live.</p>
+              </div>
+              <div className="ig-st ig-rv">
+                <div className="ig-n">3</div>
+                <h3>Send</h3>
+                <p>Share it with your client.</p>
+              </div>
+              <div className="ig-st ig-rv">
+                <div className="ig-n">4</div>
+                <h3>Get paid</h3>
+                <p>Track every payment.</p>
               </div>
             </div>
-          </Reveal>
+          </div>
+        </section>
+
+        <section className="ig-fin">
+          <div className="ig-w">
+            <h2 className="ig-rv">
+              Start the next one. <em>It takes two minutes.</em>
+            </h2>
+            <div className="ig-cta ig-rv">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleOpenWorkspace}
+                className="ig-btn ig-p"
+              >
+                {busy ? 'Opening...' : 'Create Your Invoice'}
+              </button>
+              <button
+                type="button"
+                onClick={() => openAuth('login')}
+                className="ig-btn"
+              >
+                Sign In
+              </button>
+            </div>
+          </div>
         </section>
       </main>
 
-      {/* 6. Minimal Footer */}
-      <footer className="border-t border-[#C9D1CA] dark:border-[#293440] py-7 px-5 sm:px-8">
-        <div className="max-w-[1080px] mx-auto flex flex-wrap items-center justify-between gap-4 text-xs text-[#707B73] dark:text-[#8793A1]">
-          <div className="flex items-center gap-2.5">
-            <span className="font-semibold text-[#202722] dark:text-[#F3F5F7]">INVO GEN</span>
-            <span>·</span>
-            <span>Personal Freelance Business & Invoicing Workspace</span>
-          </div>
-          <div className="flex items-center gap-5 font-medium">
+      <footer className="ig-footer">
+        <div className="ig-w">
+          <a className="ig-logo" href="#top">
+            <img
+              src="/assets/aistudio/paper-note_a248144a.png"
+              alt=""
+              className="w-4 h-4 object-contain shrink-0 dark:invert"
+            />
+            INVO GEN
+          </a>
+
+          <div className="ig-fl">
+            <a href="#features">Features</a>
+            <a href="#how">How it works</a>
             <button
               type="button"
               onClick={() => openAuth('login')}
-              className="hover:text-[#202722] dark:hover:text-[#F3F5F7] transition-colors"
+              className="hover:underline"
             >
               Sign In
             </button>
             <button
               type="button"
               onClick={handleOpenWorkspace}
-              className="hover:text-[#202722] dark:hover:text-[#F3F5F7] transition-colors"
+              className="hover:underline"
             >
-              Open Workspace
+              Create
             </button>
           </div>
+
+          <span>© 2026 Invo Gen</span>
         </div>
       </footer>
 

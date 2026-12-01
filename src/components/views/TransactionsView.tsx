@@ -4,7 +4,7 @@ import { useAppData } from '../../context/AppDataContext';
 import { CURRENCY_LIST, formatMoney } from '../../lib/currencies';
 import { buildCsv, downloadCsv } from '../../lib/csv';
 import { InlineSpinner } from '../ui/MotionPrimitives';
-import { ConfirmDialog, EmptyState } from '../ui/SharedUi';
+import { ConfirmDialog, EmptyState, ModalPortal } from '../ui/SharedUi';
 import type { CurrencyCode, PaymentMethod, TransactionType } from '../../types/models';
 
 const TX_TYPES: TransactionType[] = ['Income', 'Refund', 'Adjustment', 'Manual Entry'];
@@ -17,6 +17,17 @@ const PAYMENT_METHODS: PaymentMethod[] = [
   'Wise',
   'Other',
 ];
+
+function formatDisplayDate(iso?: string): string {
+  if (!iso) return '—';
+  const dt = new Date(`${iso}T00:00:00`);
+  if (Number.isNaN(dt.getTime())) return iso;
+  return dt.toLocaleDateString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+}
 
 export const TransactionsView: React.FC = () => {
   const { transactions, clients, settings, saveTransaction, deleteTransaction } =
@@ -38,6 +49,14 @@ export const TransactionsView: React.FC = () => {
   const [clientId, setClientId] = useState('');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
+
+  const typeCounts = useMemo(() => {
+    const counts: Record<string, number> = { ALL: transactions.length };
+    for (const tx of transactions) {
+      counts[tx.type] = (counts[tx.type] || 0) + 1;
+    }
+    return counts;
+  }, [transactions]);
 
   const filtered = useMemo(() => {
     return transactions
@@ -111,66 +130,85 @@ export const TransactionsView: React.FC = () => {
   };
 
   const controlCls =
-    'px-2.5 py-1.5 text-xs font-sans font-medium rounded-md bg-[#F5F6F3] dark:bg-[#0D1218] border border-[#C9D1CA] dark:border-[#293440] text-[#202722] dark:text-[#F3F5F7] focus:outline-none focus:border-[#5489AA] dark:focus:border-[#83B8D8]';
+    'px-2.5 py-1.5 text-xs font-sans font-medium rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] focus:outline-none focus:border-[#2B82C9] dark:focus:border-[#3B96DF]';
   const inputCls =
-    'w-full px-3 py-2 text-sm font-sans font-normal rounded-md bg-[#F5F6F3] dark:bg-[#0D1218] border border-[#C9D1CA] dark:border-[#293440] text-[#202722] dark:text-[#F3F5F7] focus:outline-none focus:border-[#5489AA] dark:focus:border-[#83B8D8]';
-  const labelCls = 'block text-xs font-medium text-[#515B54] dark:text-[#B7C0CA] mb-1';
+    'w-full px-3 py-2 text-sm font-sans font-normal rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] focus:outline-none focus:border-[#2B82C9] dark:focus:border-[#3B96DF]';
+  const labelCls = 'block text-xs font-medium text-[#64748B] dark:text-[#94A3B8] mb-1';
+
+  const typeTabs: { value: string; label: string }[] = [
+    { value: 'ALL', label: 'All' },
+    { value: 'Income', label: 'Income' },
+    { value: 'Refund', label: 'Refunds' },
+    { value: 'Adjustment', label: 'Adjustments' },
+    { value: 'Manual Entry', label: 'Manual' },
+  ];
 
   return (
-    <div className="space-y-5 font-sans">
-      <div className="bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440] rounded-xl p-4 sm:p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-semibold text-[#202722] dark:text-[#F3F5F7]">
-              Transaction Ledger
-            </h2>
-            <p className="text-xs font-normal text-[#515B54] dark:text-[#B7C0CA] mt-0.5 font-inter-num">
-              {filtered.length} {filtered.length === 1 ? 'entry' : 'entries'} across invoices and manual records
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleExportCsv}
-              className="px-3.5 py-2 text-xs font-medium rounded-md border border-[#C9D1CA] dark:border-[#293440] hover:bg-[#E8ECE8] dark:hover:bg-[#17212C] inline-flex items-center gap-1.5"
-            >
-              <Download className="w-3.5 h-3.5" /> Export CSV
-            </button>
-            <button
-              type="button"
-              onClick={() => setModalOpen(true)}
-              className="px-4 py-2 text-xs font-medium rounded-md bg-[#5489AA] hover:bg-[#416F8D] text-white inline-flex items-center gap-1.5 transition-colors"
-            >
-              <Plus className="w-4 h-4" /> Add Entry
-            </button>
-          </div>
+    <div className="space-y-6 font-sans">
+      {/* Page Header */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-[24px] font-semibold tracking-tight text-[#111827] dark:text-[#F3F6FA] leading-tight">
+            Transactions
+          </h1>
+          <p className="text-[13px] text-[#64748B] dark:text-[#94A3B8] mt-1">
+            Every movement of money in one ledger
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="px-3.5 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-1.5 transition-colors"
+          >
+            <Download className="w-3.5 h-3.5" /> Export CSV
+          </button>
+          <button
+            type="button"
+            onClick={() => setModalOpen(true)}
+            className="px-4 py-2 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center gap-1.5 transition-colors shadow-xs"
+          >
+            <Plus className="w-4 h-4" /> Add entry
+          </button>
+        </div>
+      </div>
+
+      {/* Filter Pills + Search & Date Range */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter transactions by type">
+          {typeTabs.map((tab) => {
+            const active = typeFilter === tab.value;
+            const count = typeCounts[tab.value] || 0;
+            return (
+              <button
+                key={tab.value}
+                type="button"
+                onClick={() => setTypeFilter(tab.value)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-full border transition-colors ${
+                  active
+                    ? 'bg-[#E5F1FA] dark:bg-[#17304A] border-[#7FB6E3] dark:border-[#3B96DF] text-[#1E6091] dark:text-[#6FB7EE]'
+                    : 'bg-white dark:bg-[#111923] border-[#E5EAF0] dark:border-[#1F2A37] text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA]'
+                }`}
+              >
+                {tab.label}
+                <span className="ml-1.5 text-[11px] opacity-75 font-inter-num">{count}</span>
+              </button>
+            );
+          })}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="relative flex-1 min-w-[220px] max-w-xs">
-            <Search className="w-4 h-4 text-[#707B73] dark:text-[#8793A1] absolute left-3 top-2.5" />
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative min-w-[200px] sm:w-56">
+            <Search className="w-3.5 h-3.5 text-[#64748B] dark:text-[#94A3B8] absolute left-3 top-2.5" />
             <input
               type="search"
               aria-label="Search transactions"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search description, client, invoice..."
-              className="w-full pl-9 pr-3 py-2 text-sm font-normal rounded-md bg-[#F5F6F3] dark:bg-[#0D1218] border border-[#C9D1CA] dark:border-[#293440] focus:outline-none focus:border-[#5489AA] dark:focus:border-[#83B8D8]"
+              placeholder="Search"
+              className="w-full pl-8 pr-3 py-1.5 text-xs font-normal rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] focus:outline-none focus:border-[#2B82C9] dark:focus:border-[#3B96DF]"
             />
           </div>
-          <select
-            aria-label="Filter transaction type"
-            value={typeFilter}
-            onChange={(e) => setTypeFilter(e.target.value)}
-            className={controlCls}
-          >
-            <option value="ALL">All Types</option>
-            {TX_TYPES.map((t) => (
-              <option key={t} value={t}>
-                {t}
-              </option>
-            ))}
-          </select>
           <input
             type="date"
             aria-label="Transaction date from"
@@ -197,60 +235,62 @@ export const TransactionsView: React.FC = () => {
           icon={<ArrowLeftRight className="w-8 h-8" />}
         />
       ) : (
-        <div className="bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440] rounded-xl overflow-hidden">
+        <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-sm font-sans">
               <thead>
-                <tr className="border-b border-[#C9D1CA] dark:border-[#293440] bg-[#E8ECE8]/60 dark:bg-[#17212C] text-[11px] font-medium tracking-wider text-[#515B54] dark:text-[#B7C0CA]">
-                  <th className="py-3 px-4">DATE</th>
-                  <th className="py-3 px-4">DESCRIPTION</th>
-                  <th className="py-3 px-4">CLIENT / INVOICE</th>
-                  <th className="py-3 px-4">TYPE</th>
-                  <th className="py-3 px-4">METHOD</th>
-                  <th className="py-3 px-4 text-right">AMOUNT</th>
-                  <th className="py-3 px-4 text-right">ACTION</th>
+                <tr className="border-b border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F4F7FA] dark:bg-[#16202C] text-[12px] font-medium text-[#64748B] dark:text-[#94A3B8]">
+                  <th className="py-3 px-4">Date</th>
+                  <th className="py-3 px-4">Description</th>
+                  <th className="py-3 px-4">Reference</th>
+                  <th className="py-3 px-4">Method</th>
+                  <th className="py-3 px-4 text-right">Amount</th>
+                  <th className="py-3 px-4 text-right">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#C9D1CA] dark:divide-[#293440]">
+              <tbody className="divide-y divide-[#E5EAF0] dark:divide-[#1F2A37]">
                 {filtered.map((tx) => {
                   const isNegative = tx.type === 'Refund' || tx.amount < 0;
+                  const refText = [tx.invoiceNumber, tx.clientName].filter(Boolean).join(' · ') || '—';
                   return (
                     <tr
                       key={tx.id}
-                      className="hover:bg-[#F5F6F3] dark:hover:bg-[#17212C]/50 transition-colors"
+                      className="hover:bg-[#F8FAFC] dark:hover:bg-[#16202C]/60 transition-colors"
                     >
-                      <td className="py-3 px-4 font-inter-num text-xs font-normal text-[#515B54] dark:text-[#B7C0CA]">
-                        {tx.date}
+                      <td className="py-3.5 px-4 font-inter-num text-[13px] text-[#64748B] dark:text-[#94A3B8] whitespace-nowrap">
+                        {formatDisplayDate(tx.date)}
                       </td>
-                      <td className="py-3 px-4 text-xs font-medium text-[#202722] dark:text-[#F3F5F7]">
-                        {tx.description}
+                      <td className="py-3.5 px-4">
+                        <p className="text-[13px] font-medium text-[#111827] dark:text-[#F3F6FA]">
+                          {tx.description}
+                        </p>
+                        <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
+                          {tx.type}
+                        </p>
                       </td>
-                      <td className="py-3 px-4 font-inter-num text-xs font-normal text-[#515B54] dark:text-[#B7C0CA]">
-                        {[tx.clientName, tx.invoiceNumber].filter(Boolean).join(' · ') || '—'}
+                      <td className="py-3.5 px-4 font-inter-num text-[13px] text-[#2B82C9] dark:text-[#60A5FA]">
+                        {refText}
                       </td>
-                      <td className="py-3 px-4 text-xs font-medium text-[#202722] dark:text-[#F3F5F7]">
-                        {tx.type}
-                      </td>
-                      <td className="py-3 px-4 text-xs font-normal text-[#515B54] dark:text-[#B7C0CA]">
+                      <td className="py-3.5 px-4 text-[13px] text-[#64748B] dark:text-[#94A3B8] whitespace-nowrap">
                         {tx.method}
                       </td>
                       <td
-                        className={`py-3 px-4 text-right font-inter-num text-xs font-semibold ${
+                        className={`py-3.5 px-4 text-right font-inter-num text-[13px] font-semibold whitespace-nowrap ${
                           isNegative
-                            ? 'text-rose-600 dark:text-rose-400'
-                            : 'text-emerald-700 dark:text-emerald-400'
+                            ? 'text-[#C83A3A] dark:text-rose-400'
+                            : 'text-[#1D8A4E] dark:text-emerald-400'
                         }`}
                       >
                         {isNegative ? '-' : '+'}
                         {formatMoney(Math.abs(tx.amount), tx.currency)}
                       </td>
-                      <td className="py-3 px-4 text-right">
+                      <td className="py-3.5 px-4 text-right">
                         {!tx.paymentId && (
                           <button
                             type="button"
                             aria-label={`Delete transaction ${tx.description}`}
                             onClick={() => setDeleteId(tx.id)}
-                            className="p-1.5 rounded-md text-[#707B73] dark:text-[#8793A1] hover:text-rose-600"
+                            className="p-1.5 rounded-lg text-[#64748B] dark:text-[#94A3B8] hover:text-rose-600 hover:bg-[#F4F7FA] dark:hover:bg-[#16202C]"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -266,16 +306,17 @@ export const TransactionsView: React.FC = () => {
       )}
 
       {modalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-xs p-4 font-sans"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="tx-modal-title"
-        >
-          <form
-            onSubmit={handleAdd}
-            className="w-full max-w-md bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440] rounded-xl p-6 shadow-xl space-y-4 text-[#202722] dark:text-[#F3F5F7]"
+        <ModalPortal>
+          <div
+            className="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center bg-black/45 backdrop-blur-xs p-4 font-sans"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="tx-modal-title"
           >
+            <form
+              onSubmit={handleAdd}
+              className="my-auto w-full max-w-md bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-6 shadow-xl space-y-4 text-[#111827] dark:text-[#F3F6FA]"
+            >
             <h2 id="tx-modal-title" className="text-base font-semibold">
               Add Ledger Transaction
             </h2>
@@ -407,21 +448,22 @@ export const TransactionsView: React.FC = () => {
                 type="button"
                 disabled={saving}
                 onClick={() => setModalOpen(false)}
-                className="px-4 py-2 text-xs font-medium rounded-md border border-[#C9D1CA] dark:border-[#293440]"
+                className="px-4 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C]"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={saving}
-                className="px-4 py-2 text-xs font-medium rounded-md bg-[#5489AA] hover:bg-[#416F8D] text-white inline-flex items-center gap-1.5 disabled:opacity-60"
+                className="px-4 py-2 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center gap-1.5 disabled:opacity-60"
               >
                 {saving && <InlineSpinner />}
                 {saving ? 'Saving...' : 'Save Entry'}
               </button>
             </div>
-          </form>
-        </div>
+            </form>
+          </div>
+        </ModalPortal>
       )}
 
       <ConfirmDialog
@@ -439,3 +481,4 @@ export const TransactionsView: React.FC = () => {
     </div>
   );
 };
+

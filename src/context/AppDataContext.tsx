@@ -219,6 +219,17 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     void saveSandboxState(next);
   }, []);
 
+  const updateSandboxDataset = useCallback(
+    (updater: (prev: WorkspaceDataset) => WorkspaceDataset) => {
+      setDataset((prev) => {
+        const next = updater(prev);
+        void saveSandboxState(next);
+        return next;
+      });
+    },
+    []
+  );
+
   const enterSandboxMode = useCallback(async () => {
     setLoadingData(true);
     const stored = await loadSandboxState<WorkspaceDataset>();
@@ -862,14 +873,14 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           handleFirestoreError(err, OperationType.UPDATE, `business_profiles/${firebaseUser.uid}`);
         }
       } else {
-        persistSandbox({
-          ...dataset,
-          businessProfile: { ...dataset.businessProfile, ...patch },
-        });
+        updateSandboxDataset((prev) => ({
+          ...prev,
+          businessProfile: { ...prev.businessProfile, ...patch },
+        }));
       }
       pushToast({ title: 'Business profile saved', variant: 'success' });
     },
-    [authMode, firebaseUser, dataset, persistSandbox, pushToast]
+    [authMode, firebaseUser, updateSandboxDataset, pushToast]
   );
 
   const updateSettings = useCallback(
@@ -882,14 +893,14 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           handleFirestoreError(err, OperationType.UPDATE, `application_settings/${firebaseUser.uid}`);
         }
       } else {
-        persistSandbox({
-          ...dataset,
-          settings: { ...dataset.settings, ...patch },
-        });
+        updateSandboxDataset((prev) => ({
+          ...prev,
+          settings: { ...prev.settings, ...patch },
+        }));
       }
       pushToast({ title: 'Settings updated', variant: 'success' });
     },
-    [authMode, firebaseUser, dataset, persistSandbox, pushToast]
+    [authMode, firebaseUser, updateSandboxDataset, pushToast]
   );
 
   const updateUserDisplayName = useCallback(
@@ -954,10 +965,12 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }
       } else {
         const now = new Date().toISOString();
-        const nextClients = isEdit
-          ? dataset.clients.map((c) => (c.id === id ? { ...c, ...payload, updatedAt: now } : c))
-          : [{ ...payload, createdAt: now, updatedAt: now }, ...dataset.clients];
-        persistSandbox({ ...dataset, clients: nextClients });
+        updateSandboxDataset((prev) => ({
+          ...prev,
+          clients: isEdit
+            ? prev.clients.map((c) => (c.id === id ? { ...c, ...payload, updatedAt: now } : c))
+            : [{ ...payload, createdAt: now, updatedAt: now }, ...prev.clients],
+        }));
       }
 
       await appendActivityLog({
@@ -970,7 +983,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       pushToast({ title: isEdit ? 'Client updated' : 'Client created', description: payload.company || payload.name, variant: 'success' });
       return payload;
     },
-    [authMode, firebaseUser, activeOwnerId, dataset, persistSandbox, appendActivityLog, pushToast]
+    [authMode, firebaseUser, activeOwnerId, dataset.clients, updateSandboxDataset, appendActivityLog, pushToast]
   );
 
   const archiveClient = useCallback(
@@ -982,14 +995,14 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           handleFirestoreError(err, OperationType.UPDATE, `clients/${clientId}`);
         }
       } else {
-        persistSandbox({
-          ...dataset,
-          clients: dataset.clients.map((c) => (c.id === clientId ? { ...c, archived } : c)),
-        });
+        updateSandboxDataset((prev) => ({
+          ...prev,
+          clients: prev.clients.map((c) => (c.id === clientId ? { ...c, archived } : c)),
+        }));
       }
       pushToast({ title: archived ? 'Client archived' : 'Client restored', variant: 'info' });
     },
-    [authMode, firebaseUser, dataset, persistSandbox, pushToast]
+    [authMode, firebaseUser, updateSandboxDataset, pushToast]
   );
 
   const deleteClient = useCallback(
@@ -1013,14 +1026,14 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           handleFirestoreError(err, OperationType.DELETE, `clients/${clientId}`);
         }
       } else {
-        persistSandbox({
-          ...dataset,
-          clients: dataset.clients.filter((c) => c.id !== clientId),
-        });
+        updateSandboxDataset((prev) => ({
+          ...prev,
+          clients: prev.clients.filter((c) => c.id !== clientId),
+        }));
       }
       pushToast({ title: 'Client deleted', variant: 'info' });
     },
-    [authMode, firebaseUser, dataset, mergedInvoices, persistSandbox, pushToast]
+    [authMode, firebaseUser, dataset.payments, dataset.projects, mergedInvoices, updateSandboxDataset, pushToast]
   );
 
   // --- PROJECTS ---
@@ -1080,10 +1093,12 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }
       } else {
         const now = new Date().toISOString();
-        const nextProjects = isEdit
-          ? dataset.projects.map((p) => (p.id === id ? { ...p, ...payload, updatedAt: now } : p))
-          : [{ ...payload, createdAt: now, updatedAt: now }, ...dataset.projects];
-        persistSandbox({ ...dataset, projects: nextProjects });
+        updateSandboxDataset((prev) => ({
+          ...prev,
+          projects: isEdit
+            ? prev.projects.map((p) => (p.id === id ? { ...p, ...payload, updatedAt: now } : p))
+            : [{ ...payload, createdAt: now, updatedAt: now }, ...prev.projects],
+        }));
       }
 
       await appendActivityLog({
@@ -1096,7 +1111,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       pushToast({ title: isEdit ? 'Project updated' : 'Project created', description: payload.name, variant: 'success' });
       return payload;
     },
-    [authMode, firebaseUser, activeOwnerId, dataset, persistSandbox, appendActivityLog, pushToast]
+    [authMode, firebaseUser, activeOwnerId, dataset.projects, dataset.clients, updateSandboxDataset, appendActivityLog, pushToast]
   );
 
   const updateProjectStatus = useCallback(
@@ -1118,10 +1133,10 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           handleFirestoreError(err, OperationType.UPDATE, `projects/${projectId}`);
         }
       } else {
-        persistSandbox({
-          ...dataset,
-          projects: dataset.projects.map((p) => (p.id === projectId ? { ...p, status, deliveryDate } : p)),
-        });
+        updateSandboxDataset((prev) => ({
+          ...prev,
+          projects: prev.projects.map((p) => (p.id === projectId ? { ...p, status, deliveryDate } : p)),
+        }));
       }
 
       await appendActivityLog({
@@ -1133,7 +1148,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
       pushToast({ title: `Project marked ${status}`, variant: 'success' });
     },
-    [authMode, firebaseUser, dataset, persistSandbox, appendActivityLog, pushToast]
+    [authMode, firebaseUser, dataset.projects, updateSandboxDataset, appendActivityLog, pushToast]
   );
 
   const deleteProject = useCallback(
@@ -1145,14 +1160,14 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           handleFirestoreError(err, OperationType.DELETE, `projects/${projectId}`);
         }
       } else {
-        persistSandbox({
-          ...dataset,
-          projects: dataset.projects.filter((p) => p.id !== projectId),
-        });
+        updateSandboxDataset((prev) => ({
+          ...prev,
+          projects: prev.projects.filter((p) => p.id !== projectId),
+        }));
       }
       pushToast({ title: 'Project deleted', variant: 'info' });
     },
-    [authMode, firebaseUser, dataset, persistSandbox, pushToast]
+    [authMode, firebaseUser, updateSandboxDataset, pushToast]
   );
 
   // --- INVOICES ---
@@ -1289,13 +1304,15 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }
       } else {
         const now = new Date().toISOString();
-        const nextInvoices = isEdit
-          ? dataset.invoices.map((i) => (i.id === id ? { ...invoiceRecord, updatedAt: now } : i))
-          : [{ ...invoiceRecord, createdAt: now, updatedAt: now }, ...dataset.invoices];
-        const nextSettings = isEdit
-          ? dataset.settings
-          : { ...dataset.settings, nextInvoiceNumber: dataset.settings.nextInvoiceNumber + 1 };
-        persistSandbox({ ...dataset, invoices: nextInvoices, settings: nextSettings });
+        updateSandboxDataset((prev) => ({
+          ...prev,
+          invoices: isEdit
+            ? prev.invoices.map((i) => (i.id === id ? { ...invoiceRecord, updatedAt: now } : i))
+            : [{ ...invoiceRecord, createdAt: now, updatedAt: now }, ...prev.invoices],
+          settings: isEdit
+            ? prev.settings
+            : { ...prev.settings, nextInvoiceNumber: prev.settings.nextInvoiceNumber + 1 },
+        }));
       }
 
       await appendActivityLog({
@@ -1312,7 +1329,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
       return invoiceRecord;
     },
-    [authMode, firebaseUser, activeOwnerId, dataset, mergedInvoices, persistSandbox, appendActivityLog, pushToast]
+    [authMode, firebaseUser, activeOwnerId, dataset.settings.nextInvoiceNumber, mergedInvoices, updateSandboxDataset, appendActivityLog, pushToast]
   );
 
   const updateInvoiceStatus = useCallback(
@@ -1331,10 +1348,10 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           handleFirestoreError(err, OperationType.UPDATE, `invoices/${invoiceId}`);
         }
       } else {
-        persistSandbox({
-          ...dataset,
-          invoices: dataset.invoices.map((i) => (i.id === invoiceId ? { ...i, status } : i)),
-        });
+        updateSandboxDataset((prev) => ({
+          ...prev,
+          invoices: prev.invoices.map((i) => (i.id === invoiceId ? { ...i, status } : i)),
+        }));
       }
       await appendActivityLog({
         action: 'INVOICE_STATUS',
@@ -1345,7 +1362,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
       pushToast({ title: `Invoice marked ${status}`, variant: 'success' });
     },
-    [authMode, firebaseUser, mergedInvoices, dataset, persistSandbox, appendActivityLog, pushToast]
+    [authMode, firebaseUser, mergedInvoices, updateSandboxDataset, appendActivityLog, pushToast]
   );
 
   const updateInvoiceAppearance = useCallback(
@@ -1369,9 +1386,9 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           handleFirestoreError(err, OperationType.UPDATE, `invoices/${invoiceId}`);
         }
       } else {
-        persistSandbox({
-          ...dataset,
-          invoices: dataset.invoices.map((i) =>
+        updateSandboxDataset((prev) => ({
+          ...prev,
+          invoices: prev.invoices.map((i) =>
             i.id === invoiceId
               ? {
                   ...i,
@@ -1381,11 +1398,11 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
                 }
               : i
           ),
-        });
+        }));
       }
       pushToast({ title: 'Invoice appearance updated', variant: 'info' });
     },
-    [authMode, firebaseUser, dataset, persistSandbox, pushToast]
+    [authMode, firebaseUser, updateSandboxDataset, pushToast]
   );
 
   const updateInvoiceTemplate = useCallback(
@@ -1441,14 +1458,14 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           handleFirestoreError(err, OperationType.DELETE, `invoices/${invoiceId}`);
         }
       } else {
-        persistSandbox({
-          ...dataset,
-          invoices: dataset.invoices.filter((i) => i.id !== invoiceId),
-        });
+        updateSandboxDataset((prev) => ({
+          ...prev,
+          invoices: prev.invoices.filter((i) => i.id !== invoiceId),
+        }));
       }
       pushToast({ title: `Draft ${target.invoiceNumber} deleted`, variant: 'info' });
     },
-    [authMode, firebaseUser, mergedInvoices, dataset, persistSandbox, pushToast]
+    [authMode, firebaseUser, mergedInvoices, updateSandboxDataset, pushToast]
   );
 
   // --- PAYMENTS & TRANSACTIONS ---
@@ -1598,16 +1615,16 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           createdAt: new Date().toISOString(),
         };
 
-        persistSandbox({
-          ...dataset,
-          payments: [newPayment, ...dataset.payments],
-          transactions: [newTx, ...dataset.transactions],
-          invoices: dataset.invoices.map((i) =>
+        updateSandboxDataset((prev) => ({
+          ...prev,
+          payments: [newPayment, ...prev.payments],
+          transactions: [newTx, ...prev.transactions],
+          invoices: prev.invoices.map((i) =>
             i.id === invoice.id
               ? { ...i, amountPaid: newPaid, outstandingBalance: newOutstanding, status: newStatus }
               : i
           ),
-        });
+        }));
       }
 
       await appendActivityLog({
@@ -1619,7 +1636,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
       pushToast({ title: 'Payment recorded', description: `${invoice.invoiceNumber} updated.`, variant: 'success' });
     },
-    [authMode, firebaseUser, activeOwnerId, dataset, mergedInvoices, persistSandbox, appendActivityLog, pushToast]
+    [authMode, firebaseUser, activeOwnerId, dataset.payments, mergedInvoices, updateSandboxDataset, appendActivityLog, pushToast]
   );
 
   const editPayment = useCallback(
@@ -1687,12 +1704,12 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           handleFirestoreError(err, OperationType.UPDATE, `payments/${paymentId}`);
         }
       } else {
-        persistSandbox({
-          ...dataset,
-          payments: dataset.payments.map((p) =>
+        updateSandboxDataset((prev) => ({
+          ...prev,
+          payments: prev.payments.map((p) =>
             p.id === paymentId ? { ...p, ...patch, amount: updatedAmount } : p
           ),
-          transactions: dataset.transactions.map((t) =>
+          transactions: prev.transactions.map((t) =>
             t.paymentId === paymentId
               ? {
                   ...t,
@@ -1702,16 +1719,16 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
                 }
               : t
           ),
-          invoices: dataset.invoices.map((i) =>
+          invoices: prev.invoices.map((i) =>
             i.id === invoice.id
               ? { ...i, amountPaid: newPaid, outstandingBalance: newOutstanding, status: newStatus }
               : i
           ),
-        });
+        }));
       }
       pushToast({ title: 'Payment updated', variant: 'success' });
     },
-    [authMode, firebaseUser, dataset, mergedInvoices, persistSandbox, pushToast]
+    [authMode, firebaseUser, dataset.payments, dataset.transactions, mergedInvoices, updateSandboxDataset, pushToast]
   );
 
   const saveTransaction = useCallback(
@@ -1751,14 +1768,16 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           handleFirestoreError(err, isEdit ? OperationType.UPDATE : OperationType.CREATE, `transactions/${id}`);
         }
       } else {
-        const nextTx = isEdit
-          ? dataset.transactions.map((t) => (t.id === id ? payload : t))
-          : [{ ...payload, createdAt: new Date().toISOString() }, ...dataset.transactions];
-        persistSandbox({ ...dataset, transactions: nextTx });
+        updateSandboxDataset((prev) => ({
+          ...prev,
+          transactions: isEdit
+            ? prev.transactions.map((t) => (t.id === id ? payload : t))
+            : [{ ...payload, createdAt: new Date().toISOString() }, ...prev.transactions],
+        }));
       }
       pushToast({ title: isEdit ? 'Transaction updated' : 'Transaction added', variant: 'success' });
     },
-    [authMode, firebaseUser, activeOwnerId, dataset, persistSandbox, pushToast]
+    [authMode, firebaseUser, activeOwnerId, dataset.transactions, updateSandboxDataset, pushToast]
   );
 
   const deleteTransaction = useCallback(
@@ -1779,14 +1798,14 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           handleFirestoreError(err, OperationType.DELETE, `transactions/${txId}`);
         }
       } else {
-        persistSandbox({
-          ...dataset,
-          transactions: dataset.transactions.filter((t) => t.id !== txId),
-        });
+        updateSandboxDataset((prev) => ({
+          ...prev,
+          transactions: prev.transactions.filter((t) => t.id !== txId),
+        }));
       }
       pushToast({ title: 'Transaction removed', variant: 'info' });
     },
-    [authMode, firebaseUser, dataset, persistSandbox, pushToast]
+    [authMode, firebaseUser, dataset.transactions, updateSandboxDataset, pushToast]
   );
 
   // --- NOTIFICATIONS ---
@@ -1799,13 +1818,13 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           handleFirestoreError(err, OperationType.UPDATE, `notifications/${id}`);
         }
       } else {
-        persistSandbox({
-          ...dataset,
-          notifications: dataset.notifications.map((n) => (n.id === id ? { ...n, read: true } : n)),
-        });
+        updateSandboxDataset((prev) => ({
+          ...prev,
+          notifications: prev.notifications.map((n) => (n.id === id ? { ...n, read: true } : n)),
+        }));
       }
     },
-    [authMode, firebaseUser, dataset, persistSandbox]
+    [authMode, firebaseUser, updateSandboxDataset]
   );
 
   const markAllNotificationsRead = useCallback(async () => {
@@ -1816,12 +1835,12 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
       await batch.commit();
     } else {
-      persistSandbox({
-        ...dataset,
-        notifications: dataset.notifications.map((n) => ({ ...n, read: true })),
-      });
+      updateSandboxDataset((prev) => ({
+        ...prev,
+        notifications: prev.notifications.map((n) => ({ ...n, read: true })),
+      }));
     }
-  }, [authMode, firebaseUser, dataset, persistSandbox]);
+  }, [authMode, firebaseUser, dataset.notifications, updateSandboxDataset]);
 
   const activeUserName =
     authMode === 'firebase'

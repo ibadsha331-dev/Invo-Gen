@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Columns3,
   Download,
@@ -16,7 +16,7 @@ import { CURRENCY_LIST, formatMoney } from '../../lib/currencies';
 import { buildCsv, downloadCsv } from '../../lib/csv';
 import { getEffectiveInvoiceStatus } from '../../lib/finance';
 import { InlineSpinner } from '../ui/MotionPrimitives';
-import { ConfirmDialog, EmptyState, StatusBadge } from '../ui/SharedUi';
+import { ConfirmDialog, EmptyState, ModalPortal, StatusBadge } from '../ui/SharedUi';
 import type { CurrencyCode, Project, ProjectStatus } from '../../types/models';
 import type { WorkspaceNavTarget } from './DashboardView';
 
@@ -34,9 +34,11 @@ export const PROJECT_STATUSES: ProjectStatus[] = [
 
 export const ProjectsView: React.FC<{
   initialProjectId?: string;
+  initialOpenNew?: boolean;
+  onClearOpenNew?: () => void;
   onNavigate: (target: WorkspaceNavTarget) => void;
   onCreateInvoiceFromProject: (project: Project) => void;
-}> = ({ initialProjectId, onNavigate, onCreateInvoiceFromProject }) => {
+}> = ({ initialProjectId, initialOpenNew, onClearOpenNew, onNavigate, onCreateInvoiceFromProject }) => {
   const {
     projects,
     clients,
@@ -54,6 +56,9 @@ export const ProjectsView: React.FC<{
   const [detailProjectId, setDetailProjectId] = useState<string | null>(
     initialProjectId || null
   );
+  useEffect(() => {
+    setDetailProjectId(initialProjectId || null);
+  }, [initialProjectId]);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingProject, setEditingProject] = useState<Project | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -109,6 +114,13 @@ export const ProjectsView: React.FC<{
     setModalOpen(true);
   };
 
+  useEffect(() => {
+    if (initialOpenNew) {
+      openModal();
+      onClearOpenNew?.();
+    }
+  }, [initialOpenNew]);
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) {
@@ -146,6 +158,14 @@ export const ProjectsView: React.FC<{
     }
   };
 
+  const statusCounts = useMemo(() => {
+    const counts: Record<string, number> = { ALL: projects.length };
+    for (const p of projects) {
+      counts[p.status] = (counts[p.status] || 0) + 1;
+    }
+    return counts;
+  }, [projects]);
+
   const filteredProjects = useMemo(() => {
     return projects.filter((p) => {
       if (statusFilter !== 'ALL' && p.status !== statusFilter) return false;
@@ -158,48 +178,6 @@ export const ProjectsView: React.FC<{
       );
     });
   }, [projects, statusFilter, search]);
-
-  const dashboardSummary = useMemo(() => {
-    const active = projects.filter((p) =>
-      ['Not Started', 'In Progress', 'Sent'].includes(p.status)
-    ).length;
-    const completed = projects.filter((p) =>
-      ['Completed', 'Paid'].includes(p.status)
-    ).length;
-    const pending = projects.filter((p) =>
-      ['Pending', 'On Hold'].includes(p.status)
-    ).length;
-
-    const primaryCurrency = settings.defaultCurrency;
-    const primaryProjects = projects.filter(
-      (p) => p.currency === primaryCurrency && p.status !== 'Cancelled'
-    );
-    const totalVal = primaryProjects.reduce((acc, p) => acc + p.amount, 0);
-
-    const primaryLinkedInv = invoices.filter(
-      (i) =>
-        i.projectId &&
-        i.currency === primaryCurrency &&
-        i.status !== 'Draft' &&
-        i.status !== 'Cancelled'
-    );
-    const received = primaryLinkedInv.reduce((acc, i) => acc + i.amountPaid, 0);
-    const outstanding = primaryLinkedInv.reduce(
-      (acc, i) => acc + i.outstandingBalance,
-      0
-    );
-
-    return {
-      total: projects.length,
-      active,
-      completed,
-      pending,
-      totalVal,
-      received,
-      outstanding,
-      primaryCurrency,
-    };
-  }, [projects, invoices, settings.defaultCurrency]);
 
   const handleExportCsv = () => {
     const csv = buildCsv(
@@ -240,92 +218,52 @@ export const ProjectsView: React.FC<{
     detailInvoiceIds.has(pay.invoiceId)
   );
 
+  const formatDisplayDate = (iso?: string) => {
+    if (!iso) return '—';
+    const dt = new Date(`${iso}T00:00:00`);
+    if (Number.isNaN(dt.getTime())) return iso;
+    return dt.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  };
+
   const cardCls =
-    'bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440] rounded-lg';
+    'bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl shadow-[0_1px_2px_rgba(15,23,42,0.03)]';
   const inputCls =
-    'w-full px-3 py-2 text-sm rounded-md bg-[#F5F6F3] dark:bg-[#0D1218] border border-[#C9D1CA] dark:border-[#293440] text-[#202722] dark:text-[#F3F5F7] focus:outline-none focus:border-[#5489AA] dark:focus:border-[#83B8D8]';
+    'w-full px-3 py-2 text-sm rounded-lg bg-[#F8FAFC] dark:bg-[#0A0F16] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] focus:outline-none focus:border-[#2B82C9] dark:focus:border-[#3B96DF]';
   const labelCls =
-    'block text-xs font-medium text-[#515B54] dark:text-[#B7C0CA] mb-1';
+    'block text-xs font-medium text-[#475569] dark:text-[#CBD5E1] mb-1';
+
+  const quickFilterStatuses: { value: string; label: string }[] = [
+    { value: 'ALL', label: 'All' },
+    { value: 'Not Started', label: 'Not started' },
+    { value: 'In Progress', label: 'Working' },
+    { value: 'Completed', label: 'Completed' },
+    ...(statusCounts['Paid'] ? [{ value: 'Paid', label: 'Paid' }] : []),
+    ...(statusCounts['Sent'] ? [{ value: 'Sent', label: 'Sent' }] : []),
+    ...(statusCounts['Pending'] ? [{ value: 'Pending', label: 'Pending' }] : []),
+  ];
 
   return (
-    <div className="space-y-5">
-      {/* Compact Project Summary Strip */}
-      <div className={`${cardCls} grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 divide-y sm:divide-y-0 sm:divide-x divide-[#C9D1CA] dark:divide-[#293440]`}>
-        {[
-          { label: 'Total Projects', value: dashboardSummary.total },
-          { label: 'Active', value: dashboardSummary.active },
-          { label: 'Completed', value: dashboardSummary.completed },
-          {
-            label: `Value (${dashboardSummary.primaryCurrency})`,
-            value: formatMoney(
-              dashboardSummary.totalVal,
-              dashboardSummary.primaryCurrency
-            ),
-          },
-          {
-            label: 'Invoiced Paid',
-            value: formatMoney(
-              dashboardSummary.received,
-              dashboardSummary.primaryCurrency
-            ),
-          },
-          {
-            label: 'Invoice Balance',
-            value: formatMoney(
-              dashboardSummary.outstanding,
-              dashboardSummary.primaryCurrency
-            ),
-          },
-        ].map((stat) => (
-          <div key={stat.label} className="p-3.5 sm:p-4">
-            <p className="text-[11px] text-[#515B54] dark:text-[#B7C0CA] truncate">
-              {stat.label}
-            </p>
-            <p className="font-mono-num text-base font-semibold text-[#202722] dark:text-[#F3F5F7] mt-1">
-              {stat.value}
-            </p>
-          </div>
-        ))}
-      </div>
-
-      {/* Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3 flex-1 min-w-[260px]">
-          <div className="relative flex-1 max-w-xs">
-            <Search className="w-4 h-4 text-[#707B73] dark:text-[#8793A1] absolute left-3 top-2.5" />
-            <input
-              type="search"
-              aria-label="Search projects"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search projects or clients..."
-              className="w-full pl-9 pr-3 py-2 text-sm rounded-md bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440] focus:outline-none focus:border-[#5489AA] dark:focus:border-[#83B8D8]"
-            />
-          </div>
-          <select
-            aria-label="Filter projects by status"
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="px-3 py-2 text-xs rounded-md bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440]"
-          >
-            <option value="ALL">All Statuses</option>
-            {PROJECT_STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>
+    <div className="space-y-6">
+      {/* Page Header */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="font-display text-[26px] sm:text-[28px] font-bold tracking-tight text-[#111827] dark:text-[#F3F6FA] leading-tight">
+            Projects
+          </h1>
+          <p className="text-[13px] text-[#64748B] dark:text-[#94A3B8] mt-1">
+            All work, linked to clients and invoices
+          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <div className="flex items-center p-1 rounded-md bg-[#E8ECE8] dark:bg-[#17212C] border border-[#C9D1CA] dark:border-[#293440]">
+          <div className="flex items-center p-1 rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37]">
             <button
               type="button"
               onClick={() => setViewMode('table')}
-              className={`px-3 py-1.5 text-xs font-medium rounded inline-flex items-center gap-1.5 ${
+              className={`px-3 py-1.5 text-xs font-medium rounded-md inline-flex items-center gap-1.5 transition-colors ${
                 viewMode === 'table'
-                  ? 'bg-white dark:bg-[#111821] text-[#202722] dark:text-[#F3F5F7] shadow-xs'
-                  : 'text-[#515B54] dark:text-[#B7C0CA]'
+                  ? 'bg-[#E5F1FA] dark:bg-[#17304A] text-[#2573B0] dark:text-[#6FB7EE]'
+                  : 'text-[#64748B] dark:text-[#94A3B8]'
               }`}
             >
               <Table2 className="w-3.5 h-3.5" /> Table
@@ -333,10 +271,10 @@ export const ProjectsView: React.FC<{
             <button
               type="button"
               onClick={() => setViewMode('kanban')}
-              className={`px-3 py-1.5 text-xs font-medium rounded inline-flex items-center gap-1.5 ${
+              className={`px-3 py-1.5 text-xs font-medium rounded-md inline-flex items-center gap-1.5 transition-colors ${
                 viewMode === 'kanban'
-                  ? 'bg-white dark:bg-[#111821] text-[#202722] dark:text-[#F3F5F7] shadow-xs'
-                  : 'text-[#515B54] dark:text-[#B7C0CA]'
+                  ? 'bg-[#E5F1FA] dark:bg-[#17304A] text-[#2573B0] dark:text-[#6FB7EE]'
+                  : 'text-[#64748B] dark:text-[#94A3B8]'
               }`}
             >
               <Columns3 className="w-3.5 h-3.5" /> Kanban
@@ -345,17 +283,66 @@ export const ProjectsView: React.FC<{
           <button
             type="button"
             onClick={handleExportCsv}
-            className="px-3.5 py-2 text-xs font-medium rounded-md border border-[#C9D1CA] dark:border-[#293440] bg-white dark:bg-[#111821] hover:bg-[#E8ECE8] dark:hover:bg-[#17212C] inline-flex items-center gap-1.5"
+            className="px-3.5 py-2 text-[13px] font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923] hover:bg-[#F2F5F8] dark:hover:bg-[#16202C] inline-flex items-center gap-1.5 transition-colors"
           >
             <Download className="w-3.5 h-3.5" /> CSV
           </button>
           <button
             type="button"
             onClick={() => openModal()}
-            className="px-4 py-2 text-xs font-medium rounded-md bg-[#5489AA] hover:bg-[#416F8D] text-white inline-flex items-center gap-1.5 transition-colors"
+            className="px-4 py-2.5 text-[13px] font-medium rounded-lg bg-[#2B82C9] hover:bg-[#216CAD] text-white inline-flex items-center gap-1.5 shadow-xs transition-colors whitespace-nowrap shrink-0"
           >
-            <Plus className="w-4 h-4" /> Add Project
+            <Plus className="w-4 h-4" /> New project
           </button>
+        </div>
+      </div>
+
+      {/* Filter Pills & Search */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter projects by status">
+          {quickFilterStatuses.map((tab) => {
+            const active = statusFilter === tab.value;
+            const count = statusCounts[tab.value] || 0;
+            return (
+              <button
+                key={tab.value}
+                type="button"
+                onClick={() => setStatusFilter(tab.value)}
+                className={`px-3.5 py-1.5 text-xs font-medium rounded-full border transition-colors whitespace-nowrap ${
+                  active
+                    ? 'bg-[#E5F1FA] dark:bg-[#17304A] border-[#7FB6E3] dark:border-[#3B96DF] text-[#1E6091] dark:text-[#6FB7EE]'
+                    : 'bg-white dark:bg-[#111923] border-[#E5EAF0] dark:border-[#1F2A37] text-[#475569] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA]'
+                }`}
+              >
+                {tab.label} <span className="ml-0.5 opacity-75 font-inter-num">{count}</span>
+              </button>
+            );
+          })}
+          <select
+            aria-label="Filter projects by all statuses"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="px-3 py-1.5 text-xs rounded-full bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#64748B] dark:text-[#94A3B8]"
+          >
+            <option value="ALL">All statuses</option>
+            {PROJECT_STATUSES.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="relative w-full sm:w-64">
+          <Search className="w-3.5 h-3.5 text-[#94A3B8] absolute left-3 top-2.5" />
+          <input
+            type="search"
+            aria-label="Search projects"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search projects..."
+            className="w-full pl-8 pr-3 py-2 text-[13px] rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] placeholder-[#94A3B8] focus:outline-none focus:border-[#2B82C9] dark:focus:border-[#3B96DF]"
+          />
         </div>
       </div>
 
@@ -372,99 +359,89 @@ export const ProjectsView: React.FC<{
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-sm">
               <thead>
-                <tr className="border-b border-[#C9D1CA] dark:border-[#293440] bg-[#E8ECE8]/60 dark:bg-[#17212C] text-[11px] font-medium tracking-wider text-[#515B54] dark:text-[#B7C0CA]">
-                  <th className="py-3 px-4">PROJECT</th>
-                  <th className="py-3 px-4">CLIENT</th>
-                  <th className="py-3 px-4 text-right">VALUE</th>
-                  <th className="py-3 px-4">PROJECT STATUS</th>
-                  <th className="py-3 px-4">TIMELINE</th>
-                  <th className="py-3 px-4">INVOICE PAYMENT</th>
-                  <th className="py-3 px-4 text-right">ACTIONS</th>
+                <tr className="border-b border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F4F7FA] dark:bg-[#16202C] text-xs font-medium text-[#64748B] dark:text-[#94A3B8]">
+                  <th className="py-3 px-4 font-medium">Project</th>
+                  <th className="py-3 px-4 font-medium">Status</th>
+                  <th className="py-3 px-4 font-medium">Completed</th>
+                  <th className="py-3 px-4 text-right font-medium">Amount</th>
+                  <th className="py-3 px-4 font-medium">Invoice</th>
+                  <th className="py-3 px-4 text-right font-medium">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#C9D1CA] dark:divide-[#293440]">
+              <tbody className="divide-y divide-[#E5EAF0] dark:divide-[#1F2A37]">
                 {filteredProjects.map((prj) => {
                   const linkedInvs = invoices.filter(
                     (i) => i.projectId === prj.id && i.status !== 'Cancelled'
-                  );
-                  const paidSum = linkedInvs.reduce((acc, i) => acc + i.amountPaid, 0);
-                  const totalInvSum = linkedInvs.reduce(
-                    (acc, i) => acc + i.grandTotal,
-                    0
                   );
 
                   return (
                     <tr
                       key={prj.id}
-                      className="hover:bg-[#F5F6F3] dark:hover:bg-[#17212C]/50 transition-colors"
+                      className="hover:bg-[#F8FAFC] dark:hover:bg-[#16202C]/60 transition-colors"
                     >
-                      <td className="py-3 px-4">
+                      <td className="py-3.5 px-4">
                         <button
                           type="button"
                           onClick={() => setDetailProjectId(prj.id)}
                           className="text-left group"
                         >
-                          <p className="font-semibold text-[#202722] dark:text-[#F3F5F7] group-hover:text-[#416F8D] dark:group-hover:text-[#83B8D8]">
+                          <p className="text-[13px] font-semibold text-[#111827] dark:text-[#F3F6FA] group-hover:text-[#2B82C9] dark:group-hover:text-[#6FB7EE]">
                             {prj.name}
                           </p>
-                          <p className="text-xs text-[#515B54] dark:text-[#B7C0CA]">
-                            {prj.category || 'Freelance Deliverable'}
+                          <p className="text-xs text-[#64748B] dark:text-[#94A3B8]">
+                            {[prj.clientName, prj.category].filter(Boolean).join(' · ') || 'Project'}
                           </p>
                         </button>
                       </td>
-                      <td className="py-3 px-4 text-xs text-[#515B54] dark:text-[#B7C0CA]">
-                        {prj.clientName || 'Client'}
+                      <td className="py-3.5 px-4">
+                        <div className="inline-flex items-center gap-2">
+                          <StatusBadge status={prj.status} />
+                          <select
+                            aria-label={`Status for ${prj.name}`}
+                            value={prj.status}
+                            onChange={(e) =>
+                              void updateProjectStatus(
+                                prj.id,
+                                e.target.value as ProjectStatus
+                              )
+                            }
+                            className="text-xs text-[#64748B] dark:text-[#94A3B8] bg-transparent border border-transparent hover:border-[#E5EAF0] dark:hover:border-[#1F2A37] rounded px-1 py-0.5 focus:outline-none"
+                          >
+                            {PROJECT_STATUSES.map((s) => (
+                              <option key={s} value={s}>
+                                {s}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
                       </td>
-                      <td className="py-3 px-4 text-right font-mono-num text-xs font-semibold">
+                      <td className="py-3.5 px-4 text-[13px] font-inter-num text-[#475569] dark:text-[#94A3B8] whitespace-nowrap">
+                        {prj.deliveryDate ? formatDisplayDate(prj.deliveryDate) : '—'}
+                      </td>
+                      <td className="py-3.5 px-4 text-right font-inter-num text-[13px] font-semibold text-[#111827] dark:text-[#F3F6FA] whitespace-nowrap">
                         {formatMoney(prj.amount, prj.currency)}
                       </td>
-                      <td className="py-3 px-4">
-                        <select
-                          aria-label={`Status for ${prj.name}`}
-                          value={prj.status}
-                          onChange={(e) =>
-                            void updateProjectStatus(
-                              prj.id,
-                              e.target.value as ProjectStatus
-                            )
-                          }
-                          className="px-2.5 py-1 text-xs font-medium rounded-md bg-[#F5F6F3] dark:bg-[#0D1218] border border-[#C9D1CA] dark:border-[#293440]"
-                        >
-                          {PROJECT_STATUSES.map((s) => (
-                            <option key={s} value={s}>
-                              {s}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className="py-3 px-4 text-xs font-mono-num text-[#515B54] dark:text-[#B7C0CA]">
-                        {prj.startDate || '—'} → {prj.deadline || '—'}
-                      </td>
-                      <td className="py-3 px-4 text-xs">
+                      <td className="py-3.5 px-4 text-xs">
                         {linkedInvs.length === 0 ? (
-                          <span className="text-[#707B73] dark:text-[#8793A1]">Not invoiced</span>
+                          <span className="text-[#94A3B8]">Not invoiced</span>
                         ) : (
-                          <div className="space-y-0.5">
-                            <span className="font-mono-num font-medium text-[#202722] dark:text-[#F3F5F7]">
-                              {formatMoney(paidSum, linkedInvs[0].currency)} /{' '}
-                              {formatMoney(totalInvSum, linkedInvs[0].currency)}
-                            </span>
-                            <div>
-                              <StatusBadge
-                                status={getEffectiveInvoiceStatus(linkedInvs[0])}
-                              />
-                            </div>
-                          </div>
+                          <button
+                            type="button"
+                            onClick={() => onNavigate({ page: 'invoices', invoiceId: linkedInvs[0].id })}
+                            className="font-inter-num font-medium text-[#2B82C9] dark:text-[#6FB7EE] hover:underline"
+                          >
+                            {linkedInvs[0].invoiceNumber}
+                          </button>
                         )}
                       </td>
-                      <td className="py-3 px-4 text-right">
-                        <div className="inline-flex items-center gap-1">
+                      <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-0.5">
                           <button
                             type="button"
                             title="Create invoice from project"
                             aria-label={`Create invoice for ${prj.name}`}
                             onClick={() => onCreateInvoiceFromProject(prj)}
-                            className="p-1.5 rounded-md text-[#416F8D] dark:text-[#83B8D8] hover:bg-[#E8ECE8] dark:hover:bg-[#17212C]"
+                            className="p-1.5 rounded-md text-[#2B82C9] dark:text-[#6FB7EE] hover:bg-[#EEF2F6] dark:hover:bg-[#16202C]"
                           >
                             <FilePlus2 className="w-3.5 h-3.5" />
                           </button>
@@ -472,7 +449,7 @@ export const ProjectsView: React.FC<{
                             type="button"
                             aria-label={`Edit ${prj.name}`}
                             onClick={() => openModal(prj)}
-                            className="p-1.5 rounded-md text-[#707B73] dark:text-[#8793A1] hover:text-[#416F8D] dark:hover:text-[#83B8D8] hover:bg-[#E8ECE8] dark:hover:bg-[#17212C]"
+                            className="p-1.5 rounded-md text-[#64748B] dark:text-[#94A3B8] hover:text-[#2B82C9] dark:hover:text-[#6FB7EE] hover:bg-[#EEF2F6] dark:hover:bg-[#16202C]"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
                           </button>
@@ -480,7 +457,7 @@ export const ProjectsView: React.FC<{
                             type="button"
                             aria-label={`Delete ${prj.name}`}
                             onClick={() => setConfirmDeleteId(prj.id)}
-                            className="p-1.5 rounded-md text-[#707B73] dark:text-[#8793A1] hover:text-rose-600 hover:bg-[#E8ECE8] dark:hover:bg-[#17212C]"
+                            className="p-1.5 rounded-md text-[#64748B] dark:text-[#94A3B8] hover:text-rose-600 hover:bg-[#EEF2F6] dark:hover:bg-[#16202C]"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -511,11 +488,11 @@ export const ProjectsView: React.FC<{
                     setDraggedProjectId(null);
                   }
                 }}
-                className="w-72 shrink-0 bg-[#E8ECE8]/70 dark:bg-[#0D1218] border border-[#C9D1CA] dark:border-[#293440] rounded-lg p-3 space-y-3"
+                className="w-72 shrink-0 bg-[#F2F5F8] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-3 space-y-3"
               >
                 <div className="flex items-center justify-between px-1">
                   <StatusBadge status={colStatus} />
-                  <span className="font-mono-num text-xs text-[#515B54] dark:text-[#B7C0CA]">
+                  <span className="font-inter-num text-xs text-[#64748B] dark:text-[#94A3B8]">
                     {colProjects.length}
                   </span>
                 </div>
@@ -526,23 +503,23 @@ export const ProjectsView: React.FC<{
                       draggable
                       onDragStart={() => setDraggedProjectId(prj.id)}
                       onDragEnd={() => setDraggedProjectId(null)}
-                      className="bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440] rounded-md p-3.5 space-y-2 cursor-grab active:cursor-grabbing hover:border-[#5489AA] dark:hover:border-[#83B8D8] transition-colors"
+                      className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-lg p-3.5 space-y-2 cursor-grab active:cursor-grabbing hover:border-[#2B82C9] dark:hover:border-[#3B96DF] transition-colors"
                     >
                       <button
                         type="button"
                         onClick={() => setDetailProjectId(prj.id)}
-                        className="text-left text-xs font-semibold text-[#202722] dark:text-[#F3F5F7] hover:text-[#416F8D] dark:hover:text-[#83B8D8]"
+                        className="text-left text-xs font-semibold text-[#111827] dark:text-[#F3F6FA] hover:text-[#2B82C9] dark:hover:text-[#6FB7EE]"
                       >
                         {prj.name}
                       </button>
-                      <p className="text-[11px] text-[#515B54] dark:text-[#B7C0CA] truncate">
+                      <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8] truncate">
                         {prj.clientName}
                       </p>
-                      <div className="flex items-center justify-between pt-1.5 border-t border-[#C9D1CA] dark:border-[#293440]">
-                        <span className="font-mono-num text-xs font-semibold text-[#416F8D] dark:text-[#83B8D8]">
+                      <div className="flex items-center justify-between pt-1.5 border-t border-[#E5EAF0] dark:border-[#1F2A37]">
+                        <span className="font-inter-num text-xs font-semibold text-[#2B82C9] dark:text-[#6FB7EE]">
                           {formatMoney(prj.amount, prj.currency)}
                         </span>
-                        <span className="text-[11px] font-mono-num text-[#707B73] dark:text-[#8793A1]">
+                        <span className="text-[11px] font-inter-num text-[#64748B] dark:text-[#94A3B8]">
                           {prj.deadline || 'No due date'}
                         </span>
                       </div>
@@ -557,20 +534,21 @@ export const ProjectsView: React.FC<{
 
       {/* Project Detail Drawer */}
       {detailProject && (
-        <div
-          className="fixed inset-0 z-50 flex justify-end bg-black/45 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Project details"
-        >
-          <div className="w-full max-w-xl bg-white dark:bg-[#111821] border-l border-[#C9D1CA] dark:border-[#293440] h-full overflow-y-auto p-6 space-y-6 text-[#202722] dark:text-[#F3F5F7]">
+        <ModalPortal>
+          <div
+            className="fixed inset-0 z-50 flex justify-end bg-black/45 backdrop-blur-xs"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Project details"
+          >
+          <div className="w-full max-w-xl bg-white dark:bg-[#111923] border-l border-[#E5EAF0] dark:border-[#1F2A37] h-full overflow-y-auto p-6 space-y-6 text-[#111827] dark:text-[#F3F6FA]">
             <div className="flex items-start justify-between gap-4">
               <div>
-                <p className="text-xs text-[#416F8D] dark:text-[#83B8D8] font-medium">
+                <p className="text-xs text-[#2B82C9] dark:text-[#60A5FA] font-medium">
                   {detailProject.category || 'Project'}
                 </p>
                 <h2 className="text-xl font-semibold mt-0.5">{detailProject.name}</h2>
-                <p className="text-xs text-[#515B54] dark:text-[#B7C0CA] mt-1">
+                <p className="text-xs text-[#64748B] dark:text-[#94A3B8] mt-1">
                   Client: {detailProject.clientName}
                 </p>
               </div>
@@ -578,21 +556,21 @@ export const ProjectsView: React.FC<{
                 type="button"
                 aria-label="Close project details"
                 onClick={() => setDetailProjectId(null)}
-                className="p-1.5 rounded-md text-[#707B73] dark:text-[#8793A1] hover:text-[#202722] dark:hover:text-[#F3F5F7] hover:bg-[#E8ECE8] dark:hover:bg-[#17212C]"
+                className="p-1.5 rounded-lg text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C]"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-4 bg-[#F5F6F3] dark:bg-[#0D1218] border border-[#C9D1CA] dark:border-[#293440] rounded-lg p-4 text-xs">
+            <div className="grid grid-cols-2 gap-4 bg-[#F8FAFC] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-4 text-xs">
               <div>
-                <p className="text-[#515B54] dark:text-[#B7C0CA]">Project Amount</p>
-                <p className="font-mono-num text-base font-semibold mt-0.5">
+                <p className="text-[#64748B] dark:text-[#94A3B8]">Project Amount</p>
+                <p className="font-inter-num text-base font-semibold mt-0.5 text-[#111827] dark:text-[#F3F6FA]">
                   {formatMoney(detailProject.amount, detailProject.currency)}
                 </p>
               </div>
               <div>
-                <p className="text-[#515B54] dark:text-[#B7C0CA]">Project Status</p>
+                <p className="text-[#64748B] dark:text-[#94A3B8]">Project Status</p>
                 <div className="mt-1">
                   <select
                     aria-label="Update detail project status"
@@ -603,7 +581,7 @@ export const ProjectsView: React.FC<{
                         e.target.value as ProjectStatus
                       )
                     }
-                    className="px-2.5 py-1 text-xs font-medium rounded-md bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440]"
+                    className="px-2.5 py-1 text-xs font-medium rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] focus:outline-none focus:border-[#2B82C9] dark:focus:border-[#3B96DF]"
                   >
                     {PROJECT_STATUSES.map((s) => (
                       <option key={s} value={s}>
@@ -614,14 +592,14 @@ export const ProjectsView: React.FC<{
                 </div>
               </div>
               <div>
-                <p className="text-[#515B54] dark:text-[#B7C0CA]">Start / Deadline</p>
-                <p className="font-mono-num mt-0.5">
+                <p className="text-[#64748B] dark:text-[#94A3B8]">Start / Deadline</p>
+                <p className="font-inter-num mt-0.5">
                   {detailProject.startDate || '—'} → {detailProject.deadline || '—'}
                 </p>
               </div>
               <div>
-                <p className="text-[#515B54] dark:text-[#B7C0CA]">Delivery Date</p>
-                <p className="font-mono-num mt-0.5">
+                <p className="text-[#64748B] dark:text-[#94A3B8]">Delivery Date</p>
+                <p className="font-inter-num mt-0.5">
                   {detailProject.deliveryDate || 'Pending'}
                 </p>
               </div>
@@ -629,7 +607,7 @@ export const ProjectsView: React.FC<{
 
             {detailProject.description && (
               <div className="space-y-1">
-                <h3 className="text-xs font-semibold text-[#515B54] dark:text-[#B7C0CA]">
+                <h3 className="text-xs font-semibold text-[#64748B] dark:text-[#94A3B8]">
                   OVERVIEW
                 </h3>
                 <p className="text-sm leading-relaxed">{detailProject.description}</p>
@@ -638,7 +616,7 @@ export const ProjectsView: React.FC<{
 
             <div className="space-y-3">
               <div className="flex items-center justify-between">
-                <h3 className="text-xs font-semibold text-[#515B54] dark:text-[#B7C0CA]">
+                <h3 className="text-xs font-semibold text-[#64748B] dark:text-[#94A3B8]">
                   LINKED INVOICES ({detailInvoices.length})
                 </h3>
                 <button
@@ -647,37 +625,37 @@ export const ProjectsView: React.FC<{
                     setDetailProjectId(null);
                     onCreateInvoiceFromProject(detailProject);
                   }}
-                  className="px-3 py-1.5 text-xs font-medium rounded-md bg-[#5489AA] hover:bg-[#416F8D] text-white inline-flex items-center gap-1.5"
+                  className="px-3 py-1.5 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center gap-1.5"
                 >
                   <FilePlus2 className="w-3.5 h-3.5" /> Create Invoice from Project
                 </button>
               </div>
-              <p className="text-[11px] text-[#515B54] dark:text-[#B7C0CA]">
+              <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
                 Note: Project completion status and invoice payment status are tracked independently.
               </p>
               {detailInvoices.length === 0 ? (
-                <p className="text-xs text-[#515B54] dark:text-[#B7C0CA] py-3">
+                <p className="text-xs text-[#64748B] dark:text-[#94A3B8] py-3">
                   No invoices linked yet.
                 </p>
               ) : (
-                <div className="divide-y divide-[#C9D1CA] dark:divide-[#293440] border border-[#C9D1CA] dark:border-[#293440] rounded-md">
+                <div className="divide-y divide-[#E5EAF0] dark:divide-[#1F2A37] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl overflow-hidden">
                   {detailInvoices.map((inv) => (
                     <button
                       key={inv.id}
                       type="button"
                       onClick={() => onNavigate({ page: 'invoices', invoiceId: inv.id })}
-                      className="w-full px-3.5 py-2.5 flex items-center justify-between text-left hover:bg-[#F5F6F3] dark:hover:bg-[#17212C]"
+                      className="w-full px-3.5 py-2.5 flex items-center justify-between text-left hover:bg-[#F8FAFC] dark:hover:bg-[#16202C]"
                     >
                       <div>
-                        <p className="text-xs font-mono-num font-semibold">
+                        <p className="text-xs font-inter-num font-semibold text-[#2B82C9] dark:text-[#60A5FA]">
                           {inv.invoiceNumber}
                         </p>
-                        <p className="text-[11px] text-[#515B54] dark:text-[#B7C0CA]">
+                        <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
                           Due {inv.dueDate}
                         </p>
                       </div>
                       <div className="text-right space-y-1">
-                        <p className="text-xs font-mono-num font-semibold">
+                        <p className="text-xs font-inter-num font-semibold">
                           {formatMoney(inv.grandTotal, inv.currency)}
                         </p>
                         <StatusBadge status={getEffectiveInvoiceStatus(inv)} />
@@ -690,10 +668,10 @@ export const ProjectsView: React.FC<{
 
             {detailPayments.length > 0 && (
               <div className="space-y-2">
-                <h3 className="text-xs font-semibold text-[#515B54] dark:text-[#B7C0CA]">
+                <h3 className="text-xs font-semibold text-[#64748B] dark:text-[#94A3B8]">
                   PAYMENTS
                 </h3>
-                <div className="divide-y divide-[#C9D1CA] dark:divide-[#293440] border border-[#C9D1CA] dark:border-[#293440] rounded-md">
+                <div className="divide-y divide-[#E5EAF0] dark:divide-[#1F2A37] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl overflow-hidden">
                   {detailPayments.map((pay) => (
                     <div
                       key={pay.id}
@@ -702,7 +680,7 @@ export const ProjectsView: React.FC<{
                       <span>
                         {pay.paymentDate} · {pay.method}
                       </span>
-                      <span className="font-mono-num text-emerald-700 dark:text-emerald-400 font-semibold">
+                      <span className="font-inter-num text-[#1D8A4E] dark:text-emerald-400 font-semibold">
                         +{formatMoney(pay.amount, pay.currency)}
                       </span>
                     </div>
@@ -713,35 +691,37 @@ export const ProjectsView: React.FC<{
 
             {detailProject.notes && (
               <div className="space-y-1">
-                <h3 className="text-xs font-semibold text-[#515B54] dark:text-[#B7C0CA]">
+                <h3 className="text-xs font-semibold text-[#64748B] dark:text-[#94A3B8]">
                   NOTES
                 </h3>
-                <p className="text-xs text-[#515B54] dark:text-[#B7C0CA] whitespace-pre-line">
+                <p className="text-xs text-[#64748B] dark:text-[#94A3B8] whitespace-pre-line">
                   {detailProject.notes}
                 </p>
               </div>
             )}
           </div>
-        </div>
+          </div>
+        </ModalPortal>
       )}
 
       {/* Project Add/Edit Modal */}
       {modalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-xs p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="project-modal-title"
-        >
-          <form
-            onSubmit={handleSave}
-            className="w-full max-w-xl bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440] rounded-lg p-6 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto text-[#202722] dark:text-[#F3F5F7]"
+        <ModalPortal>
+          <div
+            className="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center bg-black/45 backdrop-blur-xs p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="project-modal-title"
           >
+            <form
+              onSubmit={handleSave}
+              className="my-auto w-full max-w-xl bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-6 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto text-[#111827] dark:text-[#F3F6FA]"
+            >
             <h2 id="project-modal-title" className="text-base font-semibold">
               {editingProject ? 'Edit Project' : 'Add Project'}
             </h2>
             {formError && (
-              <p className="text-xs text-rose-700 dark:text-rose-300 bg-rose-500/10 border border-rose-500/20 rounded-md p-2.5">
+              <p className="text-xs text-rose-700 dark:text-rose-300 bg-rose-500/10 border border-rose-500/20 rounded-lg p-2.5">
                 {formError}
               </p>
             )}
@@ -800,7 +780,7 @@ export const ProjectsView: React.FC<{
                   step="0.01"
                   value={amount}
                   onChange={(e) => setAmount(e.target.value)}
-                  className={`${inputCls} font-mono-num`}
+                  className={`${inputCls} font-inter-num`}
                 />
               </div>
               <div>
@@ -901,21 +881,22 @@ export const ProjectsView: React.FC<{
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
-                className="px-4 py-2 text-xs font-medium rounded-md border border-[#C9D1CA] dark:border-[#293440]"
+                className="px-4 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C]"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={saving}
-                className="px-4 py-2 text-xs font-medium rounded-md bg-[#5489AA] hover:bg-[#416F8D] text-white inline-flex items-center gap-1.5 disabled:opacity-60"
+                className="px-4 py-2 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center gap-1.5 disabled:opacity-60"
               >
                 {saving && <InlineSpinner />}
                 {saving ? 'Saving...' : editingProject ? 'Save Project' : 'Create Project'}
               </button>
             </div>
-          </form>
-        </div>
+            </form>
+          </div>
+        </ModalPortal>
       )}
 
       <ConfirmDialog

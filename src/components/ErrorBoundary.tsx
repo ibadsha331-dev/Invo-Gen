@@ -18,14 +18,14 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen bg-[#ECEFEC] dark:bg-[#080B0F] text-[#202722] dark:text-[#F3F5F7] flex items-center justify-center p-6">
-          <div className="max-w-lg w-full bg-white dark:bg-[#111821] border border-[#C9D1CA] dark:border-[#293440] rounded-lg p-6 space-y-4">
-            <h1 className="text-xl font-semibold text-[#202722] dark:text-[#F3F5F7]">Something went wrong</h1>
-            <p className="text-sm text-[#515B54] dark:text-[#B7C0CA] break-words">{this.state.errorMessage}</p>
+        <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0A0F16] text-[#111827] dark:text-[#F3F6FA] flex items-center justify-center p-6">
+          <div className="max-w-lg w-full bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-6 space-y-4">
+            <h1 className="text-xl font-semibold text-[#111827] dark:text-[#F3F6FA]">Something went wrong</h1>
+            <p className="text-sm text-[#64748B] dark:text-[#94A3B8] break-words">{this.state.errorMessage}</p>
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="px-4 py-2 text-sm font-medium bg-[#5489AA] hover:bg-[#416F8D] text-white rounded-md transition-colors"
+              className="px-4 py-2 text-sm font-medium bg-[#2B82C9] hover:bg-[#1E6BA8] text-white rounded-lg transition-colors"
             >
               Reload Application
             </button>

@@ -15,10 +15,17 @@ const RootRouter: React.FC = () => {
 
   if (!authReady) {
     return (
-      <div className="min-h-screen bg-[#ECEFEC] dark:bg-[#080B0F] text-[#202722] dark:text-[#F3F5F7] flex items-center justify-center">
-        <div className="text-center space-y-1.5">
-          <div className="text-base font-semibold tracking-tight">INVO GEN</div>
-          <p className="text-xs text-[#515B54] dark:text-[#B7C0CA]">Loading workspace...</p>
+      <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0A0F16] text-[#111827] dark:text-[#F3F6FA] flex items-center justify-center">
+        <div className="text-center space-y-2">
+          <div className="inline-flex items-center justify-center gap-2 text-base font-semibold tracking-tight">
+            <img
+              src="/assets/aistudio/paper-note_a248144a.png"
+              alt="INVO GEN logo"
+              className="w-5 h-5 object-contain shrink-0 dark:invert"
+            />
+            <span>INVO GEN</span>
+          </div>
+          <p className="text-xs text-[#64748B] dark:text-[#94A3B8]">Loading workspace...</p>
         </div>
       </div>
     );
