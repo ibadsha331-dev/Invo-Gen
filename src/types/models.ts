@@ -27,17 +27,6 @@ export type InvoiceStatus =
   | 'Overdue'
   | 'Cancelled';
 
-export type ProjectStatus =
-  | 'Not Started'
-  | 'In Progress'
-  | 'Completed'
-  | 'Sent'
-  | 'Paid'
-  | 'Pending'
-  | 'Ghosted'
-  | 'On Hold'
-  | 'Cancelled';
-
 export type PaymentMethod =
   | 'Bank Transfer'
   | 'UPI'
@@ -127,26 +116,6 @@ export interface Client {
   updatedAt?: string;
 }
 
-export interface Project {
-  id: string;
-  ownerId: string;
-  clientId: string;
-  clientName?: string;
-  name: string;
-  description?: string;
-  category?: string;
-  amount: number;
-  currency: CurrencyCode;
-  status: ProjectStatus;
-  startDate?: string;
-  deadline?: string;
-  deliveryDate?: string;
-  paymentTerms?: string;
-  notes?: string;
-  createdAt?: string;
-  updatedAt?: string;
-}
-
 export interface BusinessSnapshot {
   businessName: string;
   logoDataUrl?: string;
@@ -189,7 +158,6 @@ export interface Invoice {
   id: string;
   ownerId: string;
   clientId: string;
-  projectId?: string;
   invoiceNumber: string;
   templateId: InvoiceTemplateId;
   accentColor?: string;
@@ -276,7 +244,7 @@ export interface ActivityLog {
   id: string;
   ownerId: string;
   action: string;
-  entityType: 'client' | 'project' | 'invoice' | 'payment' | 'transaction' | 'settings';
+  entityType: 'client' | 'invoice' | 'payment' | 'transaction' | 'settings';
   entityId: string;
   entityLabel?: string;
   summary: string;

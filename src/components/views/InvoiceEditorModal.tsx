@@ -49,7 +49,6 @@ import type {
   InvoiceItem,
   InvoiceStatus,
   InvoiceTemplateId,
-  Project,
   TaxMode,
   UpiSnapshot,
 } from '../../types/models';
@@ -58,7 +57,6 @@ interface Props {
   open: boolean;
   editingInvoice?: Invoice | null;
   prefillClientId?: string;
-  prefillProject?: Project | null;
   onClose: () => void;
   onSaved?: (inv: Invoice) => void;
 }
@@ -67,7 +65,6 @@ export const InvoiceEditorModal: React.FC<Props> = ({
   open,
   editingInvoice,
   prefillClientId,
-  prefillProject,
   onClose,
   onSaved,
 }) => {
@@ -75,7 +72,6 @@ export const InvoiceEditorModal: React.FC<Props> = ({
     businessProfile,
     settings,
     clients,
-    projects,
     saveClient,
     saveInvoice,
     updateSettings,
@@ -85,12 +81,11 @@ export const InvoiceEditorModal: React.FC<Props> = ({
   const initialClient = useMemo(() => {
     const cid =
       editingInvoice?.clientId ||
-      prefillProject?.clientId ||
       prefillClientId ||
       clients[0]?.id ||
       '';
     return clients.find((c) => c.id === cid);
-  }, [editingInvoice, prefillProject, prefillClientId, clients]);
+  }, [editingInvoice, prefillClientId, clients]);
 
   const [invoiceNumber, setInvoiceNumber] = useState(
     () =>
@@ -130,7 +125,6 @@ export const InvoiceEditorModal: React.FC<Props> = ({
   const [savingTheme, setSavingTheme] = useState(false);
   const [status] = useState<InvoiceStatus>(editingInvoice?.status || 'Draft');
   const [clientId, setClientId] = useState(initialClient?.id || '');
-  const [projectId, setProjectId] = useState(editingInvoice?.projectId || prefillProject?.id || '');
   const [issueDate, setIssueDate] = useState(
     editingInvoice?.issueDate || new Date().toISOString().slice(0, 10)
   );
@@ -138,10 +132,10 @@ export const InvoiceEditorModal: React.FC<Props> = ({
     editingInvoice?.dueDate || new Date(Date.now() + 15 * 86400000).toISOString().slice(0, 10)
   );
   const [currency, setCurrency] = useState<CurrencyCode>(
-    editingInvoice?.currency || prefillProject?.currency || settings.defaultCurrency
+    editingInvoice?.currency || settings.defaultCurrency
   );
   const [paymentTerms, setPaymentTerms] = useState(
-    editingInvoice?.paymentTerms || prefillProject?.paymentTerms || settings.defaultPaymentTerms
+    editingInvoice?.paymentTerms || settings.defaultPaymentTerms
   );
   const [referenceNumber, setReferenceNumber] = useState(editingInvoice?.referenceNumber || '');
 
@@ -229,24 +223,6 @@ export const InvoiceEditorModal: React.FC<Props> = ({
     if (editingInvoice?.items && editingInvoice.items.length > 0) {
       return editingInvoice.items.map((it) => ({ ...it }));
     }
-    if (prefillProject) {
-      return [
-        {
-          id: generateId('item'),
-          sortOrder: 0,
-          description:
-            prefillProject.name +
-            (prefillProject.description ? ` — ${prefillProject.description}` : ''),
-          quantity: 1,
-          unit: 'Project',
-          unitPrice: prefillProject.amount,
-          discountType: 'fixed',
-          discountValue: 0,
-          taxRate: settings.defaultTaxRate,
-          lineTotal: prefillProject.amount,
-        },
-      ];
-    }
     return [
       {
         id: generateId('item'),
@@ -279,7 +255,6 @@ export const InvoiceEditorModal: React.FC<Props> = ({
     selectableClients.find((c) => c.id === clientId) ||
     clients.find((c) => c.id === clientId) ||
     (justCreatedClient?.id === clientId ? justCreatedClient : undefined);
-  const clientProjects = projects.filter((p) => p.clientId === clientId);
 
   const effectiveTaxRate = taxEnabled ? Number(invoiceTaxRate) || 0 : 0;
 
@@ -349,7 +324,6 @@ export const InvoiceEditorModal: React.FC<Props> = ({
       id: editingInvoice?.id || 'preview',
       ownerId: 'preview',
       clientId: clientId || 'preview_client',
-      projectId: projectId || undefined,
       invoiceNumber: invoiceNumber || 'INV-0001',
       templateId,
       accentColor: colorTheme.primary,
@@ -422,7 +396,6 @@ export const InvoiceEditorModal: React.FC<Props> = ({
   }, [
     editingInvoice,
     clientId,
-    projectId,
     invoiceNumber,
     templateId,
     colorTheme,
@@ -534,7 +507,6 @@ export const InvoiceEditorModal: React.FC<Props> = ({
 
   const handleSelectClient = (nextId: string) => {
     setClientId(nextId);
-    setProjectId('');
     const found = clients.find((c) => c.id === nextId);
     setClientAddressOverride(found?.billingAddress || '');
   };
@@ -557,7 +529,6 @@ export const InvoiceEditorModal: React.FC<Props> = ({
       });
       setJustCreatedClient(created);
       setClientId(created.id);
-      setProjectId('');
       setClientAddressOverride(created.billingAddress || '');
       setNewClientName('');
       setNewClientCompany('');
@@ -884,7 +855,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                 />
               </div>
 
-              <div>
+              <div className="sm:col-span-2">
                 <label htmlFor="inv-number" className={labelCls}>
                   Invoice number *
                 </label>
@@ -894,24 +865,6 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                   onChange={(e) => setInvoiceNumber(e.target.value)}
                   className={`${inputCls} font-inter-num`}
                 />
-              </div>
-              <div>
-                <label htmlFor="inv-project" className={labelCls}>
-                  Linked project
-                </label>
-                <select
-                  id="inv-project"
-                  value={projectId}
-                  onChange={(e) => setProjectId(e.target.value)}
-                  className={inputCls}
-                >
-                  <option value="">None</option>
-                  {clientProjects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
               </div>
 
               <div>

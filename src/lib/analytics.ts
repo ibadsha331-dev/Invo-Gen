@@ -4,7 +4,6 @@ import type {
   CurrencyCode,
   Invoice,
   Payment,
-  Project,
   Transaction,
 } from '../types/models';
 
@@ -31,13 +30,8 @@ export interface DashboardMetrics {
   overdueInvoices: number;
   draftInvoices: number;
   cancelledInvoices: number;
-  activeProjects: number;
-  completedProjects: number;
-  pendingProjects: number;
-  ghostedProjects: number;
   totalClients: number;
   activeClients: number;
-  projectCompletionRate: number;
 }
 
 export interface TimeSeriesPoint {
@@ -120,7 +114,6 @@ export function computeDashboardMetrics(params: {
   invoices: Invoice[];
   payments: Payment[];
   transactions: Transaction[];
-  projects: Project[];
   clients: Client[];
   primaryCurrency: CurrencyCode;
   dateRange?: { start: string; end: string } | null;
@@ -130,7 +123,6 @@ export function computeDashboardMetrics(params: {
     invoices,
     payments,
     transactions,
-    projects,
     clients,
     primaryCurrency,
     dateRange = null,
@@ -222,16 +214,6 @@ export function computeDashboardMetrics(params: {
     bucket.netCollected = roundCurrency(bucket.totalReceived - bucket.refundsTotal, bucket.currency);
   }
 
-  const activeProjects = projects.filter(
-    (p) => p.status === 'In Progress' || p.status === 'Not Started' || p.status === 'Pending' || p.status === 'Sent'
-  ).length;
-  const completedProjects = projects.filter((p) => p.status === 'Completed' || p.status === 'Paid').length;
-  const pendingProjects = projects.filter((p) => p.status === 'Pending' || p.status === 'On Hold').length;
-  const ghostedProjects = projects.filter((p) => p.status === 'Ghosted').length;
-  const nonCancelledProjects = projects.filter((p) => p.status !== 'Cancelled').length;
-  const projectCompletionRate =
-    nonCancelledProjects > 0 ? Math.round((completedProjects / nonCancelledProjects) * 100) : 0;
-
   const currencyBreakdown = Array.from(currencyMap.values()).filter(
     (c) =>
       c.currency === primaryCurrency ||
@@ -252,13 +234,8 @@ export function computeDashboardMetrics(params: {
     overdueInvoices,
     draftInvoices,
     cancelledInvoices,
-    activeProjects,
-    completedProjects,
-    pendingProjects,
-    ghostedProjects,
     totalClients: clients.length,
     activeClients: clients.filter((c) => !c.archived).length,
-    projectCompletionRate,
   };
 }
 
@@ -318,12 +295,10 @@ export function computeRevenueTimeSeries(params: {
 export function computeClientFinancialSummary(
   clientId: string,
   invoices: Invoice[],
-  projects: Project[],
   primaryCurrency: CurrencyCode
 ) {
   const clientInvoices = invoices.filter((i) => i.clientId === clientId && i.status !== 'Cancelled');
   const activeInvoices = clientInvoices.filter((i) => i.status !== 'Draft');
-  const clientProjects = projects.filter((p) => p.clientId === clientId);
 
   const byCurrency = new Map<CurrencyCode, { billed: number; received: number; outstanding: number }>();
   for (const inv of activeInvoices) {
@@ -338,7 +313,6 @@ export function computeClientFinancialSummary(
 
   return {
     invoiceCount: clientInvoices.length,
-    projectCount: clientProjects.length,
     byCurrency: Array.from(byCurrency.entries()).map(([currency, vals]) => ({ currency, ...vals })),
     primary,
   };

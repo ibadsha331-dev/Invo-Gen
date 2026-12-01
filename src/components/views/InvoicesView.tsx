@@ -34,7 +34,6 @@ import type {
   InvoiceStatus,
   InvoiceTemplateId,
   PaymentMethod,
-  Project,
 } from '../../types/models';
 
 const INVOICE_STATUSES: InvoiceStatus[] = [
@@ -61,13 +60,11 @@ export const InvoicesView: React.FC<{
   initialInvoiceId?: string;
   initialOpenNew?: boolean;
   prefillClientId?: string;
-  prefillProject?: Project | null;
   onClearPrefills?: () => void;
 }> = ({
   initialInvoiceId,
   initialOpenNew,
   prefillClientId,
-  prefillProject,
   onClearPrefills,
 }) => {
   const {
@@ -98,7 +95,7 @@ export const InvoicesView: React.FC<{
   const pageSize = 8;
 
   const [editorOpen, setEditorOpen] = useState(
-    Boolean(initialOpenNew || prefillProject || prefillClientId)
+    Boolean(initialOpenNew || prefillClientId)
   );
   const [editingInvoice, setEditingInvoice] = useState<Invoice | null>(null);
   const [viewingInvoiceId, setViewingInvoiceId] = useState<string | null>(
@@ -106,11 +103,11 @@ export const InvoicesView: React.FC<{
   );
 
   useEffect(() => {
-    if (initialOpenNew || prefillProject || prefillClientId) {
+    if (initialOpenNew || prefillClientId) {
       setEditingInvoice(null);
       setEditorOpen(true);
     }
-  }, [initialOpenNew, prefillProject, prefillClientId]);
+  }, [initialOpenNew, prefillClientId]);
 
   useEffect(() => {
     if (initialInvoiceId) {
@@ -787,7 +784,6 @@ export const InvoicesView: React.FC<{
           open={editorOpen}
           editingInvoice={editingInvoice}
           prefillClientId={prefillClientId}
-          prefillProject={prefillProject}
           onClose={() => {
             setEditorOpen(false);
             setEditingInvoice(null);

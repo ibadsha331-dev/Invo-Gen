@@ -6,7 +6,6 @@ import type {
   Invoice,
   NotificationItem,
   Payment,
-  Project,
   Transaction,
 } from '../types/models';
 import { INVOICE_THEME_PRESETS } from './invoiceColors';
@@ -15,7 +14,6 @@ export interface WorkspaceDataset {
   businessProfile: BusinessProfile;
   settings: ApplicationSettings;
   clients: Client[];
-  projects: Project[];
   invoices: Invoice[];
   payments: Payment[];
   transactions: Transaction[];
@@ -121,98 +119,11 @@ export function createSeedWorkspace(ownerId = 'sandbox_user'): WorkspaceDataset 
     },
   ];
 
-  const projects: Project[] = [
-    {
-      id: 'prj_aurum_ds',
-      ownerId,
-      clientId: 'cli_aurum',
-      clientName: 'Aurum Fintech Pvt. Ltd.',
-      name: 'Wealth Portal Design System',
-      description: 'Tokenized component kit and interactive portfolio prototypes.',
-      category: 'Design System',
-      amount: 145000,
-      currency: 'INR',
-      status: 'Paid',
-      startDate: '2026-09-12',
-      deadline: '2026-10-15',
-      deliveryDate: '2026-10-14',
-      paymentTerms: 'Net 15',
-      notes: 'Delivered master Figma library and component tokens.',
-    },
-    {
-      id: 'prj_verve_app',
-      ownerId,
-      clientId: 'cli_verve',
-      clientName: 'Verve Commerce Labs',
-      name: 'Checkout Experience Redesign',
-      description: 'Streamlined mobile checkout UX and interactive Figma flows.',
-      category: 'Product Design',
-      amount: 95000,
-      currency: 'INR',
-      status: 'Completed',
-      startDate: '2026-10-20',
-      deadline: '2026-11-22',
-      deliveryDate: '2026-11-20',
-      paymentTerms: 'Net 15',
-      notes: 'Final screens handed off; balance milestone pending.',
-    },
-    {
-      id: 'prj_aurum_web',
-      ownerId,
-      clientId: 'cli_aurum',
-      clientName: 'Aurum Fintech Pvt. Ltd.',
-      name: 'Q4 Investor Microsite',
-      description: 'Clean responsive report microsite and interactive data views.',
-      category: 'Web Design',
-      amount: 65000,
-      currency: 'INR',
-      status: 'Sent',
-      startDate: '2026-10-15',
-      deadline: '2026-11-10',
-      deliveryDate: '2026-11-09',
-      paymentTerms: 'Net 15',
-      notes: 'Invoice overdue — send reminder to Rohan.',
-    },
-    {
-      id: 'prj_ns_launch',
-      ownerId,
-      clientId: 'cli_northstar',
-      clientName: 'Northstar Robotics Inc.',
-      name: 'Autonomous Fleet UI Kit',
-      description: 'Operator telemetry dashboard templates and motion specs.',
-      category: 'UI/UX',
-      amount: 3400,
-      currency: 'USD',
-      status: 'In Progress',
-      startDate: '2026-11-08',
-      deadline: '2026-12-18',
-      paymentTerms: 'Net 15',
-      notes: 'Sprint 2 in progress.',
-    },
-    {
-      id: 'prj_solstice_ed',
-      ownerId,
-      clientId: 'cli_solstice',
-      clientName: 'Atelier Solstice',
-      name: 'Winter Lookbook Direction',
-      description: 'Minimal editorial layout and typographic system.',
-      category: 'Art Direction',
-      amount: 2400,
-      currency: 'EUR',
-      status: 'Pending',
-      startDate: '2026-11-20',
-      deadline: '2026-12-26',
-      paymentTerms: 'Net 30',
-      notes: 'Awaiting final photography selection.',
-    },
-  ];
-
   const invoices: Invoice[] = [
     {
       id: 'inv_1001',
       ownerId,
       clientId: 'cli_aurum',
-      projectId: 'prj_aurum_ds',
       invoiceNumber: 'INV-1001',
       templateId: 'bold-statement',
       accentColor: '#1E3A5F',
@@ -285,7 +196,6 @@ export function createSeedWorkspace(ownerId = 'sandbox_user'): WorkspaceDataset 
       id: 'inv_1002',
       ownerId,
       clientId: 'cli_verve',
-      projectId: 'prj_verve_app',
       invoiceNumber: 'INV-1002',
       templateId: 'modern-card',
       accentColor: '#5489AA',
@@ -358,7 +268,6 @@ export function createSeedWorkspace(ownerId = 'sandbox_user'): WorkspaceDataset 
       id: 'inv_1003',
       ownerId,
       clientId: 'cli_aurum',
-      projectId: 'prj_aurum_web',
       invoiceNumber: 'INV-1003',
       templateId: 'creative-agency',
       accentColor: '#1E4D3B',
@@ -417,7 +326,6 @@ export function createSeedWorkspace(ownerId = 'sandbox_user'): WorkspaceDataset 
       id: 'inv_1004',
       ownerId,
       clientId: 'cli_northstar',
-      projectId: 'prj_ns_launch',
       invoiceNumber: 'INV-1004',
       templateId: 'minimal-editorial',
       accentColor: '#181B1A',
@@ -625,23 +533,12 @@ export function createSeedWorkspace(ownerId = 'sandbox_user'): WorkspaceDataset 
       summary: 'Recorded ₹45,000.00 UPI payment for INV-1002 from Verve Commerce Labs.',
       createdAt: '2026-11-20T16:40:00.000Z',
     },
-    {
-      id: 'act_3',
-      ownerId,
-      action: 'PROJECT_COMPLETED',
-      entityType: 'project',
-      entityId: 'prj_verve_app',
-      entityLabel: 'Checkout Experience Redesign',
-      summary: 'Marked Checkout Experience Redesign as Completed.',
-      createdAt: '2026-11-20T14:10:00.000Z',
-    },
   ];
 
   return {
     businessProfile,
     settings,
     clients,
-    projects,
     invoices,
     payments,
     transactions,

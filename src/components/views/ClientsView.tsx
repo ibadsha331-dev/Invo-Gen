@@ -5,7 +5,6 @@ import {
   Download,
   Edit3,
   FilePlus2,
-  FolderPlus,
   Mail,
   MapPin,
   Phone,
@@ -31,19 +30,16 @@ export const ClientsView: React.FC<{
   onClearOpenNew?: () => void;
   onNavigate: (target: WorkspaceNavTarget) => void;
   onQuickCreateInvoiceForClient?: (clientId: string) => void;
-  onQuickCreateProjectForClient?: (clientId: string) => void;
 }> = ({
   initialClientId,
   initialOpenNew,
   onClearOpenNew,
   onNavigate,
   onQuickCreateInvoiceForClient,
-  onQuickCreateProjectForClient,
 }) => {
   const {
     clients,
     invoices,
-    projects,
     payments,
     settings,
     saveClient,
@@ -150,27 +146,21 @@ export const ClientsView: React.FC<{
           (c.email || '').toLowerCase().includes(q)
         );
       })
-      .map((c) => {
-        const completedProjects = projects.filter(
-          (p) => p.clientId === c.id && (p.status === 'Completed' || p.status === 'Paid')
-        ).length;
-        return {
-          client: c,
-          completedProjects,
-          summary: computeClientFinancialSummary(c.id, invoices, projects, settings.defaultCurrency),
-        };
-      })
+      .map((c) => ({
+        client: c,
+        summary: computeClientFinancialSummary(c.id, invoices, settings.defaultCurrency),
+      }))
       .sort((a, b) => {
         if (sortBy === 'billed') return b.summary.primary.billed - a.summary.primary.billed;
         if (sortBy === 'outstanding')
           return b.summary.primary.outstanding - a.summary.primary.outstanding;
         return (a.client.company || a.client.name).localeCompare(b.client.company || b.client.name);
       });
-  }, [clients, showArchived, search, sortBy, invoices, projects, settings.defaultCurrency]);
+  }, [clients, showArchived, search, sortBy, invoices, settings.defaultCurrency]);
 
   const handleExportCsv = () => {
     const csv = buildCsv(
-      ['Name', 'Company', 'Email', 'Phone', 'Country', 'Tax ID', 'Projects', 'Invoices', 'Status'],
+      ['Name', 'Company', 'Email', 'Phone', 'Country', 'Tax ID', 'Invoices', 'Status'],
       enrichedClients.map(({ client, summary }) => [
         client.name,
         client.company || '',
@@ -178,7 +168,6 @@ export const ClientsView: React.FC<{
         client.phone || '',
         client.country || '',
         client.taxNumber || '',
-        summary.projectCount,
         summary.invoiceCount,
         client.archived ? 'Archived' : 'Active',
       ])
@@ -198,11 +187,9 @@ export const ClientsView: React.FC<{
     const summary = computeClientFinancialSummary(
       profileClient.id,
       invoices,
-      projects,
       settings.defaultCurrency
     );
     const clientInvoices = invoices.filter((i) => i.clientId === profileClient.id);
-    const clientProjects = projects.filter((p) => p.clientId === profileClient.id);
     const clientPayments = payments.filter((p) => p.clientId === profileClient.id);
 
     return (
@@ -223,17 +210,6 @@ export const ClientsView: React.FC<{
               className="px-3.5 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923] hover:bg-[#F2F5F8] dark:hover:bg-[#16202C] inline-flex items-center gap-1.5"
             >
               <Edit3 className="w-3.5 h-3.5" /> Edit Client
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                onQuickCreateProjectForClient
-                  ? onQuickCreateProjectForClient(profileClient.id)
-                  : onNavigate({ page: 'projects' })
-              }
-              className="px-3.5 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923] hover:bg-[#F2F5F8] dark:hover:bg-[#16202C] inline-flex items-center gap-1.5"
-            >
-              <FolderPlus className="w-3.5 h-3.5 text-[#2B82C9] dark:text-[#6FB7EE]" /> Create Project
             </button>
             <button
               type="button"
@@ -338,7 +314,7 @@ export const ClientsView: React.FC<{
           </div>
         </div>
 
-        {/* Client Invoices, Projects, Payments */}
+        {/* Client Invoices & Payments */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div className={`${cardCls} p-5 space-y-3`}>
             <h3 className="text-sm font-semibold text-[#111827] dark:text-[#F3F6FA]">
@@ -375,39 +351,27 @@ export const ClientsView: React.FC<{
 
           <div className={`${cardCls} p-5 space-y-3`}>
             <h3 className="text-sm font-semibold text-[#111827] dark:text-[#F3F6FA]">
-              Projects ({clientProjects.length}) & Payments ({clientPayments.length})
+              Payments ({clientPayments.length})
             </h3>
-            <div className="divide-y divide-[#E5EAF0] dark:divide-[#1F2A37]">
-              {clientProjects.map((prj) => (
-                <div key={prj.id} className="py-2.5 flex items-center justify-between gap-2">
-                  <div>
-                    <p className="text-xs font-semibold">{prj.name}</p>
-                    <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
-                      {prj.category || 'Project'}
+            {clientPayments.length === 0 ? (
+              <p className="text-xs text-[#475569] dark:text-[#CBD5E1]">No payments recorded yet.</p>
+            ) : (
+              <div className="divide-y divide-[#E5EAF0] dark:divide-[#1F2A37]">
+                {clientPayments.map((pay) => (
+                  <div key={pay.id} className="py-2.5 flex items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-medium">Payment · {pay.invoiceNumber}</p>
+                      <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
+                        {pay.paymentDate} · {pay.method}
+                      </p>
+                    </div>
+                    <p className="text-xs font-inter-num text-[#1D8A4E] dark:text-emerald-400 font-semibold">
+                      +{formatMoney(pay.amount, pay.currency)}
                     </p>
                   </div>
-                  <div className="text-right space-y-1">
-                    <p className="text-xs font-inter-num">
-                      {formatMoney(prj.amount, prj.currency)}
-                    </p>
-                    <StatusBadge status={prj.status} />
-                  </div>
-                </div>
-              ))}
-              {clientPayments.map((pay) => (
-                <div key={pay.id} className="py-2.5 flex items-center justify-between gap-2">
-                  <div>
-                    <p className="text-xs font-medium">Payment · {pay.invoiceNumber}</p>
-                    <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
-                      {pay.paymentDate} · {pay.method}
-                    </p>
-                  </div>
-                  <p className="text-xs font-inter-num text-[#1D8A4E] dark:text-emerald-400 font-semibold">
-                    +{formatMoney(pay.amount, pay.currency)}
-                  </p>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -485,7 +449,7 @@ export const ClientsView: React.FC<{
       {enrichedClients.length === 0 ? (
         <EmptyState
           title="No clients match your filter"
-          description="Add a new client contact to start tracking projects, invoices, and payments."
+          description="Add a new client contact to start tracking invoices and payments."
           actionLabel="Add Client"
           onAction={() => openModal()}
           icon={<Users className="w-8 h-8" />}
@@ -497,7 +461,7 @@ export const ClientsView: React.FC<{
               <thead>
                 <tr className="border-b border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F4F7FA] dark:bg-[#16202C] text-xs font-medium text-[#64748B] dark:text-[#94A3B8]">
                   <th className="py-3 px-4 font-medium">Client</th>
-                  <th className="py-3 px-4 font-medium">Projects</th>
+                  <th className="py-3 px-4 font-medium">Invoices</th>
                   <th className="py-3 px-4 text-right font-medium">Billed</th>
                   <th className="py-3 px-4 text-right font-medium">Paid</th>
                   <th className="py-3 px-4 text-right font-medium">Outstanding</th>
@@ -505,7 +469,7 @@ export const ClientsView: React.FC<{
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E5EAF0] dark:divide-[#1F2A37]">
-                {enrichedClients.map(({ client, completedProjects, summary }) => (
+                {enrichedClients.map(({ client, summary }) => (
                   <tr
                     key={client.id}
                     className="hover:bg-[#F8FAFC] dark:hover:bg-[#16202C]/60 transition-colors"
@@ -528,7 +492,7 @@ export const ClientsView: React.FC<{
                       </button>
                     </td>
                     <td className="py-3.5 px-4 font-inter-num text-[13px] text-[#475569] dark:text-[#CBD5E1]">
-                      {summary.projectCount} ({completedProjects} completed)
+                      {summary.invoiceCount}
                     </td>
                     <td className="py-3.5 px-4 text-right font-inter-num text-[13px] font-semibold text-[#111827] dark:text-[#F3F6FA]">
                       {formatMoney(summary.primary.billed, settings.defaultCurrency)}
@@ -720,7 +684,7 @@ export const ClientsView: React.FC<{
       <ConfirmDialog
         open={Boolean(confirmDeleteId)}
         title="Delete client?"
-        description="Clients with linked invoices, projects, or payments cannot be deleted to preserve financial integrity. Clients with no records will be permanently removed."
+        description="Clients with linked invoices or payments cannot be deleted to preserve financial integrity. Clients with no records will be permanently removed."
         confirmLabel="Delete Client"
         destructive
         onCancel={() => setConfirmDeleteId(null)}

@@ -2,14 +2,14 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react';
 import type { ToastMessage } from '../../context/AppDataContext';
-import type { InvoiceStatus, ProjectStatus } from '../../types/models';
+import type { InvoiceStatus } from '../../types/models';
 
 export const ModalPortal: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   if (typeof document === 'undefined') return <>{children}</>;
   return createPortal(children, document.body);
 };
 
-export const StatusBadge: React.FC<{ status: InvoiceStatus | ProjectStatus | 'Received'; size?: 'sm' | 'md' }> = ({
+export const StatusBadge: React.FC<{ status: InvoiceStatus | 'Received'; size?: 'sm' | 'md' }> = ({
   status,
   size = 'sm',
 }) => {

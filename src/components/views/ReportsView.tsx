@@ -14,7 +14,7 @@ import { InlineSpinner, SubtleProgressBar } from '../ui/MotionPrimitives';
 import type { CurrencyCode } from '../../types/models';
 
 export const ReportsView: React.FC = () => {
-  const { businessProfile, invoices, payments, transactions, projects, clients, settings } = useAppData();
+  const { businessProfile, invoices, payments, transactions, clients, settings } = useAppData();
 
   const [selectedCurrency, setSelectedCurrency] = useState<CurrencyCode>(settings.defaultCurrency);
   const [granularity, setGranularity] = useState<'weekly' | 'monthly' | 'yearly'>('monthly');
@@ -35,12 +35,11 @@ export const ReportsView: React.FC = () => {
         invoices,
         payments,
         transactions,
-        projects,
         clients,
         primaryCurrency: selectedCurrency,
         dateRange,
       }),
-    [invoices, payments, transactions, projects, clients, selectedCurrency, dateRange]
+    [invoices, payments, transactions, clients, selectedCurrency, dateRange]
   );
 
   const availableCurrencies = useMemo(() => {
@@ -130,13 +129,6 @@ export const ReportsView: React.FC = () => {
             unpaid: metrics.unpaidInvoices,
             overdue: metrics.overdueInvoices,
             cancelled: metrics.cancelledInvoices,
-          },
-          projectStats: {
-            active: metrics.activeProjects,
-            completed: metrics.completedProjects,
-            pending: metrics.pendingProjects,
-            ghosted: metrics.ghostedProjects,
-            completionRate: metrics.projectCompletionRate,
           },
         })
       );
@@ -454,7 +446,7 @@ export const ReportsView: React.FC = () => {
         </div>
       </div>
 
-      {/* Invoice & Project Reports */}
+      {/* Invoice & Collection Reports */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-5 space-y-4">
           <h2 className="text-[15px] font-semibold text-[#111827] dark:text-[#F3F6FA]">
@@ -483,16 +475,16 @@ export const ReportsView: React.FC = () => {
 
         <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-5 space-y-4">
           <h2 className="text-[15px] font-semibold text-[#111827] dark:text-[#F3F6FA]">
-            Project pipeline breakdown
+            Client & collection summary
           </h2>
           <div className="grid grid-cols-2 gap-2.5 text-xs">
             {[
-              ['Active Projects', metrics.activeProjects],
-              ['Completed Projects', metrics.completedProjects],
-              ['Pending / On Hold', metrics.pendingProjects],
-              ['Ghosted Projects', metrics.ghostedProjects],
               ['Total Clients', metrics.totalClients],
-              ['Completion Rate', `${metrics.projectCompletionRate}%`],
+              ['Active Clients', clients.filter((c) => !c.archived).length],
+              ['Open Invoices', openInvoicesCount],
+              ['Paid Invoices', metrics.paidInvoices],
+              ['Currencies Tracked', metrics.currencyBreakdown.length],
+              ['Collection Rate', `${collectedPct}%`],
             ].map(([label, val]) => (
               <div
                 key={String(label)}

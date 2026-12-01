@@ -7,7 +7,6 @@ import {
   ChevronRight,
   CreditCard,
   FileText,
-  Folder,
   LayoutGrid,
   LogOut,
   Menu,
@@ -27,17 +26,15 @@ import { ClientsView } from './views/ClientsView';
 import { DashboardView, type WorkspaceNavTarget } from './views/DashboardView';
 import { InvoicesView } from './views/InvoicesView';
 import { PaymentsView } from './views/PaymentsView';
-import { ProjectsView } from './views/ProjectsView';
 import { ReportsView } from './views/ReportsView';
 import { SettingsView } from './views/SettingsView';
 import { TransactionsView } from './views/TransactionsView';
-import type { CurrencyCode, Project } from '../types/models';
+import type { CurrencyCode } from '../types/models';
 
 type PageId =
   | 'dashboard'
   | 'invoices'
   | 'clients'
-  | 'projects'
   | 'payments'
   | 'transactions'
   | 'reports'
@@ -47,7 +44,6 @@ const NAV_ITEMS: { id: PageId; label: string; icon: React.ComponentType<{ classN
   { id: 'dashboard', label: 'Overview', icon: LayoutGrid },
   { id: 'invoices', label: 'Invoices', icon: FileText },
   { id: 'clients', label: 'Clients', icon: Users },
-  { id: 'projects', label: 'Projects', icon: Folder },
   { id: 'payments', label: 'Payments', icon: CreditCard },
   { id: 'transactions', label: 'Transactions', icon: ArrowLeftRight },
   { id: 'reports', label: 'Reports', icon: BarChart3 },
@@ -64,7 +60,6 @@ export const WorkspaceShell: React.FC = () => {
     activeUserPhoto,
     settings,
     clients,
-    projects,
     invoices,
     notifications,
     markNotificationRead,
@@ -99,11 +94,8 @@ export const WorkspaceShell: React.FC = () => {
   const [selectedInvoiceId, setSelectedInvoiceId] = useState<string | undefined>();
   const [openNewInvoice, setOpenNewInvoice] = useState(false);
   const [prefillClientId, setPrefillClientId] = useState<string | undefined>();
-  const [prefillProject, setPrefillProject] = useState<Project | null>(null);
   const [selectedClientId, setSelectedClientId] = useState<string | undefined>();
   const [openNewClient, setOpenNewClient] = useState(false);
-  const [selectedProjectId, setSelectedProjectId] = useState<string | undefined>();
-  const [openNewProject, setOpenNewProject] = useState(false);
   const [openNewPayment, setOpenNewPayment] = useState(false);
 
   // Utility menus
@@ -122,8 +114,6 @@ export const WorkspaceShell: React.FC = () => {
     setOpenNewInvoice(target.page === 'invoices' && target.action === 'new');
     setSelectedClientId(target.page === 'clients' ? target.clientId : undefined);
     setOpenNewClient(target.page === 'clients' && target.action === 'new');
-    setSelectedProjectId(target.page === 'projects' ? target.projectId : undefined);
-    setOpenNewProject(target.page === 'projects' && target.action === 'new');
     setOpenNewPayment(target.page === 'payments' && target.action === 'new');
   };
 
@@ -166,23 +156,8 @@ export const WorkspaceShell: React.FC = () => {
         })
       );
 
-    projects
-      .filter((p) => p.name.toLowerCase().includes(q))
-      .slice(0, 4)
-      .forEach((p) =>
-        out.push({
-          type: 'Project',
-          label: p.name,
-          sub: `${p.clientName || 'Client'} · ${p.status}`,
-          onSelect: () => {
-            navigate({ page: 'projects', projectId: p.id });
-            setGlobalSearch('');
-          },
-        })
-      );
-
     return out;
-  }, [globalSearch, invoices, clients, projects]);
+  }, [globalSearch, invoices, clients]);
 
   const initials =
     activeUserName
@@ -480,11 +455,9 @@ export const WorkspaceShell: React.FC = () => {
                   initialInvoiceId={selectedInvoiceId}
                   initialOpenNew={openNewInvoice}
                   prefillClientId={prefillClientId}
-                  prefillProject={prefillProject}
                   onClearPrefills={() => {
                     setOpenNewInvoice(false);
                     setPrefillClientId(undefined);
-                    setPrefillProject(null);
                   }}
                 />
               )}
@@ -496,25 +469,6 @@ export const WorkspaceShell: React.FC = () => {
                   onNavigate={navigate}
                   onQuickCreateInvoiceForClient={(cid) => {
                     setPrefillClientId(cid);
-                    setPrefillProject(null);
-                    setActivePage('invoices');
-                    setOpenNewInvoice(true);
-                  }}
-                  onQuickCreateProjectForClient={() => {
-                    setActivePage('projects');
-                    setOpenNewProject(true);
-                  }}
-                />
-              )}
-              {activePage === 'projects' && (
-                <ProjectsView
-                  initialProjectId={selectedProjectId}
-                  initialOpenNew={openNewProject}
-                  onClearOpenNew={() => setOpenNewProject(false)}
-                  onNavigate={navigate}
-                  onCreateInvoiceFromProject={(prj) => {
-                    setPrefillProject(prj);
-                    setPrefillClientId(prj.clientId);
                     setActivePage('invoices');
                     setOpenNewInvoice(true);
                   }}

@@ -446,7 +446,6 @@ export const LandingPage: React.FC = () => {
                   <span className="on">Overview</span>
                   <span>Invoices</span>
                   <span>Clients</span>
-                  <span>Projects</span>
                   <span>Payments</span>
                   <span>Reports</span>
                 </div>
@@ -617,7 +616,7 @@ export const LandingPage: React.FC = () => {
                 </div>
                 <div>
                   <h3>Dashboard and management</h3>
-                  <p>Invoices, clients and projects in one place.</p>
+                  <p>Invoices, clients and payments in one place.</p>
                 </div>
               </div>
 

@@ -703,13 +703,6 @@ export function exportFinancialReportPdf(params: {
     overdue: number;
     cancelled: number;
   };
-  projectStats: {
-    active: number;
-    completed: number;
-    pending: number;
-    ghosted: number;
-    completionRate: number;
-  };
 }): void {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   doc.setFillColor(13, 18, 24);
@@ -772,25 +765,6 @@ export function exportFinancialReportPdf(params: {
     `Cancelled: ${params.invoiceStats.cancelled}`,
   ];
   for (const line of invRows) {
-    doc.text(line, 18, y);
-    y += 5.5;
-  }
-
-  y += 6;
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(11);
-  doc.text('Project Pipeline Summary', 16, y);
-  y += 6;
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.5);
-  const projRows = [
-    `Active Projects: ${params.projectStats.active}`,
-    `Completed Projects: ${params.projectStats.completed}`,
-    `Pending / On Hold: ${params.projectStats.pending}`,
-    `Ghosted: ${params.projectStats.ghosted}`,
-    `Completion Rate: ${params.projectStats.completionRate}%`,
-  ];
-  for (const line of projRows) {
     doc.text(line, 18, y);
     y += 5.5;
   }

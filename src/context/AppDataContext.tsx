@@ -60,8 +60,6 @@ import type {
   InvoiceTemplateId,
   NotificationItem,
   Payment,
-  Project,
-  ProjectStatus,
   Transaction,
 } from '../types/models';
 
@@ -87,7 +85,6 @@ interface AppDataContextValue {
   businessProfile: BusinessProfile;
   settings: ApplicationSettings;
   clients: Client[];
-  projects: Project[];
   invoices: Invoice[];
   payments: Payment[];
   transactions: Transaction[];
@@ -118,11 +115,6 @@ interface AppDataContextValue {
   saveClient: (client: Omit<Client, 'id' | 'ownerId'> & { id?: string }) => Promise<Client>;
   archiveClient: (clientId: string, archived: boolean) => Promise<void>;
   deleteClient: (clientId: string) => Promise<void>;
-
-  // Projects
-  saveProject: (project: Omit<Project, 'id' | 'ownerId'> & { id?: string }) => Promise<Project>;
-  updateProjectStatus: (projectId: string, status: ProjectStatus) => Promise<void>;
-  deleteProject: (projectId: string) => Promise<void>;
 
   // Invoices
   saveInvoice: (
@@ -414,7 +406,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     const watchCollection = <T extends { id: string }>(
       colName: string,
-      key: keyof Pick<WorkspaceDataset, 'clients' | 'projects' | 'invoices' | 'payments' | 'transactions' | 'notifications' | 'activityLogs'>
+      key: keyof Pick<WorkspaceDataset, 'clients' | 'invoices' | 'payments' | 'transactions' | 'notifications' | 'activityLogs'>
     ) => {
       const q = query(collection(db, colName), where('ownerId', '==', uid));
       const u = onSnapshot(
@@ -437,7 +429,6 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
 
     watchCollection<Client>('clients', 'clients');
-    watchCollection<Project>('projects', 'projects');
     watchCollection<Invoice>('invoices', 'invoices');
     watchCollection<Payment>('payments', 'payments');
     watchCollection<Transaction>('transactions', 'transactions');
@@ -554,7 +545,6 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
               bizSnap,
               setSnap,
               clientsRows,
-              projectsRows,
               invoicesRows,
               paymentsRows,
               transactionsRows,
@@ -564,7 +554,6 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
               getDoc(doc(db, 'business_profiles', uid)),
               getDoc(doc(db, 'application_settings', uid)),
               fetchList<Client>('clients'),
-              fetchList<Project>('projects'),
               fetchList<Invoice>('invoices'),
               fetchList<Payment>('payments'),
               fetchList<Transaction>('transactions'),
@@ -615,7 +604,6 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
                   : prev.businessProfile,
                 settings: nextSettings,
                 clients: clientsRows,
-                projects: projectsRows,
                 invoices: invoicesRows,
                 payments: paymentsRows,
                 transactions: transactionsRows,
@@ -785,26 +773,6 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         taxNumber: c.taxNumber || '',
         notes: c.notes || '',
         archived: false,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-    for (const p of seed.projects) {
-      batch.set(doc(db, 'projects', p.id), {
-        ownerId: uid,
-        clientId: p.clientId,
-        clientName: p.clientName || '',
-        name: p.name,
-        description: p.description || '',
-        category: p.category || '',
-        amount: p.amount,
-        currency: p.currency,
-        status: p.status,
-        startDate: p.startDate || '',
-        deadline: p.deadline || '',
-        deliveryDate: p.deliveryDate || '',
-        paymentTerms: p.paymentTerms || '',
-        notes: p.notes || '',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -1009,14 +977,13 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     async (clientId: string) => {
       const hasInvoices = mergedInvoices.some((i) => i.clientId === clientId);
       const hasPayments = dataset.payments.some((p) => p.clientId === clientId);
-      const hasProjects = dataset.projects.some((p) => p.clientId === clientId);
-      if (hasInvoices || hasPayments || hasProjects) {
+      if (hasInvoices || hasPayments) {
         pushToast({
           title: 'Cannot delete client with records',
           description: 'Archive this client instead to preserve historical financial records.',
           variant: 'error',
         });
-        throw new Error('Client has existing financial or project records.');
+        throw new Error('Client has existing financial records.');
       }
 
       if (authMode === 'firebase' && firebaseUser) {
@@ -1033,141 +1000,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
       pushToast({ title: 'Client deleted', variant: 'info' });
     },
-    [authMode, firebaseUser, dataset.payments, dataset.projects, mergedInvoices, updateSandboxDataset, pushToast]
-  );
-
-  // --- PROJECTS ---
-  const saveProject = useCallback(
-    async (input: Omit<Project, 'id' | 'ownerId'> & { id?: string }): Promise<Project> => {
-      const id = input.id || generateId('prj');
-      const isEdit = Boolean(input.id && dataset.projects.some((p) => p.id === input.id));
-      const client = dataset.clients.find((c) => c.id === input.clientId);
-      const payload: Project = {
-        id,
-        ownerId: activeOwnerId,
-        clientId: input.clientId,
-        clientName: input.clientName || client?.company || client?.name || '',
-        name: input.name.trim(),
-        description: input.description?.trim() || '',
-        category: input.category?.trim() || '',
-        amount: Math.max(0, Number(input.amount) || 0),
-        currency: input.currency,
-        status: input.status,
-        startDate: input.startDate || '',
-        deadline: input.deadline || '',
-        deliveryDate: input.deliveryDate || '',
-        paymentTerms: input.paymentTerms || '',
-        notes: input.notes || '',
-      };
-
-      if (authMode === 'firebase' && firebaseUser) {
-        const ref = doc(db, 'projects', id);
-        try {
-          if (isEdit) {
-            await updateDoc(ref, {
-              clientId: payload.clientId,
-              clientName: payload.clientName,
-              name: payload.name,
-              description: payload.description,
-              category: payload.category,
-              amount: payload.amount,
-              currency: payload.currency,
-              status: payload.status,
-              startDate: payload.startDate,
-              deadline: payload.deadline,
-              deliveryDate: payload.deliveryDate,
-              paymentTerms: payload.paymentTerms,
-              notes: payload.notes,
-              updatedAt: serverTimestamp(),
-            });
-          } else {
-            await setDoc(ref, {
-              ...payload,
-              ownerId: firebaseUser.uid,
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
-          }
-        } catch (err) {
-          handleFirestoreError(err, isEdit ? OperationType.UPDATE : OperationType.CREATE, `projects/${id}`);
-        }
-      } else {
-        const now = new Date().toISOString();
-        updateSandboxDataset((prev) => ({
-          ...prev,
-          projects: isEdit
-            ? prev.projects.map((p) => (p.id === id ? { ...p, ...payload, updatedAt: now } : p))
-            : [{ ...payload, createdAt: now, updatedAt: now }, ...prev.projects],
-        }));
-      }
-
-      await appendActivityLog({
-        action: isEdit ? 'PROJECT_UPDATED' : 'PROJECT_CREATED',
-        entityType: 'project',
-        entityId: id,
-        entityLabel: payload.name,
-        summary: `${isEdit ? 'Updated' : 'Created'} project "${payload.name}" (${payload.status}).`,
-      });
-      pushToast({ title: isEdit ? 'Project updated' : 'Project created', description: payload.name, variant: 'success' });
-      return payload;
-    },
-    [authMode, firebaseUser, activeOwnerId, dataset.projects, dataset.clients, updateSandboxDataset, appendActivityLog, pushToast]
-  );
-
-  const updateProjectStatus = useCallback(
-    async (projectId: string, status: ProjectStatus) => {
-      const target = dataset.projects.find((p) => p.id === projectId);
-      const deliveryDate =
-        status === 'Completed' && !target?.deliveryDate
-          ? new Date().toISOString().slice(0, 10)
-          : target?.deliveryDate || '';
-
-      if (authMode === 'firebase' && firebaseUser) {
-        try {
-          await updateDoc(doc(db, 'projects', projectId), {
-            status,
-            deliveryDate,
-            updatedAt: serverTimestamp(),
-          });
-        } catch (err) {
-          handleFirestoreError(err, OperationType.UPDATE, `projects/${projectId}`);
-        }
-      } else {
-        updateSandboxDataset((prev) => ({
-          ...prev,
-          projects: prev.projects.map((p) => (p.id === projectId ? { ...p, status, deliveryDate } : p)),
-        }));
-      }
-
-      await appendActivityLog({
-        action: 'PROJECT_STATUS',
-        entityType: 'project',
-        entityId: projectId,
-        entityLabel: target?.name || projectId,
-        summary: `Moved project "${target?.name || projectId}" to ${status}.`,
-      });
-      pushToast({ title: `Project marked ${status}`, variant: 'success' });
-    },
-    [authMode, firebaseUser, dataset.projects, updateSandboxDataset, appendActivityLog, pushToast]
-  );
-
-  const deleteProject = useCallback(
-    async (projectId: string) => {
-      if (authMode === 'firebase' && firebaseUser) {
-        try {
-          await deleteDoc(doc(db, 'projects', projectId));
-        } catch (err) {
-          handleFirestoreError(err, OperationType.DELETE, `projects/${projectId}`);
-        }
-      } else {
-        updateSandboxDataset((prev) => ({
-          ...prev,
-          projects: prev.projects.filter((p) => p.id !== projectId),
-        }));
-      }
-      pushToast({ title: 'Project deleted', variant: 'info' });
-    },
-    [authMode, firebaseUser, updateSandboxDataset, pushToast]
+    [authMode, firebaseUser, dataset.payments, mergedInvoices, updateSandboxDataset, pushToast]
   );
 
   // --- INVOICES ---
@@ -1256,7 +1089,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const uid = firebaseUser.uid;
         const batch = writeBatch(db);
         const invRef = doc(db, 'invoices', id);
-        const { items: _ignored, id: _invId, createdAt: _c, updatedAt: _u, ...headerFields } = invoiceRecord;
+        const { items: _ignored, id: _invId, createdAt: _c, updatedAt: _u, projectId: _legacyProjectId, ...headerFields } = invoiceRecord as Invoice & { projectId?: string };
 
         if (isEdit) {
           // Delete removed subcollection items
@@ -1866,7 +1699,6 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         businessProfile: dataset.businessProfile,
         settings: dataset.settings,
         clients: dataset.clients,
-        projects: dataset.projects,
         invoices: mergedInvoices,
         payments: dataset.payments,
         transactions: dataset.transactions,
@@ -1891,9 +1723,6 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         saveClient,
         archiveClient,
         deleteClient,
-        saveProject,
-        updateProjectStatus,
-        deleteProject,
         saveInvoice,
         updateInvoiceStatus,
         updateInvoiceTemplate,

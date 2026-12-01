@@ -12,7 +12,6 @@ export type WorkspaceNavTarget =
   | { page: 'dashboard' }
   | { page: 'invoices'; action?: 'new'; invoiceId?: string }
   | { page: 'clients'; action?: 'new'; clientId?: string }
-  | { page: 'projects'; action?: 'new'; projectId?: string }
   | { page: 'payments'; action?: 'new' }
   | { page: 'transactions' }
   | { page: 'reports' }
@@ -34,7 +33,6 @@ export const DashboardView: React.FC<{
     invoices,
     payments,
     transactions,
-    projects,
     clients,
     settings,
     activityLogs,
@@ -51,11 +49,10 @@ export const DashboardView: React.FC<{
         invoices,
         payments,
         transactions,
-        projects,
         clients,
         primaryCurrency: selectedCurrency,
       }),
-    [invoices, payments, transactions, projects, clients, selectedCurrency]
+    [invoices, payments, transactions, clients, selectedCurrency]
   );
 
   const availableCurrencies = useMemo(() => {
@@ -73,14 +70,6 @@ export const DashboardView: React.FC<{
     () => [...payments].sort((a, b) => (b.paymentDate || '').localeCompare(a.paymentDate || '')).slice(0, 4),
     [payments]
   );
-
-  const activeProjectsList = useMemo(() => {
-    const active = projects.filter(
-      (p) => p.status !== 'Paid' && p.status !== 'Cancelled' && p.status !== 'Completed'
-    );
-    const list = active.length > 0 ? active : projects;
-    return list.slice(0, 4);
-  }, [projects]);
 
   const meaningfulActivity = useMemo(() => activityLogs.slice(0, 5), [activityLogs]);
 
@@ -135,7 +124,7 @@ export const DashboardView: React.FC<{
     {
       label: 'Total revenue',
       value: formatMoney(metrics.primaryTotals.totalBilled, selectedCurrency),
-      sub: `Across ${projects.length} ${projects.length === 1 ? 'project' : 'projects'}`,
+      sub: `Across ${metrics.totalInvoices} ${metrics.totalInvoices === 1 ? 'invoice' : 'invoices'}`,
       highlight: true,
     },
     {
@@ -435,93 +424,47 @@ export const DashboardView: React.FC<{
         </Reveal>
       </div>
 
-      {/* 4. Active Projects + Recent Activity (preserved core dashboard sections) */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
-        <Reveal delayMs={130} className="h-full">
-          <section className={`${cardCls} p-5 h-full flex flex-col`} data-testid="overview-active-projects">
-            <div className="flex items-center justify-between gap-3 pb-3 border-b border-[#E5EAF0] dark:border-[#1F2A37]">
-              <h2 className="text-[15px] font-semibold text-[#111827] dark:text-[#F3F6FA]">
-                Active projects
-              </h2>
-              <button
-                type="button"
-                onClick={() => onNavigate({ page: 'projects' })}
-                className="text-xs font-medium text-[#2B82C9] dark:text-[#6FB7EE] hover:underline inline-flex items-center gap-1"
-              >
-                View all <ArrowRight className="w-3 h-3" />
-              </button>
-            </div>
+      {/* 4. Recent Activity */}
+      <Reveal delayMs={130}>
+        <section className={`${cardCls} p-5 flex flex-col`} data-testid="overview-recent-activity">
+          <div className="flex items-center justify-between gap-3 pb-3 border-b border-[#E5EAF0] dark:border-[#1F2A37]">
+            <h2 className="text-[15px] font-semibold text-[#111827] dark:text-[#F3F6FA]">
+              Recent activity
+            </h2>
+            <button
+              type="button"
+              onClick={() => onNavigate({ page: 'reports' })}
+              className="text-xs font-medium text-[#2B82C9] dark:text-[#6FB7EE] hover:underline inline-flex items-center gap-1"
+            >
+              Reports <ArrowRight className="w-3 h-3" />
+            </button>
+          </div>
 
-            {activeProjectsList.length === 0 ? (
-              <p className="text-xs text-[#64748B] dark:text-[#94A3B8] py-8 text-center">
-                No active projects.
-              </p>
-            ) : (
-              <div className="divide-y divide-[#E5EAF0] dark:divide-[#1F2A37] pt-1 flex-1">
-                {activeProjectsList.map((prj) => (
-                  <button
-                    key={prj.id}
-                    type="button"
-                    onClick={() => onNavigate({ page: 'projects', projectId: prj.id })}
-                    className="w-full py-3 flex items-center justify-between gap-3 text-left hover:bg-[#F8FAFC] dark:hover:bg-[#16202C]/60 -mx-2 px-2 rounded-lg transition-colors"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-[13px] font-medium text-[#111827] dark:text-[#F3F6FA] truncate">
-                        {prj.name}
-                      </p>
-                      <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8] truncate mt-0.5">
-                        {prj.clientName || 'Client'}
-                      </p>
-                    </div>
-                    <StatusBadge status={prj.status} />
-                  </button>
-                ))}
-              </div>
-            )}
-          </section>
-        </Reveal>
-
-        <Reveal delayMs={150} className="h-full">
-          <section className={`${cardCls} p-5 h-full flex flex-col`} data-testid="overview-recent-activity">
-            <div className="flex items-center justify-between gap-3 pb-3 border-b border-[#E5EAF0] dark:border-[#1F2A37]">
-              <h2 className="text-[15px] font-semibold text-[#111827] dark:text-[#F3F6FA]">
-                Recent activity
-              </h2>
-              <button
-                type="button"
-                onClick={() => onNavigate({ page: 'reports' })}
-                className="text-xs font-medium text-[#2B82C9] dark:text-[#6FB7EE] hover:underline inline-flex items-center gap-1"
-              >
-                Reports <ArrowRight className="w-3 h-3" />
-              </button>
-            </div>
-
-            {meaningfulActivity.length === 0 ? (
-              <p className="text-xs text-[#64748B] dark:text-[#94A3B8] py-8 text-center">
-                No activity logged yet.
-              </p>
-            ) : (
-              <ol className="relative border-l border-[#E5EAF0] dark:border-[#1F2A37] ml-2 mt-4 space-y-3.5">
-                {meaningfulActivity.map((act) => (
-                  <li key={act.id} className="pl-4 relative">
-                    <span
-                      aria-hidden="true"
-                      className="w-2 h-2 rounded-full bg-[#2B82C9] dark:bg-[#3B96DF] absolute -left-[4.5px] top-1.5"
-                    />
-                    <p className="text-xs text-[#111827] dark:text-[#F3F6FA] leading-snug">
-                      {act.summary}
-                    </p>
-                    <p className="font-inter-num text-[11px] text-[#64748B] dark:text-[#94A3B8] mt-0.5">
-                      {act.entityLabel || act.entityType}
-                      {act.createdAt ? ` · ${act.createdAt.slice(0, 10)}` : ''}
-                    </p>
-                  </li>
-                ))}
-              </ol>
-            )}
-          </section>
-        </Reveal>
-      </div>
+          {meaningfulActivity.length === 0 ? (
+            <p className="text-xs text-[#64748B] dark:text-[#94A3B8] py-8 text-center">
+              No activity logged yet.
+            </p>
+          ) : (
+            <ol className="relative border-l border-[#E5EAF0] dark:border-[#1F2A37] ml-2 mt-4 space-y-3.5">
+              {meaningfulActivity.map((act) => (
+                <li key={act.id} className="pl-4 relative">
+                  <span
+                    aria-hidden="true"
+                    className="w-2 h-2 rounded-full bg-[#2B82C9] dark:bg-[#3B96DF] absolute -left-[4.5px] top-1.5"
+                  />
+                  <p className="text-xs text-[#111827] dark:text-[#F3F6FA] leading-snug">
+                    {act.summary}
+                  </p>
+                  <p className="font-inter-num text-[11px] text-[#64748B] dark:text-[#94A3B8] mt-0.5">
+                    {act.entityLabel || act.entityType}
+                    {act.createdAt ? ` · ${act.createdAt.slice(0, 10)}` : ''}
+                  </p>
+                </li>
+              ))}
+            </ol>
+          )}
+        </section>
+      </Reveal>
     </div>
   );
 };

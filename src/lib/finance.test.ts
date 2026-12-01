@@ -18,7 +18,7 @@ import {
   resolveInvoiceTheme,
 } from './invoiceColors';
 import { buildUpiUri, validateUpiId } from './upi';
-import type { Client, Invoice, Payment, Project, Transaction } from '../types/models';
+import type { Client, Invoice, Payment, Transaction } from '../types/models';
 
 test('decimal-safe line item and subtotal math avoids IEEE 754 float drift', () => {
   const itemA = calculateLineItem({ quantity: 3, unitPrice: 19.99 }, 'USD');
@@ -243,23 +243,11 @@ test('analytics isolates currencies, excludes Draft/Cancelled, and avoids double
   const clients: Client[] = [
     { id: 'c1', ownerId: 'u1', name: 'A', archived: false },
   ];
-  const projects: Project[] = [
-    {
-      id: 'p1',
-      ownerId: 'u1',
-      clientId: 'c1',
-      name: 'Brand Identity',
-      amount: 2000,
-      currency: 'USD',
-      status: 'Completed',
-    },
-  ];
   const invoices: Invoice[] = [
     {
       id: 'i1',
       ownerId: 'u1',
       clientId: 'c1',
-      projectId: 'p1',
       invoiceNumber: 'INV-0001',
       templateId: 'bold-statement',
       status: 'Sent',
@@ -369,7 +357,6 @@ test('analytics isolates currencies, excludes Draft/Cancelled, and avoids double
     invoices,
     payments,
     transactions,
-    projects,
     clients,
     primaryCurrency: 'USD',
     todayIso: '2026-11-29',
@@ -384,7 +371,6 @@ test('analytics isolates currencies, excludes Draft/Cancelled, and avoids double
   assert.ok(eurBucket);
   assert.equal(eurBucket.totalReceived, 1200);
   assert.equal(eurBucket.openCount, 0);
-  assert.equal(metrics.completedProjects, 1);
   assert.equal(metrics.partiallyPaidInvoices, 1);
 });
 
