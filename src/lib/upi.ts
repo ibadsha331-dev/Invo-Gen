@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
+import { resolveAssetToDataUrl, resolveStorageAssetUrl } from './storage';
 import type { CurrencyCode, Invoice, UpiSnapshot } from '../types/models';
 
 const UPI_VPA_REGEX = /^[a-zA-Z0-9.\-_]{2,256}@[a-zA-Z]{2,64}$/;
@@ -139,7 +140,7 @@ export function resolveInvoiceUpi(
 export async function getInvoiceQrImageDataUrl(resolved: ResolvedInvoiceUpi): Promise<string | null> {
   if (resolved.state !== 'qr') return null;
   if (resolved.qrMode === 'static' && resolved.staticQrDataUrl) {
-    return resolved.staticQrDataUrl;
+    return (await resolveAssetToDataUrl(resolved.staticQrDataUrl)) || resolved.staticQrDataUrl;
   }
   if (resolved.upiUri) {
     return generateUpiQrDataUrl(resolved.upiUri);
@@ -157,8 +158,17 @@ export function useUpiQrDataUrl(resolved: ResolvedInvoiceUpi): string | null {
       return;
     }
     if (resolved.qrMode === 'static' && resolved.staticQrDataUrl) {
-      setDataUrl(resolved.staticQrDataUrl);
-      return;
+      const staticVal = resolved.staticQrDataUrl;
+      if (staticVal.startsWith('sb-storage://')) {
+        void resolveStorageAssetUrl(staticVal).then((signed) => {
+          if (!cancelled) setDataUrl(signed || null);
+        });
+      } else {
+        setDataUrl(staticVal);
+      }
+      return () => {
+        cancelled = true;
+      };
     }
     if (!resolved.upiUri) {
       setDataUrl(null);

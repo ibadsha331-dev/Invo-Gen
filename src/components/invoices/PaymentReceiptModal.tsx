@@ -4,6 +4,7 @@ import { formatMoney } from '../../lib/currencies';
 import { getPaymentReceiptNumber } from '../../lib/finance';
 import { getContrastTextHex, mixWithWhite, relativeLuminance, resolveInvoiceTheme } from '../../lib/invoiceColors';
 import { generatePaymentReceiptPdf } from '../../lib/pdfGenerator';
+import { useResolvedAssetUrl } from '../../lib/storage';
 import { ModalPortal, StatusBadge } from '../ui/SharedUi';
 import type { BusinessProfile, Client, Invoice, InvoiceColorTheme, Payment } from '../../types/models';
 
@@ -54,8 +55,10 @@ export const PaymentReceiptModal: React.FC<Props> = ({
   const clientAddress = invoice?.clientSnapshot.billingAddress || client?.billingAddress;
   const clientTax = invoice?.clientSnapshot.taxNumber || client?.taxNumber;
 
+  const resolvedLogoUrl = useResolvedAssetUrl(businessProfile.logoDataUrl);
+
   const handleDownload = () => {
-    generatePaymentReceiptPdf({
+    void generatePaymentReceiptPdf({
       payment,
       businessProfile,
       invoice,
@@ -121,9 +124,9 @@ export const PaymentReceiptModal: React.FC<Props> = ({
               >
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div className="flex items-start gap-4">
-                    {businessProfile.logoDataUrl && (
+                    {resolvedLogoUrl && (
                       <img
-                        src={businessProfile.logoDataUrl}
+                        src={resolvedLogoUrl}
                         alt={businessProfile.businessName}
                         className="w-12 h-12 object-contain rounded bg-white/10 p-1"
                       />

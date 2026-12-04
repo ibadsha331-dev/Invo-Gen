@@ -1,8 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import Lenis from 'lenis';
+import { Moon, Sun } from 'lucide-react';
 import { useAppData } from '../context/AppDataContext';
 import { AuthModal } from './AuthModal';
-
-type HeroPillStatus = 'draft' | 'sent' | 'paid';
 
 const QR_CELLS: Array<{ x: number; y: number }> = (() => {
   const cells: Array<{ x: number; y: number }> = [];
@@ -28,12 +28,11 @@ const QR_FINDERS: Array<{ x: number; y: number }> = [
   { x: 0, y: 8 },
 ];
 
-const QrCodeGraphic: React.FC<{ marginBottomZero?: boolean }> = ({ marginBottomZero }) => (
+const QrCodeGraphic: React.FC<{ className?: string }> = ({ className }) => (
   <svg
-    className="ig-qr"
+    className={className}
     viewBox="0 0 11 11"
     shapeRendering="crispEdges"
-    style={marginBottomZero ? { margin: 0 } : undefined}
     aria-hidden="true"
   >
     {QR_CELLS.map((cell) => (
@@ -54,7 +53,7 @@ const QrCodeGraphic: React.FC<{ marginBottomZero?: boolean }> = ({ marginBottomZ
           y={finder.y + 0.6}
           width="1.8"
           height="1.8"
-          fill="var(--ig-card)"
+          fill="var(--card)"
         />
         <rect
           x={finder.x + 1}
@@ -68,7 +67,202 @@ const QrCodeGraphic: React.FC<{ marginBottomZero?: boolean }> = ({ marginBottomZ
   </svg>
 );
 
-const formatInr = (value: number): string => `₹${Math.round(value).toLocaleString('en-IN')}`;
+const AreaLineChart: React.FC<{
+  data: number[];
+  gradientId: string;
+  className?: string;
+  showGrid?: boolean;
+}> = ({ data, gradientId, className, showGrid = false }) => {
+  const { linePath, areaPath } = useMemo(() => {
+    const W = 600;
+    const H = 200;
+    const mx = Math.max(...data);
+    const pts = data.map((v, i) => [
+      (i * W) / (data.length - 1),
+      H - 14 - (v / mx) * (H - 50),
+    ]);
+    const l = pts
+      .map((q, i) => `${i ? 'L' : 'M'}${q[0].toFixed(1)} ${q[1].toFixed(1)}`)
+      .join('');
+    return {
+      linePath: l,
+      areaPath: `${l}L${W} ${H}L0 ${H}Z`,
+    };
+  }, [data]);
+
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 600 200"
+      preserveAspectRatio="none"
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="var(--pri)" stopOpacity="0.42" />
+          <stop offset="1" stopColor="var(--pri)" stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      {showGrid && (
+        <g stroke="var(--line)" strokeWidth="1" strokeDasharray="4 4" opacity="0.75">
+          <line x1="0" y1="55" x2="600" y2="55" vectorEffect="non-scaling-stroke" />
+          <line x1="0" y1="115" x2="600" y2="115" vectorEffect="non-scaling-stroke" />
+          <line x1="0" y1="175" x2="600" y2="175" vectorEffect="non-scaling-stroke" />
+        </g>
+      )}
+      <path d={areaPath} fill={`url(#${gradientId})`} />
+      <path
+        className="ln2"
+        d={linePath}
+        fill="none"
+        stroke="var(--pri)"
+        strokeWidth="2.5"
+        pathLength={1}
+        vectorEffect="non-scaling-stroke"
+      />
+    </svg>
+  );
+};
+
+interface HeadingSegment {
+  text?: string;
+  accent?: boolean;
+  br?: boolean;
+}
+
+const SplitHeading: React.FC<{
+  as: 'h1' | 'h2';
+  segments: HeadingSegment[];
+  className?: string;
+  scrub?: boolean;
+}> = ({ as: Tag, segments, className, scrub = false }) => {
+  let wordIdx = 0;
+
+  return (
+    <Tag
+      className={`sh ${className || ''}`}
+      data-scrub={scrub ? '1' : undefined}
+    >
+      {segments.map((seg, sIdx) => {
+        if (seg.br) {
+          return <br key={`br-${sIdx}`} />;
+        }
+        const parts = (seg.text || '').split(/(\s+)/);
+        const content = parts.map((part, pIdx) => {
+          if (!part) return null;
+          if (/^\s+$/.test(part)) {
+            return <React.Fragment key={`sp-${sIdx}-${pIdx}`}> </React.Fragment>;
+          }
+          const delay = wordIdx++ * 70;
+          return (
+            <span key={`wd-${sIdx}-${pIdx}`} className="wd">
+              <i style={scrub ? undefined : ({ '--wd-d': `${delay}ms` } as React.CSSProperties)}>{part}</i>
+            </span>
+          );
+        });
+        return seg.accent ? (
+          <span key={`seg-${sIdx}`} className="a">
+            {content}
+          </span>
+        ) : (
+          <React.Fragment key={`seg-${sIdx}`}>{content}</React.Fragment>
+        );
+      })}
+    </Tag>
+  );
+};
+
+const CountUp: React.FC<{
+  target: number;
+  prefix?: string;
+  suffix?: string;
+  delay?: number;
+}> = ({ target, prefix = '', suffix = '', delay = 0 }) => {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [display, setDisplay] = useState<string>(() => {
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      return `${prefix}${target.toLocaleString('en-IN')}${suffix}`;
+    }
+    return `${prefix}0${suffix}`;
+  });
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof window === 'undefined') return;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      setDisplay(`${prefix}${target.toLocaleString('en-IN')}${suffix}`);
+      return;
+    }
+
+    let rafId = 0;
+    let timerId = 0;
+    let hasRun = false;
+    const run = () => {
+      const t0 = performance.now();
+      const step = (now: number) => {
+        const k = Math.min(1, (now - t0) / 1600);
+        const eased = 1 - Math.pow(1 - k, 4);
+        const val = Math.round(target * eased).toLocaleString('en-IN');
+        setDisplay(`${prefix}${val}${suffix}`);
+        if (k < 1) {
+          rafId = window.requestAnimationFrame(step);
+        }
+      };
+      rafId = window.requestAnimationFrame(step);
+    };
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting && !hasRun) {
+            hasRun = true;
+            observer.disconnect();
+            if (delay > 0) {
+              timerId = window.setTimeout(run, delay);
+            } else {
+              run();
+            }
+          }
+        });
+      },
+      { threshold: 0.2 }
+    );
+
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      if (timerId) window.clearTimeout(timerId);
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [target, prefix, suffix, delay]);
+
+  return (
+    <span ref={ref} style={{ fontVariantNumeric: 'tabular-nums' }}>
+      {display}
+    </span>
+  );
+};
+
+const PRODUCT_FEATURES: ReadonlyArray<[string, string]> = [
+  ['Simple creation', 'Add items and the total adds itself.'],
+  ['Templates', 'Switch the look of any invoice in one click.'],
+  ['Payment status', 'Draft, sent, pending, paid, overdue or ghosted.'],
+  ['Multi-currency', 'Bill in ₹, $, € and more.'],
+  ['Optional tax', 'Turn GST on only when you need it.'],
+  ['UPI QR code', 'Clients scan the QR and pay.'],
+  ['Dashboard', 'Invoices, clients and projects in one place.'],
+];
+
+const MARQUEE_ROLES = [
+  'Video editors',
+  'Motion designers',
+  'Developers',
+  'Illustrators',
+  'Copywriters',
+  'Photographers',
+  'Consultants',
+  'Tutors',
+];
 
 export const LandingPage: React.FC = () => {
   const { enterSandboxMode, settings, updateSettings } = useAppData();
@@ -76,17 +270,22 @@ export const LandingPage: React.FC = () => {
   const [authInitialMode, setAuthInitialMode] = useState<'login' | 'signup'>('login');
   const [busy, setBusy] = useState(false);
 
-  const [taxEnabled, setTaxEnabled] = useState(false);
-  const [heroTotal, setHeroTotal] = useState(0);
-  const [heroStatus, setHeroStatus] = useState<HeroPillStatus>('draft');
-  const [chipPaidVisible, setChipPaidVisible] = useState(false);
+  const [activeTag, setActiveTag] = useState(0);
+  const [panelHovered, setPanelHovered] = useState(false);
+  const [activeNavSection, setActiveNavSection] = useState<string>('');
+  const [navHidden, setNavHidden] = useState(false);
 
   const rootRef = useRef<HTMLDivElement>(null);
-  const hsRef = useRef<HTMLDivElement>(null);
-  const sheetsRef = useRef<HTMLDivElement>(null);
-  const winRef = useRef<HTMLDivElement>(null);
+  const progRef = useRef<HTMLDivElement>(null);
+  const heroTextRef = useRef<HTMLDivElement>(null);
+  const dwRef = useRef<HTMLDivElement>(null);
+  const dashRef = useRef<HTMLDivElement>(null);
   const stepsRef = useRef<HTMLDivElement>(null);
   const pgRef = useRef<HTMLDivElement>(null);
+  const invRef = useRef<HTMLDivElement>(null);
+  const donutPctRef = useRef<HTMLSpanElement>(null);
+  const typedClientRef = useRef<HTMLSpanElement>(null);
+  const demoTotalRef = useRef<HTMLElement>(null);
 
   const handleOpenWorkspace = async () => {
     if (busy) return;
@@ -107,111 +306,238 @@ export const LandingPage: React.FC = () => {
     void updateSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' });
   };
 
-  // Hero count-up + status transitions
+  // Auto-cycle product feature tags when not hovered
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    const targetTotal = 14000;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
 
-    if (reduced) {
-      setHeroTotal(targetTotal);
-      setHeroStatus('paid');
-      setChipPaidVisible(true);
-      return;
-    }
+    const id = window.setInterval(() => {
+      if (panelHovered || document.hidden) return;
+      setActiveTag((prev) => (prev + 1) % PRODUCT_FEATURES.length);
+    }, 3400);
 
+    return () => window.clearInterval(id);
+  }, [panelHovered]);
+
+  // Lenis smooth scroll + anchor navigation
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+
+    const lenis = new Lenis({ lerp: 0.085 });
     let rafId = 0;
-    const countTimer = window.setTimeout(() => {
-      const t0 = performance.now();
-      const step = (now: number) => {
-        const k = Math.min(1, (now - t0) / 1200);
-        setHeroTotal(targetTotal * (1 - Math.pow(1 - k, 3)));
-        if (k < 1) {
-          rafId = window.requestAnimationFrame(step);
+    const raf = (time: number) => {
+      lenis.raf(time);
+      rafId = window.requestAnimationFrame(raf);
+    };
+    rafId = window.requestAnimationFrame(raf);
+
+    const root = rootRef.current;
+    const anchors = root ? Array.from(root.querySelectorAll<HTMLAnchorElement>('a[href^="#"]')) : [];
+    const onAnchorClick = (e: Event) => {
+      const anchor = e.currentTarget as HTMLAnchorElement;
+      const href = anchor.getAttribute('href');
+      if (href && href.length > 1) {
+        const target = document.querySelector(href);
+        if (target) {
+          e.preventDefault();
+          lenis.scrollTo(href, { offset: -80 });
         }
-      };
-      rafId = window.requestAnimationFrame(step);
-    }, 1500);
-
-    const sentTimer = window.setTimeout(() => {
-      setHeroStatus('sent');
-    }, 3200);
-
-    const paidTimer = window.setTimeout(() => {
-      setHeroStatus('paid');
-      setChipPaidVisible(true);
-    }, 4800);
+      }
+    };
+    anchors.forEach((a) => a.addEventListener('click', onAnchorClick));
 
     return () => {
-      window.clearTimeout(countTimer);
-      window.clearTimeout(sentTimer);
-      window.clearTimeout(paidTimer);
-      if (rafId) window.cancelAnimationFrame(rafId);
+      anchors.forEach((a) => a.removeEventListener('click', onAnchorClick));
+      window.cancelAnimationFrame(rafId);
+      lenis.destroy();
     };
   }, []);
 
-  // Scroll reveals, parallax, 3D desk tilt, and 4-step progress bar
+  // Continuous reversible scroll-scrubbed animations + hero initial reveal + active nav
   useEffect(() => {
     const root = rootRef.current;
     if (!root || typeof window === 'undefined') return;
 
-    const reveals = Array.from(root.querySelectorAll<HTMLElement>('.ig-rv'));
-    const io = new IntersectionObserver(
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const fullClientText = 'Riya Sharma · Studio North';
+
+    const heroEls = Array.from(root.querySelectorAll<HTMLElement>('.hero .rv, .hero .sh'));
+    heroEls.forEach((el, i) => {
+      if (el.classList.contains('rv')) {
+        el.style.setProperty('--rv-d', `${(i % 3) * 90}ms`);
+      }
+    });
+
+    const ioHero = new IntersectionObserver(
       (entries) => {
         entries.forEach((entry) => {
           if (entry.isIntersecting) {
             entry.target.classList.add('in');
-            io.unobserve(entry.target);
+            ioHero.unobserve(entry.target);
           }
         });
       },
-      { threshold: 0.15 }
+      { threshold: 0.08 }
     );
-    reveals.forEach((el, i) => {
-      el.style.transitionDelay = `${(i % 3) * 80}ms`;
-      io.observe(el);
-    });
+    heroEls.forEach((el) => ioHero.observe(el));
 
-    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    // Active nav highlight
+    const sections = ['product', 'features', 'how']
+      .map((id) => document.getElementById(id))
+      .filter((el): el is HTMLElement => Boolean(el));
+
+    const ioNav = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            setActiveNavSection(entry.target.id);
+          }
+        });
+      },
+      { rootMargin: '-45% 0px -50% 0px' }
+    );
+    sections.forEach((sec) => ioNav.observe(sec));
+
+    const scrubEls = Array.from(root.querySelectorAll<HTMLElement>('[data-scrub]'));
+    const oldCardEl = root.querySelector<HTMLElement>('.bx.old');
+    const oldListItems = oldCardEl ? Array.from(oldCardEl.querySelectorAll<HTMLLIElement>('li')) : [];
+    const donutCardEl = donutPctRef.current?.closest<HTMLElement>('[data-scrub]') || null;
+    const invRows = invRef.current ? Array.from(invRef.current.querySelectorAll<HTMLElement>('.ir')) : [];
+    const stepEls = Array.from(root.querySelectorAll<HTMLElement>('.st'));
+
     if (reduced) {
-      reveals.forEach((el) => el.classList.add('in'));
-      const stepEls = Array.from(root.querySelectorAll<HTMLElement>('.ig-st'));
+      heroEls.forEach((el) => el.classList.add('in'));
+      scrubEls.forEach((el) => {
+        el.style.setProperty('--p', '1');
+        if (el.classList.contains('sh')) {
+          el.querySelectorAll<HTMLElement>('.wd i').forEach((wordEl) => {
+            wordEl.style.setProperty('--wp', '1');
+          });
+        }
+      });
+      oldListItems.forEach((li) => li.style.setProperty('--li-p', '1'));
+      invRows.forEach((row) => row.style.setProperty('--rp', '1'));
       stepEls.forEach((el) => el.classList.add('on'));
       if (pgRef.current) pgRef.current.style.width = '100%';
+      if (donutPctRef.current) donutPctRef.current.textContent = '67%';
+      if (typedClientRef.current) typedClientRef.current.textContent = fullClientText;
+      if (demoTotalRef.current) demoTotalRef.current.textContent = '₹6,000';
       return () => {
-        io.disconnect();
+        ioHero.disconnect();
+        ioNav.disconnect();
       };
     }
 
-    const obEls = Array.from(root.querySelectorAll<HTMLElement>('.ig-ob'));
-    const stepEls = Array.from(root.querySelectorAll<HTMLElement>('.ig-st'));
+    const floatEls = Array.from(root.querySelectorAll<HTMLElement>('.fl'));
+    const parallaxEls = Array.from(root.querySelectorAll<HTMLElement>('[data-p]'));
+    let lastY = 0;
     let scrollRaf = 0;
+
+    const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+    const calcScrubProgress = (el: HTMLElement, y: number, vh: number, maxScroll: number) => {
+      const r = el.getBoundingClientRect();
+      const start = vh * 0.96;
+      const end = Math.min(vh * 0.52, Math.max(vh * 0.24, vh - r.height - 80));
+      const raw = clamp01((start - r.top) / Math.max(120, start - end));
+      const bottomBoost = maxScroll > 0 && r.top < vh * 0.96 ? clamp01(1 - (maxScroll - y) / 180) : 0;
+      return Math.max(raw, bottomBoost);
+    };
 
     const tick = () => {
       scrollRaf = 0;
       const y = window.scrollY;
-      if (y < 1200) {
-        obEls.forEach((o) => {
-          const speed = Number(o.dataset.s || 0);
-          o.style.translate = `0 ${-y * speed * 3}px`;
+      const vh = window.innerHeight || 800;
+      const maxScroll = Math.max(0, document.documentElement.scrollHeight - vh);
+
+      if (progRef.current) {
+        progRef.current.style.transform = `scaleX(${maxScroll > 0 ? clamp01(y / maxScroll) : 0})`;
+      }
+
+      if (Math.abs(y - lastY) > 6) {
+        setNavHidden(y > lastY && y > 200);
+        lastY = y;
+      }
+
+      if (y < 400) {
+        setActiveNavSection('');
+      }
+
+      if (heroTextRef.current) {
+        heroTextRef.current.style.translate = `0 ${y * 0.14}px`;
+        heroTextRef.current.style.opacity = String(Math.max(0, 1 - y / 760));
+      }
+
+      parallaxEls.forEach((el) => {
+        const parent = el.parentElement;
+        if (!parent) return;
+        const r = parent.getBoundingClientRect();
+        const factor = Number(el.dataset.p || 0);
+        el.style.translate = `0 ${(r.top + r.height / 2 - vh / 2) * factor}px`;
+      });
+
+      if (dwRef.current && dashRef.current) {
+        const r = dwRef.current.getBoundingClientRect();
+        const k = clamp01(1 - (r.top - vh * 0.15) / (vh * 0.7));
+        dashRef.current.style.setProperty('--rx', `${14 * (1 - k)}deg`);
+        dashRef.current.style.setProperty('--sc', String(0.94 + 0.06 * k));
+        floatEls.forEach((o) => {
+          const s = Number(o.dataset.s || 0);
+          o.style.translate = `0 ${-k * 60 * s * 10}px`;
         });
       }
 
-      const winEl = winRef.current;
-      if (winEl && winEl.parentElement) {
-        const r = winEl.parentElement.getBoundingClientRect();
-        const p = Math.max(-1, Math.min(1, (r.top + r.height / 2 - window.innerHeight / 2) / window.innerHeight));
-        winEl.style.transform = `rotateX(${6 + p * 8}deg) rotateY(${-9 + p * 6}deg)`;
+      scrubEls.forEach((el) => {
+        const p = calcScrubProgress(el, y, vh, maxScroll);
+        el.style.setProperty('--p', p.toFixed(4));
+
+        if (el.classList.contains('sh')) {
+          const words = el.querySelectorAll<HTMLElement>('.wd i');
+          const totalWords = Math.max(1, words.length);
+          words.forEach((wordEl, idx) => {
+            const startOff = (idx / totalWords) * 0.42;
+            const wp = clamp01((p - startOff) / 0.58);
+            wordEl.style.setProperty('--wp', wp.toFixed(4));
+          });
+        }
+
+        if (el === donutCardEl && donutPctRef.current) {
+          donutPctRef.current.textContent = `${Math.round(67 * p)}%`;
+        }
+
+        if (el === oldCardEl) {
+          oldListItems.forEach((li, idx) => {
+            const lip = clamp01((p - idx * 0.14) / 0.52);
+            li.style.setProperty('--li-p', lip.toFixed(4));
+          });
+        }
+      });
+
+      if (invRef.current) {
+        const invP = calcScrubProgress(invRef.current, y, vh, maxScroll);
+
+        if (typedClientRef.current) {
+          const chars = Math.round(fullClientText.length * clamp01((invP - 0.05) / 0.4));
+          typedClientRef.current.textContent = fullClientText.slice(0, chars);
+        }
+
+        invRows.forEach((row, idx) => {
+          const rp = clamp01((invP - (0.28 + idx * 0.16)) / 0.28);
+          row.style.setProperty('--rp', rp.toFixed(4));
+        });
+
+        if (demoTotalRef.current) {
+          const tp = clamp01((invP - 0.55) / 0.45);
+          demoTotalRef.current.textContent = `₹${Math.round(6000 * tp).toLocaleString('en-IN')}`;
+        }
       }
 
-      const stepsEl = stepsRef.current;
-      const pgEl = pgRef.current;
-      if (stepsEl && pgEl) {
-        const b = stepsEl.getBoundingClientRect();
-        const k = Math.max(0, Math.min(1, (window.innerHeight * 0.75 - b.top) / (b.height + 100)));
-        pgEl.style.width = `${k * 100}%`;
+      if (stepsRef.current && pgRef.current) {
+        const b = stepsRef.current.getBoundingClientRect();
+        const q = clamp01((vh * 0.75 - b.top) / (b.height + 100));
+        pgRef.current.style.width = `${q * 100}%`;
         stepEls.forEach((el, i) => {
-          el.classList.toggle('on', k >= i / 4 + 0.04);
+          el.classList.toggle('on', q >= i / 4 + 0.04);
         });
       }
     };
@@ -222,442 +548,561 @@ export const LandingPage: React.FC = () => {
       }
     };
 
-    const onPointerMove = (e: PointerEvent) => {
-      if (window.scrollY >= 600) return;
-      const x = e.clientX / window.innerWidth - 0.5;
-      const y = e.clientY / window.innerHeight - 0.5;
-      obEls.forEach((o) => {
-        const speed = Number(o.dataset.s || 0);
-        o.style.marginLeft = `${x * speed * 160}px`;
-        o.style.marginTop = `${y * speed * 160}px`;
-      });
-    };
-
     tick();
     window.addEventListener('scroll', onScroll, { passive: true });
-    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    window.addEventListener('resize', onScroll, { passive: true });
 
     return () => {
-      io.disconnect();
+      ioHero.disconnect();
+      ioNav.disconnect();
       window.removeEventListener('scroll', onScroll);
-      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('resize', onScroll);
       if (scrollRaf) window.cancelAnimationFrame(scrollRaf);
     };
   }, []);
 
-  const handleStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const hs = hsRef.current;
-    const sheets = sheetsRef.current;
-    if (!hs || !sheets) return;
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
-    const r = hs.getBoundingClientRect();
-    const x = (e.clientX - r.left) / r.width - 0.5;
-    const y = (e.clientY - r.top) / r.height - 0.5;
-    sheets.style.setProperty('--ry', `${-16 + x * 14}deg`);
-    sheets.style.setProperty('--rx', `${8 - y * 12}deg`);
-  };
-
-  const handleStagePointerLeave = () => {
-    const sheets = sheetsRef.current;
-    if (!sheets) return;
-    sheets.style.removeProperty('--ry');
-    sheets.style.removeProperty('--rx');
-  };
-
-  const pillClass =
-    heroStatus === 'paid' ? 'ig-pill paid' : heroStatus === 'sent' ? 'ig-pill' : 'ig-pill dr';
-  const pillLabel = heroStatus === 'paid' ? 'Paid' : heroStatus === 'sent' ? 'Sent' : 'Draft';
+  const isDark = settings.theme === 'dark';
 
   return (
     <div ref={rootRef} className="ig-landing">
-      <nav className="ig-nav" aria-label="Main navigation">
-        <div className="ig-w">
-          <a className="ig-logo" href="#top">
-            <span
-              role="img"
-              aria-label="INVO GEN logo"
-              className="brand-logo-mark w-[22px] h-[22px]"
-            />
-            INVO GEN
+      <div className="prog" ref={progRef} aria-hidden="true" />
+
+      <nav className={`ig-nav ${navHidden ? 'hd' : ''}`} aria-label="Main navigation">
+        <a className="logo" href="#top">
+          <span
+            role="img"
+            aria-label="INVO GEN logo"
+            className="brand-logo-mark w-5 h-5"
+          />
+          <span>INVO GEN</span>
+        </a>
+
+        <div className="nl">
+          <a href="#product" className={activeNavSection === 'product' ? 'act' : undefined}>
+            Product
           </a>
+          <a href="#features" className={activeNavSection === 'features' ? 'act' : undefined}>
+            Features
+          </a>
+          <a href="#how" className={activeNavSection === 'how' ? 'act' : undefined}>
+            How it works
+          </a>
+        </div>
 
-          <div className="ig-nl">
-            <a href="#product">Product</a>
-            <a href="#features">Features</a>
-            <a href="#how">How it works</a>
-          </div>
-
-          <div className="ig-ctl">
-            <button
-              type="button"
-              onClick={handleToggleTheme}
-              aria-label="Toggle theme"
-              title="Toggle light or dark theme"
-            >
-              ◐
-            </button>
-          </div>
-
+        <div className="ctl">
           <button
             type="button"
-            disabled={busy}
-            onClick={handleOpenWorkspace}
-            className="ig-btn ig-p ig-sm"
+            className="theme-btn"
+            onClick={handleToggleTheme}
+            aria-label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
+            title={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
           >
-            {busy ? 'Opening...' : 'Create Your Invoice'}
+            {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
         </div>
       </nav>
 
       <main id="top">
-        <header className="ig-hero">
-          <div className="ig-w ig-hg">
-            <div>
-              <h1>
-                Invoices that
-                <br />
-                <em>fill themselves in.</em>
-              </h1>
-              <p className="ig-lead">
-                Create, send and track invoices in minutes. Made for freelancers.
-              </p>
-              <div className="ig-cta">
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={handleOpenWorkspace}
-                  className="ig-btn ig-p"
-                >
-                  {busy ? 'Opening...' : 'Create Your Invoice'}
-                </button>
-                <a className="ig-btn" href="#features">
-                  Explore Features
-                </a>
-              </div>
-              <div className="mt-4">
-                <button
-                  type="button"
-                  onClick={() => openAuth('login')}
-                  className="text-[13px] font-medium hover:underline"
-                  style={{ color: 'var(--ig-mute)' }}
-                >
-                  Sign in to existing workspace →
-                </button>
-              </div>
+        <header className="hero">
+          <div className="arc" data-p="-.06" aria-hidden="true" />
+          <div ref={heroTextRef} className="w" style={{ position: 'relative' }}>
+            <SplitHeading
+              as="h1"
+              segments={[
+                { text: 'Invoices that ' },
+                { text: 'fill themselves in,', accent: true },
+                { br: true },
+                { text: 'so you get ' },
+                { text: 'paid faster', accent: true },
+              ]}
+            />
+            <p className="lead rv">
+              Create, send and track invoices in minutes. Made for freelancers.
+            </p>
+            <div className="cta rv">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleOpenWorkspace}
+                className="btn p"
+              >
+                {busy ? 'Opening...' : 'Create Your Invoice'}
+              </button>
+              <a className="btn" href="#features">
+                Explore Features
+              </a>
             </div>
+            <div className="rv">
+              <button
+                type="button"
+                onClick={() => openAuth('login')}
+                className="signin-link"
+              >
+                Sign in to existing workspace →
+              </button>
+            </div>
+          </div>
 
-            <div
-              ref={hsRef}
-              className="ig-hs"
-              onPointerMove={handleStagePointerMove}
-              onPointerLeave={handleStagePointerLeave}
-            >
-              <div className="ig-ring" aria-hidden="true">
-                <span>₹</span>
-                <span>$</span>
-                <span>€</span>
-                <span>£</span>
+          <div className="dw rv" ref={dwRef}>
+            <div className="dash" ref={dashRef}>
+              <div className="side">
+                <b>
+                  <span aria-hidden="true" className="brand-logo-mark w-3.5 h-3.5" />
+                  INVO GEN
+                </b>
+                <span className="on">Overview</span>
+                <span>Invoices</span>
+                <span>Clients</span>
+                <span>Projects</span>
+                <span>Payments</span>
+                <span>Transactions</span>
+                <span>Reports</span>
+                <span>Settings</span>
               </div>
-
-              <div ref={sheetsRef} className="ig-sheets">
-                <div className="ig-sh-card ig-s1" />
-                <div className="ig-sh-card ig-s2" />
-                <div className="ig-sh-card ig-s3">
-                  <div className="ig-hd">
-                    <div>
-                      <small style={{ color: 'var(--ig-mute)' }}>Invoice</small>
-                      <b>INV-0044</b>
+              <div className="main">
+                <h4>Overview</h4>
+                <div className="kp">
+                  <div>
+                    Total revenue
+                    <b>
+                      <CountUp target={6000} prefix="₹" />
+                    </b>
+                  </div>
+                  <div>
+                    Paid
+                    <b>
+                      <CountUp target={4000} prefix="₹" />
+                    </b>
+                  </div>
+                  <div>
+                    Pending
+                    <b>
+                      <CountUp target={1200} prefix="₹" />
+                    </b>
+                  </div>
+                  <div>
+                    Overdue
+                    <b>
+                      <CountUp target={800} prefix="₹" />
+                    </b>
+                  </div>
+                </div>
+                <div className="row2">
+                  <div className="pn cs">
+                    Revenue overview
+                    <span className="tip">₹2,000 · Nov</span>
+                    <AreaLineChart
+                      data={[20, 34, 28, 46, 40, 62, 54, 78, 70, 92]}
+                      gradientId="g1"
+                    />
+                  </div>
+                  <div className="pn">
+                    Recent invoices
+                    <div className="tr">
+                      <span>INV-0043</span>
+                      <i className="pill">Sent</i>
                     </div>
-                    <i className={pillClass}>{pillLabel}</i>
-                  </div>
-
-                  <div className="ig-ln" style={{ animationDelay: '.5s' }}>
-                    <span>Logo design</span>
-                    <b style={{ font: '500 13px var(--ig-b)', fontVariantNumeric: 'tabular-nums' }}>
-                      ₹4,000
-                    </b>
-                  </div>
-                  <div className="ig-ln" style={{ animationDelay: '.8s' }}>
-                    <span>Video edit</span>
-                    <b style={{ font: '500 13px var(--ig-b)', fontVariantNumeric: 'tabular-nums' }}>
-                      ₹6,500
-                    </b>
-                  </div>
-                  <div className="ig-ln" style={{ animationDelay: '1.1s' }}>
-                    <span>Motion pack</span>
-                    <b style={{ font: '500 13px var(--ig-b)', fontVariantNumeric: 'tabular-nums' }}>
-                      ₹3,500
-                    </b>
-                  </div>
-
-                  <div className="ig-tt">
-                    <small style={{ color: 'var(--ig-mute)' }}>Total</small>
-                    <b>{formatInr(heroTotal)}</b>
+                    <div className="tr">
+                      <span>INV-0042</span>
+                      <i className="pill paid">Paid</i>
+                    </div>
+                    <div className="tr">
+                      <span>INV-0041</span>
+                      <i className="pill od">Overdue</i>
+                    </div>
+                    <div className="tr">
+                      <span>INV-0040</span>
+                      <i className="pill pend">Pending</i>
+                    </div>
                   </div>
                 </div>
               </div>
+            </div>
 
-              <div
-                className="ig-ob ig-chip ig-c1 ig-card"
-                data-s=".1"
-                style={{
-                  opacity: chipPaidVisible ? 1 : 0,
-                  scale: chipPaidVisible ? '1' : '0.9',
-                }}
-              >
-                <small>Payment received</small>
-                <b>₹14,000</b>
-              </div>
-
-              <div className="ig-ob ig-chip ig-c2 ig-card" data-s=".08">
-                <QrCodeGraphic />
-                <small>Scan to pay · UPI</small>
-              </div>
-
-              <div className="ig-ob ig-chip ig-c3 ig-card" data-s=".05">
-                <small>Due in 14 days</small>
-              </div>
+            <div className="fl f1" data-s=".1">
+              <span>Payment received · UPI</span>
+              <b>
+                <CountUp target={2000} prefix="₹" />
+              </b>
+            </div>
+            <div className="fl f2" data-s=".07">
+              <QrCodeGraphic className="qr" />
+              <span>Scan to pay</span>
             </div>
           </div>
         </header>
 
-        <section className="ig-blk" id="product">
-          <div className="ig-w ig-show">
-            <div className="ig-rv">
-              <h2>
-                Your whole billing desk, <em>one screen.</em>
-              </h2>
-              <p className="ig-lead" style={{ marginTop: 16 }}>
-                Dashboard, editor and payments in one calm workspace.
-              </p>
+        <section className="mq" aria-label="Who Invo Gen is for">
+          <p>Built for people who bill by the project</p>
+          <div className="mt">
+            <div className="mr">
+              {[...MARQUEE_ROLES, ...MARQUEE_ROLES].map((role, idx) => (
+                <span key={`${role}-${idx}`}>{role}</span>
+              ))}
             </div>
+          </div>
+        </section>
 
-            <div className="ig-stage ig-rv">
-              <div ref={winRef} className="ig-win">
-                <div className="ig-side-nav">
-                  <b className="flex items-center gap-1.5">
-                    <span
-                      aria-hidden="true"
-                      className="brand-logo-mark w-3.5 h-3.5"
-                    />
-                    INVO GEN
-                  </b>
-                  <span className="on">Overview</span>
-                  <span>Invoices</span>
-                  <span>Clients</span>
-                  <span>Payments</span>
-                  <span>Reports</span>
-                </div>
-
-                <div className="ig-main">
-                  <h4>Overview</h4>
-                  <div className="ig-kp">
-                    <div>
-                      Revenue<b>₹6,000</b>
-                    </div>
-                    <div>
-                      Paid<b>₹4,000</b>
-                    </div>
-                    <div>
-                      Pending<b>₹1,200</b>
-                    </div>
-                    <div>
-                      Overdue<b>₹800</b>
-                    </div>
-                  </div>
+        <section className="blk" id="product">
+          <div className="w sp">
+            <div data-scrub="1">
+              <SplitHeading
+                as="h2"
+                scrub
+                segments={[
+                  { text: 'Clarity', accent: true },
+                  { text: ' and ' },
+                  { text: 'control', accent: true },
+                  { text: ' in every click' },
+                ]}
+              />
+              <p className="lead" style={{ marginTop: 18 }}>
+                Create, track and get paid from one calm workspace.
+              </p>
+              <div className="prod-list">
+                <div className="prod-item">
+                  <span>01</span>
                   <div>
-                    <div className="ig-tr">
-                      <span>INV-0043</span>
-                      <span>Client</span>
-                      <span className="tabular-nums">₹2,600</span>
-                      <span>
-                        <i className="ig-pill">Sent</i>
-                      </span>
-                    </div>
-                    <div className="ig-tr">
-                      <span>INV-0042</span>
-                      <span>Client</span>
-                      <span className="tabular-nums">₹600</span>
-                      <span>
-                        <i className="ig-pill paid">Paid</i>
-                      </span>
-                    </div>
-                    <div className="ig-tr">
-                      <span>INV-0041</span>
-                      <span>Client</span>
-                      <span className="tabular-nums">₹800</span>
-                      <span>
-                        <i className="ig-pill od">Overdue</i>
-                      </span>
-                    </div>
+                    <strong>Instant totals</strong> — quantities, discounts and optional GST update live.
+                  </div>
+                </div>
+                <div className="prod-item">
+                  <span>02</span>
+                  <div>
+                    <strong>Saved clients</strong> — auto-fill billing details and tax IDs in one click.
+                  </div>
+                </div>
+                <div className="prod-item">
+                  <span>03</span>
+                  <div>
+                    <strong>Payment ledger</strong> — partial payments, UPI QR and receipts stay in sync.
                   </div>
                 </div>
               </div>
+            </div>
 
-              <div className="ig-card ig-ed">
-                <small>New invoice · INV-0044</small>
-                <div className="ig-r">
-                  <span>Video edit</span>
-                  <b style={{ fontSize: 14, display: 'inline' }}>₹2,000</b>
+            <div data-scrub="1">
+              <div
+                className="panel"
+                onPointerEnter={() => setPanelHovered(true)}
+                onPointerLeave={() => setPanelHovered(false)}
+              >
+                <div className="tags" role="tablist" aria-label="Workspace capabilities">
+                  {PRODUCT_FEATURES.map(([label], idx) => (
+                    <button
+                      key={label}
+                      type="button"
+                      className="tag"
+                      aria-pressed={activeTag === idx}
+                      onClick={() => setActiveTag(idx)}
+                    >
+                      {label}
+                    </button>
+                  ))}
                 </div>
-                <div className="ig-r">
-                  <span>Motion pack</span>
-                  <b style={{ fontSize: 14, display: 'inline' }}>₹600</b>
+                <div className="show" aria-live="polite">
+                  <div className="show-top" key={`top-${activeTag}`}>
+                    <span>{PRODUCT_FEATURES[activeTag][0]}</span>
+                  </div>
+                  <b key={`desc-${activeTag}`}>{PRODUCT_FEATURES[activeTag][1]}</b>
+                  <div className="show-preview" key={`prev-${activeTag}`}>
+                    {activeTag === 0 && (
+                      <>
+                        <span>Brand identity ₹4,500 + Retouch ₹1,500</span>
+                        <span className="show-val">Total ₹6,000</span>
+                      </>
+                    )}
+                    {activeTag === 1 && (
+                      <div className="show-chip-row">
+                        <span className="show-chip on">Minimal Editorial</span>
+                        <span className="show-chip">Modern Card</span>
+                        <span className="show-chip">Bold Statement</span>
+                      </div>
+                    )}
+                    {activeTag === 2 && (
+                      <div className="show-chip-row">
+                        <span className="pill">Sent</span>
+                        <span className="pill pend">Pending</span>
+                        <span className="pill paid">Paid</span>
+                        <span className="pill od">Overdue</span>
+                      </div>
+                    )}
+                    {activeTag === 3 && (
+                      <div className="show-chip-row">
+                        <span className="show-chip on">INR ₹</span>
+                        <span className="show-chip">USD $</span>
+                        <span className="show-chip">EUR €</span>
+                        <span className="show-chip">GBP £</span>
+                      </div>
+                    )}
+                    {activeTag === 4 && (
+                      <>
+                        <span>Subtotal ₹10,000 · GST 18% (₹1,800)</span>
+                        <span className="show-val">₹11,800</span>
+                      </>
+                    )}
+                    {activeTag === 5 && (
+                      <>
+                        <span>Dynamic UPI QR embedded on PDF &amp; link</span>
+                        <span className="show-chip on">Scan to pay · ₹6,000</span>
+                      </>
+                    )}
+                    {activeTag === 6 && (
+                      <div className="show-chip-row">
+                        <span className="show-chip on">12 Invoices</span>
+                        <span className="show-chip">8 Clients</span>
+                        <span className="show-chip">5 Projects</span>
+                      </div>
+                    )}
+                  </div>
                 </div>
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'flex-end',
-                    paddingTop: 10,
-                  }}
-                >
-                  <small>Total</small>
-                  <b>₹2,600</b>
+              </div>
+              <div className="mini">
+                <div className="mini-card">
+                  <div className="mini-head">
+                    <div>
+                      <b>PAYMENTS</b>
+                      Log every payment.
+                    </div>
+                  </div>
+                  <div className="mini-meta">
+                    <span>UPI · INV-0042</span>
+                    <span className="show-val">+₹2,000</span>
+                  </div>
+                </div>
+                <div className="mini-card">
+                  <div className="mini-head">
+                    <div>
+                      <b>REPORTS</b>
+                      Revenue by month.
+                    </div>
+                    <div className="mini-bars" aria-hidden="true">
+                      <i style={{ height: '42%' }} />
+                      <i style={{ height: '65%' }} />
+                      <i style={{ height: '54%' }} />
+                      <i style={{ height: '95%' }} />
+                    </div>
+                  </div>
+                  <div className="mini-meta">
+                    <span>This quarter</span>
+                    <span className="show-val">₹14,000</span>
+                  </div>
                 </div>
               </div>
             </div>
           </div>
         </section>
 
-        <section className="ig-blk" id="features" style={{ paddingTop: 20 }}>
-          <div className="ig-w">
-            <h2 className="ig-rv" style={{ maxWidth: 560 }}>
-              Everything an invoice needs. <em>Nothing it doesn’t.</em>
-            </h2>
-
-            <div className="ig-bento">
-              <div className="ig-f ig-t ig-rv">
-                <div className="ig-vis">
-                  <span className="ig-card" style={{ padding: '8px 12px', flex: 1 }}>
-                    Video edit · <b style={{ display: 'inline', fontSize: 14 }}>₹2,000</b>
-                  </span>
-                  <span className="ig-card" style={{ padding: '8px 12px' }}>
-                    + Add item
-                  </span>
-                </div>
-                <div>
-                  <h3>Simple creation</h3>
-                  <p>Add items. The total adds itself.</p>
-                </div>
-              </div>
-
-              <div className="ig-f ig-t ig-rv">
-                <div className="ig-vis">
-                  <i className="ig-pill dr">Draft</i>
-                  <i className="ig-pill">Sent</i>
-                  <i className="ig-pill pend">Pending</i>
-                  <i className="ig-pill paid">Paid</i>
-                  <i className="ig-pill od">Overdue</i>
-                  <i className="ig-pill gh">Ghosted</i>
-                </div>
-                <div>
-                  <h3>Payment status</h3>
-                  <p>Know who has paid at a glance.</p>
+        <section className="blk" id="features" style={{ paddingTop: 28 }}>
+          <div className="w">
+            <SplitHeading
+              as="h2"
+              scrub
+              className="ctr"
+              segments={[
+                { text: 'Your billing, backed by ' },
+                { text: 'clarity', accent: true },
+              ]}
+            />
+            <div className="bento">
+              <div className="bc ac" data-scrub="1">
+                <h3>Payment tracking</h3>
+                <p>Draft, sent, pending, paid, overdue. Always clear.</p>
+                <div className="bars" aria-hidden="true">
+                  <i style={{ '--h2': '45%' } as React.CSSProperties} />
+                  <i style={{ '--h2': '75%' } as React.CSSProperties} />
+                  <i style={{ '--h2': '35%' } as React.CSSProperties} />
+                  <i style={{ '--h2': '62%' } as React.CSSProperties} />
+                  <i style={{ '--h2': '92%' } as React.CSSProperties} />
+                  <i style={{ '--h2': '68%' } as React.CSSProperties} />
                 </div>
               </div>
 
-              <div className="ig-f ig-rv">
-                <div className="ig-vis">
-                  <div className="ig-coins">
+              <div className="bc" data-scrub="1">
+                <h3>Revenue reports</h3>
+                <p>See what you earned, month by month.</p>
+                <AreaLineChart
+                  data={[30, 26, 44, 38, 58, 50, 72, 66, 88, 80]}
+                  gradientId="g2"
+                  className="lc"
+                  showGrid
+                />
+              </div>
+
+              <div className="bc" data-scrub="1">
+                <h3>Paid vs pending</h3>
+                <p>Know what’s collected and what’s due.</p>
+                <div className="dn">
+                  <svg viewBox="0 0 100 100" width="144" height="144" aria-hidden="true">
+                    <circle className="t" cx="50" cy="50" r="40" />
+                    <circle className="v" cx="50" cy="50" r="40" />
+                  </svg>
+                  <span ref={donutPctRef}>0%</span>
+                </div>
+                <div className="lg">
+                  <span>
+                    <i aria-hidden="true" />
+                    Paid
+                  </span>
+                  <span>
+                    <i className="o" aria-hidden="true" />
+                    Pending
+                  </span>
+                </div>
+              </div>
+
+              <div className="bc s" data-scrub="1">
+                <h3>Multi-currency</h3>
+                <p>Bill in ₹, $, € and more.</p>
+                <div className="cur" aria-hidden="true">
+                  <div className="cr">
                     <span>₹</span>
                     <span>$</span>
                     <span>€</span>
+                    <span>£</span>
+                    <span>₹</span>
                   </div>
                 </div>
-                <div>
-                  <h3>Multi-currency</h3>
-                  <p>Bill anyone, anywhere.</p>
+              </div>
+
+              <div className="bc s" data-scrub="1">
+                <h3>Templates</h3>
+                <p>Switch the look in one click.</p>
+                <div className="tp" aria-hidden="true">
+                  <i />
+                  <i />
+                  <i />
                 </div>
               </div>
 
-              <div className="ig-f ig-rv">
-                <div className="ig-vis">
-                  <span style={{ color: 'var(--ig-mute)' }}>GST</span>
-                  <button
-                    type="button"
-                    className="ig-tog"
-                    aria-pressed={taxEnabled}
-                    aria-label="Toggle tax"
-                    onClick={() => setTaxEnabled((prev) => !prev)}
-                  />
-                  <b style={{ font: '600 18px var(--ig-h)', fontVariantNumeric: 'tabular-nums' }}>
-                    {taxEnabled ? '₹3,068' : '₹2,600'}
-                  </b>
-                </div>
-                <div>
-                  <h3>Optional tax</h3>
-                  <p>Switch GST on only when needed.</p>
-                </div>
-              </div>
-
-              <div className="ig-f ig-rv">
-                <div className="ig-vis">
-                  <QrCodeGraphic marginBottomZero />
-                </div>
-                <div>
-                  <h3>UPI QR code</h3>
-                  <p>Clients scan and pay.</p>
-                </div>
-              </div>
-
-              <div className="ig-f ig-t ig-rv">
-                <div className="ig-vis">
-                  <span className="ig-card" style={{ padding: '8px 12px' }}>
-                    Templates
-                  </span>
-                  <span className="ig-card" style={{ padding: '8px 12px' }}>
-                    Clients
-                  </span>
-                  <span className="ig-card" style={{ padding: '8px 12px' }}>
-                    Reports
-                  </span>
-                </div>
-                <div>
-                  <h3>Dashboard and management</h3>
-                  <p>Invoices, clients and payments in one place.</p>
-                </div>
-              </div>
-
-              <div className="ig-f ig-t ig-rv">
-                <div className="ig-vis">
-                  <span className="ig-card" style={{ padding: '8px 12px' }}>
-                    UPI · 28 Nov · <b style={{ display: 'inline', fontSize: 14 }}>₹2,000</b>
-                  </span>
-                </div>
-                <div>
-                  <h3>Record payments</h3>
-                  <p>Log a payment and the balance updates.</p>
+              <div className="bc s" data-scrub="1">
+                <h3>UPI QR code</h3>
+                <p>Clients scan the QR and pay.</p>
+                <div className="qq" aria-hidden="true">
+                  <QrCodeGraphic />
+                  <i className="scan" />
                 </div>
               </div>
             </div>
           </div>
         </section>
 
-        <section className="ig-blk" id="how">
-          <div className="ig-w">
-            <h2 className="ig-rv">
-              Four steps. <em>Done.</em>
-            </h2>
-            <div ref={stepsRef} className="ig-steps">
-              <div ref={pgRef} className="ig-pg" />
-              <div className="ig-st ig-rv">
-                <div className="ig-n">1</div>
+        <section className="blk ba" id="why">
+          <div className="w">
+            <SplitHeading
+              as="h2"
+              scrub
+              className="ctr"
+              segments={[
+                { text: 'From ' },
+                { text: 'chasing', accent: true },
+                { text: ' to ' },
+                { text: 'getting paid', accent: true },
+              ]}
+            />
+            <div className="bg2">
+              <div className="bx old l" data-scrub="1">
+                <small>Before</small>
+                <h3>Spreadsheets, DMs and guesswork</h3>
+                <ul>
+                  <li>Copy-pasting last month’s invoice</li>
+                  <li>“Did they get it?” messages</li>
+                  <li>No idea who paid what</li>
+                  <li>Totals worked out by hand</li>
+                </ul>
+              </div>
+              <div className="bx new r" data-scrub="1">
+                <small>With Invo Gen</small>
+                <h3>One calm workspace</h3>
+                <ul>
+                  <li>Items add up on their own</li>
+                  <li>Every status, at a glance</li>
+                  <li>A UPI QR on every invoice</li>
+                  <li>Revenue reports by month</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section className="blk" id="demo">
+          <div className="w sp">
+            <div className="l" data-scrub="1">
+              <SplitHeading
+                as="h2"
+                scrub
+                segments={[
+                  { text: 'Watch it ' },
+                  { text: 'fill itself in', accent: true },
+                ]}
+              />
+              <p className="lead" style={{ marginTop: 18 }}>
+                Pick a client and the details, line items and total fall into place, ready to send.
+              </p>
+            </div>
+
+            <div className="r" data-scrub="1">
+              <div className="inv" id="inv" ref={invRef}>
+                <div className="ih">
+                  <b>INVOICE</b>
+                  <span>INV-0044</span>
+                </div>
+                <div className="ic">
+                  <small>Billed to</small>
+                  <span className="ty" ref={typedClientRef} />
+                </div>
+                <div className="ir">
+                  <span>Logo animation</span>
+                  <b>₹2,500</b>
+                </div>
+                <div className="ir">
+                  <span>Reel edit · 3 videos</span>
+                  <b>₹1,800</b>
+                </div>
+                <div className="ir">
+                  <span>Motion graphics pack</span>
+                  <b>₹1,700</b>
+                </div>
+                <div className="it">
+                  <span>Total</span>
+                  <b ref={demoTotalRef} style={{ fontVariantNumeric: 'tabular-nums' }}>
+                    ₹0
+                  </b>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section className="blk" id="how">
+          <div className="w">
+            <SplitHeading
+              as="h2"
+              scrub
+              segments={[
+                { text: 'Four steps. ' },
+                { text: 'Done.', accent: true },
+              ]}
+            />
+            <div className="steps" ref={stepsRef}>
+              <div className="pg" ref={pgRef} aria-hidden="true" />
+              <div className="st" data-scrub="1">
+                <div className="n">1</div>
                 <h3>Create</h3>
                 <p>Pick a client, add items.</p>
               </div>
-              <div className="ig-st ig-rv">
-                <div className="ig-n">2</div>
+              <div className="st" data-scrub="1">
+                <div className="n">2</div>
                 <h3>Customize</h3>
                 <p>Preview it live.</p>
               </div>
-              <div className="ig-st ig-rv">
-                <div className="ig-n">3</div>
+              <div className="st" data-scrub="1">
+                <div className="n">3</div>
                 <h3>Send</h3>
                 <p>Share it with your client.</p>
               </div>
-              <div className="ig-st ig-rv">
-                <div className="ig-n">4</div>
+              <div className="st" data-scrub="1">
+                <div className="n">4</div>
                 <h3>Get paid</h3>
                 <p>Track every payment.</p>
               </div>
@@ -665,24 +1110,30 @@ export const LandingPage: React.FC = () => {
           </div>
         </section>
 
-        <section className="ig-fin">
-          <div className="ig-w">
-            <h2 className="ig-rv">
-              Start the next one. <em>It takes two minutes.</em>
-            </h2>
-            <div className="ig-cta ig-rv">
+        <section className="fin">
+          <div className="arc" data-p="-.06" aria-hidden="true" />
+          <div className="w">
+            <SplitHeading
+              as="h2"
+              scrub
+              segments={[
+                { text: 'Start your next invoice, ' },
+                { text: 'in two minutes', accent: true },
+              ]}
+            />
+            <div className="cta" data-scrub="1">
               <button
                 type="button"
                 disabled={busy}
                 onClick={handleOpenWorkspace}
-                className="ig-btn ig-p"
+                className="btn p"
               >
                 {busy ? 'Opening...' : 'Create Your Invoice'}
               </button>
               <button
                 type="button"
                 onClick={() => openAuth('login')}
-                className="ig-btn"
+                className="btn"
               >
                 Sign In
               </button>
@@ -692,35 +1143,25 @@ export const LandingPage: React.FC = () => {
       </main>
 
       <footer className="ig-footer">
-        <div className="ig-w">
-          <a className="ig-logo" href="#top">
-            <span
-              aria-hidden="true"
-              className="brand-logo-mark w-4 h-4"
-            />
-            INVO GEN
+        <div className="w">
+          <a className="logo" href="#top">
+            <span aria-hidden="true" className="brand-logo-mark w-4 h-4" />
+            <span>INVO GEN</span>
           </a>
-
-          <div className="ig-fl">
+          <div className="fk">
             <a href="#features">Features</a>
             <a href="#how">How it works</a>
-            <button
-              type="button"
-              onClick={() => openAuth('login')}
-              className="hover:underline"
-            >
+            <button type="button" onClick={() => openAuth('login')}>
               Sign In
             </button>
-            <button
-              type="button"
-              onClick={handleOpenWorkspace}
-              className="hover:underline"
-            >
+            <button type="button" onClick={handleOpenWorkspace}>
               Create
             </button>
           </div>
-
           <span>© 2026 Invo Gen</span>
+        </div>
+        <div className="big" aria-hidden="true">
+          INVO GEN
         </div>
       </footer>
 

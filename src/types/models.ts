@@ -251,7 +251,7 @@ export interface ActivityLog {
   id: string;
   ownerId: string;
   action: string;
-  entityType: 'client' | 'invoice' | 'payment' | 'transaction' | 'settings';
+  entityType: 'client' | 'project' | 'invoice' | 'payment' | 'transaction' | 'settings';
   entityId: string;
   entityLabel?: string;
   summary: string;

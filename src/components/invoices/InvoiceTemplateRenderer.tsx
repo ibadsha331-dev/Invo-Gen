@@ -8,6 +8,7 @@ import {
   resolveInvoiceTheme,
 } from '../../lib/invoiceColors';
 import { resolveInvoiceUpi, useUpiQrDataUrl } from '../../lib/upi';
+import { useResolvedAssetUrl } from '../../lib/storage';
 import type { Invoice, InvoiceItem, InvoiceTemplateId } from '../../types/models';
 
 export const TEMPLATE_CATALOG: {
@@ -87,6 +88,7 @@ export const InvoiceTemplateRenderer: React.FC<Props> = ({ invoice, itemsOverrid
 
   const upiResolution = resolveInvoiceUpi(invoice);
   const upiQrDataUrl = useUpiQrDataUrl(upiResolution);
+  const resolvedLogoUrl = useResolvedAssetUrl(biz.logoDataUrl);
 
   const renderTotalsStack = (variant: 'bold' | 'editorial' | 'card' | 'agency') => (
     <div className="w-full max-w-[265px] ml-auto space-y-1.5 text-[12px] text-slate-600">
@@ -385,9 +387,9 @@ export const InvoiceTemplateRenderer: React.FC<Props> = ({ invoice, itemsOverrid
         >
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="flex items-start gap-4">
-              {biz.logoDataUrl && (
+              {resolvedLogoUrl && (
                 <img
-                  src={biz.logoDataUrl}
+                  src={resolvedLogoUrl}
                   alt={biz.businessName}
                   className="w-12 h-12 object-contain rounded bg-white/10 p-1"
                 />
@@ -494,8 +496,8 @@ export const InvoiceTemplateRenderer: React.FC<Props> = ({ invoice, itemsOverrid
             </p>
           </div>
           <div className="text-right text-xs text-slate-600 space-y-0.5">
-            {biz.logoDataUrl && (
-              <img src={biz.logoDataUrl} alt={biz.businessName} className="w-10 h-10 object-contain ml-auto mb-2" />
+            {resolvedLogoUrl && (
+              <img src={resolvedLogoUrl} alt={biz.businessName} className="w-10 h-10 object-contain ml-auto mb-2" />
             )}
             <p className="text-sm font-semibold text-slate-900">{biz.businessName}</p>
             {biz.address && <p className="whitespace-pre-line">{biz.address}</p>}
@@ -544,9 +546,9 @@ export const InvoiceTemplateRenderer: React.FC<Props> = ({ invoice, itemsOverrid
         <div className="p-8 space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3.5">
-              {biz.logoDataUrl && (
+              {resolvedLogoUrl && (
                 <img
-                  src={biz.logoDataUrl}
+                  src={resolvedLogoUrl}
                   alt={biz.businessName}
                   className="w-11 h-11 object-contain rounded-lg border p-1"
                   style={{ borderColor: theme.border }}
@@ -621,8 +623,8 @@ export const InvoiceTemplateRenderer: React.FC<Props> = ({ invoice, itemsOverrid
           style={{ borderColor: theme.border }}
         >
           <div className="flex items-start gap-3">
-            {biz.logoDataUrl && (
-              <img src={biz.logoDataUrl} alt={biz.businessName} className="w-11 h-11 object-contain" />
+            {resolvedLogoUrl && (
+              <img src={resolvedLogoUrl} alt={biz.businessName} className="w-11 h-11 object-contain" />
             )}
             <div>
               <h2 className="text-lg font-extrabold tracking-tight text-slate-900 uppercase">

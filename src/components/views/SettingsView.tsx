@@ -16,12 +16,22 @@ import {
 import { useAppData } from '../../context/AppDataContext';
 import { CURRENCY_LIST } from '../../lib/currencies';
 import {
+  importWorkspacePayloadToSupabase,
+  migrateSignedInFirebaseAccountToSupabase,
+  summarizeMigrationReport,
+  type RawBackupPayload,
+} from '../../lib/firebaseMigration';
+import {
   INVOICE_THEME_PRESETS,
   TEMPLATE_DEFAULT_THEMES,
   buildThemeFromPrimary,
   cleanColorThemeForStorage,
   resolveInvoiceTheme,
 } from '../../lib/invoiceColors';
+import {
+  uploadWorkspaceAsset,
+  useResolvedAssetUrl,
+} from '../../lib/storage';
 import { buildUpiUri, validateUpiId } from '../../lib/upi';
 import { TEMPLATE_CATALOG } from '../invoices/InvoiceTemplateRenderer';
 import { InlineSpinner } from '../ui/MotionPrimitives';
@@ -37,6 +47,7 @@ import type {
 export const SettingsView: React.FC = () => {
   const {
     authMode,
+    cloudUser,
     activeUserName,
     activeUserEmail,
     businessProfile,
@@ -45,11 +56,12 @@ export const SettingsView: React.FC = () => {
     invoices,
     payments,
     transactions,
+    refreshWorkspaceData,
     updateBusinessProfile,
     updateSettings,
     updateUserDisplayName,
     changePassword,
-    loadSampleDataIntoFirebase,
+    loadSampleDataIntoCloud,
     resetSandboxData,
     logout,
     deleteAccount,
@@ -171,6 +183,11 @@ export const SettingsView: React.FC = () => {
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [uploadingQr, setUploadingQr] = useState(false);
   const [savingAll, setSavingAll] = useState(false);
+  const [migratingFirebase, setMigratingFirebase] = useState(false);
+  const [importingBackup, setImportingBackup] = useState(false);
+
+  const resolvedLogoPreview = useResolvedAssetUrl(bizLogo);
+  const resolvedStaticQrPreview = useResolvedAssetUrl(upiStaticQrDataUrl);
 
   const upiIdIsValid = useMemo(() => validateUpiId(upiId), [upiId]);
   const sampleUpiUri = useMemo(() => {
@@ -184,9 +201,28 @@ export const SettingsView: React.FC = () => {
     });
   }, [upiId, upiIdIsValid, upiPayeeName, businessProfile.businessName, prefix]);
 
-  const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
+
+    if (authMode === 'cloud' && cloudUser) {
+      setUploadingLogo(true);
+      try {
+        const ref = await uploadWorkspaceAsset(file, cloudUser.id, 'logos');
+        setBizLogo(ref);
+      } catch (err) {
+        pushToast({
+          title: 'Logo upload failed',
+          description: err instanceof Error ? err.message : undefined,
+          variant: 'error',
+        });
+      } finally {
+        setUploadingLogo(false);
+      }
+      return;
+    }
+
     if (file.size > 140000) {
       pushToast({ title: 'Logo must be under 140 KB', variant: 'error' });
       return;
@@ -204,9 +240,29 @@ export const SettingsView: React.FC = () => {
     reader.readAsDataURL(file);
   };
 
-  const handleStaticQrUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleStaticQrUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
+
+    if (authMode === 'cloud' && cloudUser) {
+      setUploadingQr(true);
+      try {
+        const ref = await uploadWorkspaceAsset(file, cloudUser.id, 'upi-qr');
+        setUpiStaticQrDataUrl(ref);
+        setUpiQrMode('static');
+      } catch (err) {
+        pushToast({
+          title: 'Static QR upload failed',
+          description: err instanceof Error ? err.message : undefined,
+          variant: 'error',
+        });
+      } finally {
+        setUploadingQr(false);
+      }
+      return;
+    }
+
     if (file.size > 140000) {
       pushToast({ title: 'Static QR image must be under 140 KB', variant: 'error' });
       return;
@@ -225,6 +281,56 @@ export const SettingsView: React.FC = () => {
       pushToast({ title: 'Unable to read QR image', variant: 'error' });
     };
     reader.readAsDataURL(file);
+  };
+
+  const handleImportBackupJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || authMode !== 'cloud' || !cloudUser) return;
+    setImportingBackup(true);
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as RawBackupPayload;
+      const report = await importWorkspacePayloadToSupabase(cloudUser.id, parsed);
+      const summary = summarizeMigrationReport(report);
+      await refreshWorkspaceData();
+      pushToast({
+        title: `Imported ${summary.imported} record(s)`,
+        description: `${summary.skipped} skipped, ${summary.failed} failed`,
+        variant: summary.failed > 0 ? 'warning' : 'success',
+      });
+    } catch (err) {
+      pushToast({
+        title: 'Backup import failed',
+        description: err instanceof Error ? err.message : 'Invalid backup JSON file.',
+        variant: 'error',
+      });
+    } finally {
+      setImportingBackup(false);
+    }
+  };
+
+  const handleMigrateFromFirebase = async () => {
+    if (authMode !== 'cloud' || !cloudUser) return;
+    setMigratingFirebase(true);
+    try {
+      const report = await migrateSignedInFirebaseAccountToSupabase(cloudUser.id);
+      const summary = summarizeMigrationReport(report);
+      await refreshWorkspaceData();
+      pushToast({
+        title: `Firebase migration complete (${summary.imported} imported)`,
+        description: `${summary.skipped} skipped, ${summary.failed} failed. Firebase source data was preserved.`,
+        variant: summary.failed > 0 ? 'warning' : 'success',
+      });
+    } catch (err) {
+      pushToast({
+        title: 'Firebase migration error',
+        description: err instanceof Error ? err.message : undefined,
+        variant: 'error',
+      });
+    } finally {
+      setMigratingFirebase(false);
+    }
   };
 
   const handleBackupJson = () => {
@@ -421,7 +527,15 @@ export const SettingsView: React.FC = () => {
             {bizLogo && (
               <div className="flex items-center gap-3">
                 <div className="w-12 h-12 rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F8FAFC] dark:bg-[#0D131C] flex items-center justify-center overflow-hidden">
-                  <img src={bizLogo} alt="Business logo" className="w-full h-full object-contain p-1" />
+                  {resolvedLogoPreview ? (
+                    <img
+                      src={resolvedLogoPreview}
+                      alt="Business logo"
+                      className="w-full h-full object-contain p-1"
+                    />
+                  ) : (
+                    <InlineSpinner className="w-4 h-4 text-[#2B82C9]" />
+                  )}
                 </div>
                 <button
                   type="button"
@@ -768,11 +882,15 @@ export const SettingsView: React.FC = () => {
                 {uploadingQr ? (
                   <InlineSpinner className="w-5 h-5 text-[#2B82C9]" />
                 ) : upiQrMode === 'static' && upiStaticQrDataUrl ? (
-                  <img
-                    src={upiStaticQrDataUrl}
-                    alt="Static UPI QR"
-                    className="w-full h-full object-contain p-1"
-                  />
+                  resolvedStaticQrPreview ? (
+                    <img
+                      src={resolvedStaticQrPreview}
+                      alt="Static UPI QR"
+                      className="w-full h-full object-contain p-1"
+                    />
+                  ) : (
+                    <InlineSpinner className="w-5 h-5 text-[#2B82C9]" />
+                  )
                 ) : (
                   <QrCode className="w-7 h-7 text-[#2B82C9]" />
                 )}
@@ -1097,12 +1215,12 @@ export const SettingsView: React.FC = () => {
             </h2>
             <p className="text-xs text-[#64748B] dark:text-[#94A3B8]">
               Signed in via{' '}
-              {authMode === 'firebase'
-                ? 'Firebase Cloud Account'
+              {authMode === 'cloud'
+                ? 'Supabase Cloud Account'
                 : 'Demo Account — You are in a demo account now'}{' '}
               ({activeUserEmail})
             </p>
-            {authMode === 'firebase' && (
+            {authMode === 'cloud' && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
                 <div className="space-y-2">
                   <label className={labelCls}>Display Name</label>
@@ -1172,15 +1290,45 @@ export const SettingsView: React.FC = () => {
                 <Download className="w-3.5 h-3.5 text-[#2B82C9] dark:text-[#60A5FA]" />{' '}
                 Download JSON Backup
               </button>
-              {authMode === 'firebase' ? (
-                <button
-                  type="button"
-                  onClick={() => void loadSampleDataIntoFirebase()}
-                  className="px-4 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-2"
-                >
-                  <Database className="w-3.5 h-3.5 text-[#2B82C9] dark:text-[#60A5FA]" />{' '}
-                  Load Starter Studio Data
-                </button>
+              {authMode === 'cloud' ? (
+                <>
+                  <label className="px-4 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-2 cursor-pointer">
+                    {importingBackup ? (
+                      <InlineSpinner className="w-3.5 h-3.5 text-[#2B82C9]" />
+                    ) : (
+                      <Upload className="w-3.5 h-3.5 text-[#2B82C9] dark:text-[#60A5FA]" />
+                    )}{' '}
+                    Import JSON Backup
+                    <input
+                      type="file"
+                      accept="application/json"
+                      disabled={importingBackup}
+                      onChange={(e) => void handleImportBackupJson(e)}
+                      className="hidden"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    disabled={migratingFirebase}
+                    onClick={() => void handleMigrateFromFirebase()}
+                    className="px-4 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-2 disabled:opacity-60"
+                  >
+                    {migratingFirebase ? (
+                      <InlineSpinner className="w-3.5 h-3.5 text-[#2B82C9]" />
+                    ) : (
+                      <Database className="w-3.5 h-3.5 text-[#2B82C9] dark:text-[#60A5FA]" />
+                    )}{' '}
+                    Migrate from Firebase Backup
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void loadSampleDataIntoCloud()}
+                    className="px-4 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-2"
+                  >
+                    <Database className="w-3.5 h-3.5 text-[#2B82C9] dark:text-[#60A5FA]" />{' '}
+                    Load Starter Studio Data
+                  </button>
+                </>
               ) : (
                 <button
                   type="button"

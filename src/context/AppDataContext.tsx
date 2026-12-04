@@ -1,44 +1,5 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  createUserWithEmailAndPassword,
-  deleteUser,
-  onAuthStateChanged,
-  sendEmailVerification,
-  sendPasswordResetEmail,
-  signInWithEmailAndPassword,
-  signInWithPopup,
-  signOut,
-  updatePassword,
-  updateProfile,
-  type User,
-} from 'firebase/auth';
-import {
-  collection,
-  deleteDoc,
-  doc,
-  getDoc,
-  getDocs,
-  onSnapshot,
-  query,
-  runTransaction,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  where,
-  writeBatch,
-  type Timestamp,
-} from 'firebase/firestore';
-import {
-  auth,
-  db,
-  generateId,
-  googleProvider,
-  handleFirestoreError,
-  OperationType,
-  testConnection,
-} from '../lib/firebase';
-import { clearSandboxState, loadSandboxState, saveSandboxState } from '../lib/sandboxDb';
-import { createSeedWorkspace, type WorkspaceDataset } from '../lib/seedData';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import type { User } from '@supabase/supabase-js';
 import {
   calculateInvoiceTotals,
   computeInvoiceStatus,
@@ -50,7 +11,44 @@ import {
   normalizeItemsWithTotals,
   roundCurrency,
 } from '../lib/finance';
-import { INVOICE_THEME_PRESETS, cleanColorThemeForStorage } from '../lib/invoiceColors';
+import { generateId } from '../lib/ids';
+import { cleanColorThemeForStorage } from '../lib/invoiceColors';
+import { clearSandboxState, loadSandboxState, saveSandboxState } from '../lib/sandboxDb';
+import { createSeedWorkspace, type WorkspaceDataset } from '../lib/seedData';
+import { uploadBase64AssetIfNeeded } from '../lib/storage';
+import {
+  formatSupabaseError,
+  getSupabaseClient,
+  isSupabaseConfigured,
+  supabase,
+  testSupabaseConnection,
+} from '../lib/supabase';
+import {
+  appendActivityLogDb,
+  archiveClientDb,
+  deleteClientDb,
+  deleteDraftInvoiceAtomicDb,
+  deleteMyAccountDb,
+  deleteTransactionDb,
+  editPaymentAtomicDb,
+  ensureSupabaseUserBootstrap,
+  fetchWorkspaceDataset,
+  importClientsBatchDb,
+  importInvoicesBatchDb,
+  loadSampleDataIntoSupabase,
+  markAllNotificationsReadDb,
+  markNotificationReadDb,
+  recordPaymentAtomicDb,
+  saveClientDb,
+  saveInvoiceAtomicDb,
+  saveTransactionDb,
+  subscribeWorkspaceRealtime,
+  updateInvoiceAppearanceDb,
+  updateInvoiceStatusDb,
+  updateUserDisplayNameDb,
+  upsertBusinessProfileDb,
+  upsertSettingsDb,
+} from '../lib/supabaseDb';
 import type { ParsedClientImportRow, ParsedInvoiceImportRow } from '../lib/csv';
 import type {
   ActivityLog,
@@ -74,15 +72,17 @@ export interface ToastMessage {
   variant: 'success' | 'error' | 'info' | 'warning';
 }
 
-export type AuthMode = 'guest' | 'firebase' | 'sandbox';
+export type AuthMode = 'guest' | 'cloud' | 'sandbox';
 
 interface AppDataContextValue {
   authMode: AuthMode;
   authReady: boolean;
   loadingData: boolean;
   refreshingDashboard: boolean;
+  passwordRecoveryActive: boolean;
+  clearPasswordRecovery: () => void;
   refreshWorkspaceData: (options?: { showSkeleton?: boolean }) => Promise<void>;
-  firebaseUser: User | null;
+  cloudUser: User | null;
   activeUserName: string;
   activeUserEmail: string;
   activeUserPhoto: string;
@@ -101,12 +101,16 @@ interface AppDataContextValue {
   // Auth Actions
   signInWithGoogle: () => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<void>;
-  signUpWithEmail: (name: string, email: string, password: string) => Promise<void>;
+  signUpWithEmail: (
+    name: string,
+    email: string,
+    password: string
+  ) => Promise<{ requiresEmailVerification: boolean }>;
   sendPasswordReset: (email: string) => Promise<void>;
   changePassword: (newPassword: string) => Promise<void>;
   enterSandboxMode: () => Promise<void>;
   resetSandboxData: () => Promise<void>;
-  loadSampleDataIntoFirebase: () => Promise<void>;
+  loadSampleDataIntoCloud: () => Promise<void>;
   logout: () => Promise<void>;
   deleteAccount: () => Promise<void>;
 
@@ -144,7 +148,10 @@ interface AppDataContextValue {
 
   // Payments & Transactions
   recordPayment: (payment: Omit<Payment, 'id' | 'ownerId'>) => Promise<Payment>;
-  editPayment: (paymentId: string, patch: Partial<Pick<Payment, 'amount' | 'paymentDate' | 'method' | 'referenceNumber' | 'notes'>>) => Promise<void>;
+  editPayment: (
+    paymentId: string,
+    patch: Partial<Pick<Payment, 'amount' | 'paymentDate' | 'method' | 'referenceNumber' | 'notes'>>
+  ) => Promise<void>;
   saveTransaction: (tx: Omit<Transaction, 'id' | 'ownerId'> & { id?: string }) => Promise<void>;
   deleteTransaction: (txId: string) => Promise<void>;
 
@@ -155,25 +162,6 @@ interface AppDataContextValue {
 
 const AppDataContext = createContext<AppDataContextValue | null>(null);
 
-function cleanObj<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(obj)) {
-    if (v !== undefined) {
-      out[k] = v;
-    }
-  }
-  return out;
-}
-
-function toIsoDate(ts: unknown): string | undefined {
-  if (!ts) return undefined;
-  if (typeof ts === 'string') return ts;
-  if (typeof (ts as Timestamp).toDate === 'function') {
-    return (ts as Timestamp).toDate().toISOString();
-  }
-  return undefined;
-}
-
 const DEFAULT_SEED = createSeedWorkspace('sandbox_user');
 
 export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -181,18 +169,21 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [authReady, setAuthReady] = useState(false);
   const [loadingData, setLoadingData] = useState(false);
   const [refreshingDashboard, setRefreshingDashboard] = useState(false);
-  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [passwordRecoveryActive, setPasswordRecoveryActive] = useState(false);
+  const [cloudUser, setCloudUser] = useState<User | null>(null);
 
   const [dataset, setDataset] = useState<WorkspaceDataset>(DEFAULT_SEED);
-  const [invoiceItemsMap, setInvoiceItemsMap] = useState<Record<string, InvoiceItem[]>>({});
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const sandboxInitialized = useRef(false);
   const refreshTokenRef = useRef(0);
   const refreshInFlightRef = useRef<Promise<void> | null>(null);
+  const schemaWarnedRef = useRef(false);
 
   const pushToast = useCallback((toast: Omit<ToastMessage, 'id'>) => {
     const id = generateId('toast');
-    setToasts((prev) => [...prev.filter((t) => t.title !== toast.title), { ...toast, id }].slice(-2));
+    setToasts((prev) =>
+      [...prev.filter((t) => t.title !== toast.title), { ...toast, id }].slice(-2)
+    );
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 4000);
@@ -200,6 +191,10 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const clearPasswordRecovery = useCallback(() => {
+    setPasswordRecoveryActive(false);
   }, []);
 
   // Apply theme class to document root
@@ -212,9 +207,9 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   }, [dataset.settings.theme]);
 
-  // Boot Firestore connection check
+  // Boot Supabase connectivity check
   useEffect(() => {
-    void testConnection();
+    void testSupabaseConnection();
   }, []);
 
   // Persist Sandbox dataset in IndexedDB whenever mutated in sandbox mode
@@ -272,7 +267,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setLoadingData(false);
   }, []);
 
-  // Auth listener + ?autostart=1 or persisted local workspace session
+  // Supabase Auth session listener + ?autostart=1 or persisted local sandbox session
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const autoStart = params.get('autostart') === '1';
@@ -283,10 +278,23 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       hasActiveSandbox = false;
     }
 
-    const unsub = onAuthStateChanged(auth, async (user) => {
-      setFirebaseUser(user);
+    if (!isSupabaseConfigured || !supabase) {
+      if ((autoStart || hasActiveSandbox) && !sandboxInitialized.current) {
+        sandboxInitialized.current = true;
+        void enterSandboxMode().finally(() => setAuthReady(true));
+      } else {
+        setAuthReady(true);
+      }
+      return;
+    }
+
+    let mounted = true;
+
+    const applySession = async (user: User | null) => {
+      if (!mounted) return;
+      setCloudUser(user);
       if (user) {
-        setAuthMode('firebase');
+        setAuthMode('cloud');
         setAuthReady(true);
       } else {
         if ((autoStart || hasActiveSandbox) && !sandboxInitialized.current) {
@@ -295,247 +303,26 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         } else {
           setAuthMode((prev) => (prev === 'sandbox' ? 'sandbox' : 'guest'));
         }
-        setAuthReady(true);
+        if (mounted) setAuthReady(true);
       }
+    };
+
+    void supabase.auth.getSession().then(({ data }) => {
+      void applySession(data.session?.user ?? null);
     });
 
-    return () => unsub();
+    const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        setPasswordRecoveryActive(true);
+      }
+      void applySession(session?.user ?? null);
+    });
+
+    return () => {
+      mounted = false;
+      authListener.subscription.unsubscribe();
+    };
   }, [enterSandboxMode]);
-
-  // Bootstrap new Firebase user profile & settings if absent
-  const ensureFirebaseUserBootstrap = useCallback(async (user: User) => {
-    if (!user.emailVerified) return;
-    const uid = user.uid;
-    try {
-      const userRef = doc(db, 'users', uid);
-      const userSnap = await getDoc(userRef);
-      if (!userSnap.exists()) {
-        await setDoc(userRef, {
-          uid,
-          displayName: user.displayName || user.email?.split('@')[0] || 'Freelancer',
-          email: user.email || '',
-          photoUrl: user.photoURL || '',
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-
-      const bizRef = doc(db, 'business_profiles', uid);
-      const bizSnap = await getDoc(bizRef);
-      if (!bizSnap.exists()) {
-        await setDoc(bizRef, {
-          ownerId: uid,
-          businessName: user.displayName ? `${user.displayName} Studio` : 'My Freelance Studio',
-          email: user.email || '',
-          phone: '',
-          address: '',
-          website: '',
-          country: 'India',
-          taxNumber: '',
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-
-      const setRef = doc(db, 'application_settings', uid);
-      const setSnap = await getDoc(setRef);
-      if (!setSnap.exists()) {
-        await setDoc(setRef, {
-          ownerId: uid,
-          invoicePrefix: 'INV',
-          nextInvoiceNumber: 1001,
-          quotePrefix: 'QT',
-          nextQuoteNumber: 1001,
-          defaultCurrency: 'INR',
-          defaultTaxEnabled: false,
-          defaultTaxLabel: 'GST',
-          defaultTaxRate: 18,
-          taxMode: 'exclusive',
-          defaultPaymentTerms: 'Net 15',
-          defaultNotes: 'Thank you for your business.',
-          defaultPaymentInstructions: 'Please remit payment by the due date.',
-          bankDetails: '',
-          upiEnabled: false,
-          upiId: '',
-          upiPayeeName: user.displayName ? `${user.displayName} Studio` : 'My Freelance Studio',
-          upiQrMode: 'dynamic',
-          upiStaticQrDataUrl: '',
-          upiInstructions: '',
-          paymentLink: '',
-          defaultTemplate: 'minimal-editorial',
-          defaultAccentColor: '',
-          defaultColorTheme: INVOICE_THEME_PRESETS[0],
-          customThemes: [],
-          theme: 'light',
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `users/${uid}`);
-    }
-  }, []);
-
-  // Firestore real-time subscriptions when authenticated
-  useEffect(() => {
-    if (authMode !== 'firebase' || !firebaseUser) return;
-    const uid = firebaseUser.uid;
-    setLoadingData(true);
-
-    void ensureFirebaseUserBootstrap(firebaseUser);
-
-    const unsubs: (() => void)[] = [];
-
-    unsubs.push(
-      onSnapshot(
-        doc(db, 'business_profiles', uid),
-        (snap) => {
-          if (snap.exists()) {
-            const d = snap.data() as BusinessProfile;
-            setDataset((prev) => ({ ...prev, businessProfile: d }));
-          }
-        },
-        (err) => handleFirestoreError(err, OperationType.GET, `business_profiles/${uid}`)
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        doc(db, 'application_settings', uid),
-        (snap) => {
-          if (snap.exists()) {
-            const d = snap.data() as ApplicationSettings;
-            setDataset((prev) => ({
-              ...prev,
-              settings: {
-                ...DEFAULT_SEED.settings,
-                ...d,
-                quotePrefix: d.quotePrefix || 'QT',
-                nextQuoteNumber: d.nextQuoteNumber ?? 1001,
-                defaultTaxEnabled: d.defaultTaxEnabled ?? false,
-                defaultTaxLabel: d.defaultTaxLabel || 'GST',
-                upiQrMode: d.upiQrMode || 'dynamic',
-                upiInstructions: d.upiInstructions || '',
-                customThemes: Array.isArray(d.customThemes) ? d.customThemes : [],
-                theme: d.theme === 'dark' ? 'dark' : 'light',
-              },
-            }));
-          }
-          setLoadingData(false);
-        },
-        (err) => handleFirestoreError(err, OperationType.GET, `application_settings/${uid}`)
-      )
-    );
-
-    const watchCollection = <T extends { id: string }>(
-      colName: string,
-      key: keyof Pick<WorkspaceDataset, 'clients' | 'invoices' | 'payments' | 'transactions' | 'notifications' | 'activityLogs'>
-    ) => {
-      const q = query(collection(db, colName), where('ownerId', '==', uid));
-      const u = onSnapshot(
-        q,
-        (snap) => {
-          const rows = snap.docs.map((d) => {
-            const data = d.data() as Record<string, unknown>;
-            return {
-              ...data,
-              id: d.id,
-              createdAt: toIsoDate(data.createdAt),
-              updatedAt: toIsoDate(data.updatedAt),
-            } as unknown as T;
-          });
-          setDataset((prev) => ({ ...prev, [key]: rows }));
-        },
-        (err) => handleFirestoreError(err, OperationType.LIST, colName)
-      );
-      unsubs.push(u);
-    };
-
-    watchCollection<Client>('clients', 'clients');
-    watchCollection<Invoice>('invoices', 'invoices');
-    watchCollection<Payment>('payments', 'payments');
-    watchCollection<Transaction>('transactions', 'transactions');
-    watchCollection<NotificationItem>('notifications', 'notifications');
-    watchCollection<ActivityLog>('activity_logs', 'activityLogs');
-
-    return () => {
-      unsubs.forEach((fn) => fn());
-    };
-  }, [authMode, firebaseUser, ensureFirebaseUserBootstrap]);
-
-  // Subscribe to line items per invoice subcollection (avoids needing Collection Group index exemptions)
-  const invoiceIdsKey = useMemo(
-    () => dataset.invoices.map((i) => i.id).sort().join(','),
-    [dataset.invoices]
-  );
-
-  useEffect(() => {
-    if (authMode !== 'firebase' || !firebaseUser || !invoiceIdsKey) {
-      if (authMode === 'firebase') setInvoiceItemsMap({});
-      return;
-    }
-    const ids = invoiceIdsKey.split(',').filter(Boolean);
-    const itemUnsubs = ids.map((invId) =>
-      onSnapshot(
-        collection(db, 'invoices', invId, 'items'),
-        (snap) => {
-          const rows = snap.docs
-            .map((d) => ({ ...(d.data() as InvoiceItem), id: d.id }))
-            .sort((a, b) => a.sortOrder - b.sortOrder);
-          setInvoiceItemsMap((prev) => ({ ...prev, [invId]: rows }));
-        },
-        (err) => handleFirestoreError(err, OperationType.LIST, `invoices/${invId}/items`)
-      )
-    );
-    return () => {
-      itemUnsubs.forEach((fn) => fn());
-    };
-  }, [authMode, firebaseUser, invoiceIdsKey]);
-
-  // Merge Firestore invoice items into invoices seamlessly
-  const mergedInvoices = useMemo(() => {
-    if (authMode !== 'firebase') return dataset.invoices;
-    return dataset.invoices.map((inv) => ({
-      ...inv,
-      items: invoiceItemsMap[inv.id] ?? inv.items ?? [],
-    }));
-  }, [authMode, dataset.invoices, invoiceItemsMap]);
-
-  const activeOwnerId = authMode === 'firebase' && firebaseUser ? firebaseUser.uid : 'sandbox_user';
-
-  const appendActivityLog = useCallback(
-    async (entry: Omit<ActivityLog, 'id' | 'ownerId' | 'createdAt'>) => {
-      const id = generateId('act');
-      if (authMode === 'firebase' && firebaseUser) {
-        try {
-          await setDoc(doc(db, 'activity_logs', id), {
-            ownerId: firebaseUser.uid,
-            action: entry.action,
-            entityType: entry.entityType,
-            entityId: entry.entityId,
-            entityLabel: entry.entityLabel || '',
-            summary: entry.summary,
-            createdAt: serverTimestamp(),
-          });
-        } catch (err) {
-          console.warn('Activity log skipped:', err);
-        }
-      } else {
-        setDataset((prev) => {
-          const next = {
-            ...prev,
-            activityLogs: [
-              { id, ownerId: 'sandbox_user', ...entry, createdAt: new Date().toISOString() },
-              ...prev.activityLogs,
-            ].slice(0, 60),
-          };
-          void saveSandboxState(next);
-          return next;
-        });
-      }
-    },
-    [authMode, firebaseUser]
-  );
 
   const refreshWorkspaceData = useCallback(
     async (options?: { showSkeleton?: boolean }) => {
@@ -549,96 +336,39 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
       const run = (async () => {
         try {
-          if (authMode === 'firebase' && firebaseUser) {
-            const uid = firebaseUser.uid;
-            const fetchList = async <T extends { id: string }>(colName: string): Promise<T[]> => {
-              const snap = await getDocs(query(collection(db, colName), where('ownerId', '==', uid)));
-              return snap.docs.map((d) => {
-                const data = d.data() as Record<string, unknown>;
-                return {
-                  ...data,
-                  id: d.id,
-                  createdAt: toIsoDate(data.createdAt),
-                  updatedAt: toIsoDate(data.updatedAt),
-                } as unknown as T;
-              });
-            };
-
-            const [
-              bizSnap,
-              setSnap,
-              clientsRows,
-              invoicesRows,
-              paymentsRows,
-              transactionsRows,
-              notificationsRows,
-              activityRows,
-            ] = await Promise.all([
-              getDoc(doc(db, 'business_profiles', uid)),
-              getDoc(doc(db, 'application_settings', uid)),
-              fetchList<Client>('clients'),
-              fetchList<Invoice>('invoices'),
-              fetchList<Payment>('payments'),
-              fetchList<Transaction>('transactions'),
-              fetchList<NotificationItem>('notifications'),
-              fetchList<ActivityLog>('activity_logs'),
-            ]);
-
+          if (authMode === 'cloud' && cloudUser) {
+            const loaded = await fetchWorkspaceDataset(cloudUser.id);
             if (token !== refreshTokenRef.current) return;
 
-            const itemPairs = await Promise.all(
-              invoicesRows.map(async (inv) => {
-                const itemSnap = await getDocs(collection(db, 'invoices', inv.id, 'items'));
-                const items = itemSnap.docs
-                  .map((d) => ({ ...(d.data() as InvoiceItem), id: d.id }))
-                  .sort((a, b) => a.sortOrder - b.sortOrder);
-                return [inv.id, items] as const;
-              })
-            );
-
-            if (token !== refreshTokenRef.current) return;
-
-            const nextItemsMap: Record<string, InvoiceItem[]> = {};
-            for (const [id, items] of itemPairs) {
-              nextItemsMap[id] = items;
-            }
-            setInvoiceItemsMap(nextItemsMap);
-
-            setDataset((prev) => {
-              const nextSettings = setSnap.exists()
-                ? (() => {
-                    const d = setSnap.data() as ApplicationSettings;
-                    return {
-                      ...DEFAULT_SEED.settings,
-                      ...d,
-                      quotePrefix: d.quotePrefix || 'QT',
-                      nextQuoteNumber: d.nextQuoteNumber ?? 1001,
-                      defaultTaxEnabled: d.defaultTaxEnabled ?? false,
-                      defaultTaxLabel: d.defaultTaxLabel || 'GST',
-                      upiQrMode: d.upiQrMode || 'dynamic',
-                      upiInstructions: d.upiInstructions || '',
-                      customThemes: Array.isArray(d.customThemes) ? d.customThemes : [],
-                      theme: d.theme === 'dark' ? 'dark' : 'light',
-                    } satisfies ApplicationSettings;
-                  })()
-                : prev.settings;
-
-              return {
-                businessProfile: bizSnap.exists()
-                  ? (bizSnap.data() as BusinessProfile)
-                  : prev.businessProfile,
-                settings: nextSettings,
-                clients: clientsRows,
-                invoices: invoicesRows,
-                payments: paymentsRows,
-                transactions: transactionsRows,
-                notifications: notificationsRows,
-                activityLogs: activityRows,
-              };
-            });
+            setDataset((prev) => ({
+              businessProfile: loaded.businessProfile ?? prev.businessProfile,
+              settings: loaded.settings
+                ? {
+                    ...DEFAULT_SEED.settings,
+                    ...loaded.settings,
+                    quotePrefix: loaded.settings.quotePrefix || 'QT',
+                    nextQuoteNumber: loaded.settings.nextQuoteNumber ?? 1001,
+                    defaultTaxEnabled: loaded.settings.defaultTaxEnabled ?? false,
+                    defaultTaxLabel: loaded.settings.defaultTaxLabel || 'GST',
+                    upiQrMode: loaded.settings.upiQrMode || 'dynamic',
+                    upiInstructions: loaded.settings.upiInstructions || '',
+                    customThemes: Array.isArray(loaded.settings.customThemes)
+                      ? loaded.settings.customThemes
+                      : [],
+                    theme: loaded.settings.theme === 'dark' ? 'dark' : 'light',
+                  }
+                : prev.settings,
+              clients: loaded.clients ?? prev.clients,
+              invoices: loaded.invoices ?? prev.invoices,
+              payments: loaded.payments ?? prev.payments,
+              transactions: loaded.transactions ?? prev.transactions,
+              notifications: loaded.notifications ?? prev.notifications,
+              activityLogs: loaded.activityLogs ?? prev.activityLogs,
+            }));
           } else if (authMode === 'sandbox') {
-            // Preserve latest in-memory mutations and flush safely to IndexedDB
-            await new Promise<void>((resolve) => window.setTimeout(resolve, showSkeleton ? 170 : 0));
+            await new Promise<void>((resolve) =>
+              window.setTimeout(resolve, showSkeleton ? 170 : 0)
+            );
             if (token !== refreshTokenRef.current) return;
             setDataset((prev) => {
               void saveSandboxState(prev);
@@ -646,7 +376,16 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
             });
           }
         } catch (err) {
-          console.warn('Workspace refresh failed:', err);
+          const msg = err instanceof Error ? err.message : 'Workspace refresh failed.';
+          console.warn('Workspace refresh failed:', msg);
+          if (!schemaWarnedRef.current && msg.includes('SQL migrations')) {
+            schemaWarnedRef.current = true;
+            pushToast({
+              title: 'Supabase setup required',
+              description: msg,
+              variant: 'warning',
+            });
+          }
         } finally {
           if (token === refreshTokenRef.current && showSkeleton) {
             setRefreshingDashboard(false);
@@ -658,77 +397,215 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       refreshInFlightRef.current = run;
       return run;
     },
-    [authMode, firebaseUser]
+    [authMode, cloudUser, pushToast]
+  );
+
+  // Hydrate cloud workspace & subscribe to Supabase Realtime changes
+  useEffect(() => {
+    if (authMode !== 'cloud' || !cloudUser) return;
+    let active = true;
+    setLoadingData(true);
+
+    const bootCloudWorkspace = async () => {
+      try {
+        await ensureSupabaseUserBootstrap(cloudUser);
+        const loaded = await fetchWorkspaceDataset(cloudUser.id);
+        if (!active) return;
+
+        const fallbackMeta = (cloudUser.user_metadata || {}) as Record<string, unknown>;
+        const nameFallback = String(
+          fallbackMeta.full_name || fallbackMeta.name || cloudUser.email?.split('@')[0] || 'My'
+        );
+
+        setDataset({
+          businessProfile: loaded.businessProfile ?? {
+            ownerId: cloudUser.id,
+            businessName: `${nameFallback} Studio`,
+            email: cloudUser.email || '',
+            country: 'India',
+          },
+          settings: loaded.settings ?? { ...DEFAULT_SEED.settings, ownerId: cloudUser.id },
+          clients: loaded.clients ?? [],
+          invoices: loaded.invoices ?? [],
+          payments: loaded.payments ?? [],
+          transactions: loaded.transactions ?? [],
+          notifications: loaded.notifications ?? [],
+          activityLogs: loaded.activityLogs ?? [],
+        });
+      } catch (err) {
+        const msg = formatSupabaseError(err, 'Failed loading cloud workspace.');
+        if (!schemaWarnedRef.current) {
+          schemaWarnedRef.current = true;
+          pushToast({
+            title: 'Cloud workspace sync warning',
+            description: msg,
+            variant: 'warning',
+          });
+        }
+      } finally {
+        if (active) setLoadingData(false);
+      }
+    };
+
+    void bootCloudWorkspace();
+
+    const unsubscribe = subscribeWorkspaceRealtime(cloudUser.id, () => {
+      void refreshWorkspaceData();
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [authMode, cloudUser, pushToast, refreshWorkspaceData]);
+
+  const activeOwnerId = authMode === 'cloud' && cloudUser ? cloudUser.id : 'sandbox_user';
+
+  const appendActivityLog = useCallback(
+    async (entry: Omit<ActivityLog, 'id' | 'ownerId' | 'createdAt'>) => {
+      const id = generateId('act');
+      const now = new Date().toISOString();
+      if (authMode === 'cloud' && cloudUser) {
+        setDataset((prev) => ({
+          ...prev,
+          activityLogs: [{ id, ownerId: cloudUser.id, ...entry, createdAt: now }, ...prev.activityLogs].slice(0, 100),
+        }));
+        await appendActivityLogDb(cloudUser.id, { id, ...entry });
+      } else {
+        setDataset((prev) => {
+          const next = {
+            ...prev,
+            activityLogs: [
+              { id, ownerId: 'sandbox_user', ...entry, createdAt: now },
+              ...prev.activityLogs,
+            ].slice(0, 60),
+          };
+          void saveSandboxState(next);
+          return next;
+        });
+      }
+    },
+    [authMode, cloudUser]
   );
 
   // --- AUTH ACTIONS ---
   const signInWithGoogle = useCallback(async () => {
-    const cred = await signInWithPopup(auth, googleProvider);
-    await ensureFirebaseUserBootstrap(cred.user);
-    setAuthMode('firebase');
-    pushToast({ title: 'Signed in with Google', description: cred.user.email || undefined, variant: 'success' });
-  }, [ensureFirebaseUserBootstrap, pushToast]);
+    const client = getSupabaseClient();
+    const { error } = await client.auth.signInWithOAuth({
+      provider: 'google',
+      options: {
+        redirectTo: window.location.origin,
+      },
+    });
+    if (error) {
+      throw new Error(formatSupabaseError(error, 'Google sign-in failed.'));
+    }
+  }, []);
 
   const signInWithEmail = useCallback(
     async (email: string, password: string) => {
-      const cred = await signInWithEmailAndPassword(auth, email, password);
-      if (!cred.user.emailVerified) {
-        await sendEmailVerification(cred.user);
-        pushToast({
-          title: 'Email verification required',
-          description: 'A verification link has been sent to your email address. Verify before writing data.',
-          variant: 'warning',
-        });
-      } else {
-        await ensureFirebaseUserBootstrap(cred.user);
-        pushToast({ title: 'Welcome back', description: cred.user.email || undefined, variant: 'success' });
+      const client = getSupabaseClient();
+      const { data, error } = await client.auth.signInWithPassword({ email, password });
+      if (error) {
+        throw new Error(formatSupabaseError(error, 'Authentication failed.'));
       }
-      setAuthMode('firebase');
+      if (data.user) {
+        setCloudUser(data.user);
+        setAuthMode('cloud');
+        pushToast({
+          title: 'Welcome back',
+          description: data.user.email || undefined,
+          variant: 'success',
+        });
+      }
     },
-    [ensureFirebaseUserBootstrap, pushToast]
+    [pushToast]
   );
 
   const signUpWithEmail = useCallback(
-    async (name: string, email: string, password: string) => {
-      const cred = await createUserWithEmailAndPassword(auth, email, password);
-      await updateProfile(cred.user, { displayName: name });
-      await sendEmailVerification(cred.user);
-      setAuthMode('firebase');
+    async (
+      name: string,
+      email: string,
+      password: string
+    ): Promise<{ requiresEmailVerification: boolean }> => {
+      const client = getSupabaseClient();
+      const { data, error } = await client.auth.signUp({
+        email,
+        password,
+        options: {
+          emailRedirectTo: window.location.origin,
+          data: {
+            full_name: name,
+            display_name: name,
+          },
+        },
+      });
+      if (error) {
+        throw new Error(formatSupabaseError(error, 'Sign up failed.'));
+      }
+      if (data.session && data.user) {
+        setCloudUser(data.user);
+        setAuthMode('cloud');
+        pushToast({
+          title: 'Account created',
+          description: 'Your Supabase workspace is ready.',
+          variant: 'success',
+        });
+        return { requiresEmailVerification: false };
+      }
       pushToast({
-        title: 'Account created',
-        description: 'Verification email sent. Please verify your email to unlock cloud writes.',
+        title: 'Verification email sent',
+        description: `Check ${email} to confirm your account before signing in.`,
         variant: 'info',
       });
+      return { requiresEmailVerification: true };
     },
     [pushToast]
   );
 
   const sendPasswordReset = useCallback(
     async (email: string) => {
-      await sendPasswordResetEmail(auth, email);
-      pushToast({ title: 'Reset link sent', description: `Check ${email} for instructions.`, variant: 'success' });
+      const client = getSupabaseClient();
+      const { error } = await client.auth.resetPasswordForEmail(email, {
+        redirectTo: window.location.origin,
+      });
+      if (error) {
+        throw new Error(formatSupabaseError(error, 'Unable to send password reset email.'));
+      }
+      pushToast({
+        title: 'Reset link sent',
+        description: `Check ${email} for instructions.`,
+        variant: 'success',
+      });
     },
     [pushToast]
   );
 
   const changePassword = useCallback(
     async (newPassword: string) => {
-      if (!auth.currentUser) throw new Error('Password changes require an authenticated account.');
-      await updatePassword(auth.currentUser, newPassword);
+      const client = getSupabaseClient();
+      const { error } = await client.auth.updateUser({ password: newPassword });
+      if (error) {
+        throw new Error(formatSupabaseError(error, 'Password update failed.'));
+      }
+      setPasswordRecoveryActive(false);
       pushToast({ title: 'Password updated', variant: 'success' });
     },
     [pushToast]
   );
 
   const logout = useCallback(async () => {
-    if (authMode === 'firebase') {
-      await signOut(auth);
+    if (authMode === 'cloud' && supabase) {
+      await supabase.auth.signOut();
+      setCloudUser(null);
     }
     try {
       window.localStorage.removeItem('invogen_sandbox_active');
     } catch {
       // Ignore storage restriction
     }
+    setPasswordRecoveryActive(false);
+    setDataset(createSeedWorkspace('sandbox_user'));
     setAuthMode('guest');
     pushToast({ title: 'Signed out', variant: 'info' });
   }, [authMode, pushToast]);
@@ -746,16 +623,27 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       pushToast({ title: 'Sandbox workspace cleared', variant: 'info' });
       return;
     }
-    if (auth.currentUser) {
-      const uid = auth.currentUser.uid;
-      await deleteDoc(doc(db, 'users', uid));
-      await deleteDoc(doc(db, 'business_profiles', uid));
-      await deleteDoc(doc(db, 'application_settings', uid));
-      await deleteUser(auth.currentUser);
+
+    if (authMode === 'cloud' && cloudUser) {
+      try {
+        await deleteMyAccountDb();
+      } catch (err) {
+        pushToast({
+          title: 'Account deletion failed',
+          description: formatSupabaseError(err),
+          variant: 'error',
+        });
+        throw err;
+      }
+      if (supabase) {
+        await supabase.auth.signOut();
+      }
+      setCloudUser(null);
+      setDataset(createSeedWorkspace('sandbox_user'));
       setAuthMode('guest');
       pushToast({ title: 'Account deleted', variant: 'info' });
     }
-  }, [authMode, pushToast]);
+  }, [authMode, cloudUser, pushToast]);
 
   const resetSandboxData = useCallback(async () => {
     const fresh = createSeedWorkspace('sandbox_user');
@@ -763,108 +651,30 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     pushToast({ title: 'Sandbox workspace reset to defaults', variant: 'info' });
   }, [persistSandbox, pushToast]);
 
-  const loadSampleDataIntoFirebase = useCallback(async () => {
-    if (authMode !== 'firebase' || !firebaseUser) return;
-    if (!firebaseUser.emailVerified) {
-      pushToast({ title: 'Verify your email first', variant: 'warning' });
-      return;
-    }
-    const uid = firebaseUser.uid;
-    const seed = createSeedWorkspace(uid);
-    const batch = writeBatch(db);
-
-    batch.set(doc(db, 'business_profiles', uid), {
-      ...cleanObj(seed.businessProfile as unknown as Record<string, unknown>),
-      ownerId: uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    batch.set(doc(db, 'application_settings', uid), {
-      ...cleanObj(seed.settings as unknown as Record<string, unknown>),
-      ownerId: uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-
-    for (const c of seed.clients) {
-      batch.set(doc(db, 'clients', c.id), {
-        ownerId: uid,
-        name: c.name,
-        company: c.company || '',
-        email: c.email || '',
-        phone: c.phone || '',
-        billingAddress: c.billingAddress || '',
-        country: c.country || '',
-        taxNumber: c.taxNumber || '',
-        notes: c.notes || '',
-        archived: false,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-    for (const inv of seed.invoices) {
-      const { items, id, ...header } = inv;
-      batch.set(doc(db, 'invoices', id), {
-        ...cleanObj(header as unknown as Record<string, unknown>),
-        ownerId: uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      for (const item of items ?? []) {
-        batch.set(doc(db, 'invoices', id, 'items', item.id), {
-          ownerId: uid,
-          invoiceId: id,
-          sortOrder: item.sortOrder,
-          description: item.description,
-          quantity: item.quantity,
-          unit: item.unit || '',
-          unitPrice: item.unitPrice,
-          discountType: item.discountType || 'fixed',
-          discountValue: item.discountValue || 0,
-          taxRate: item.taxRate || 0,
-          lineTotal: item.lineTotal,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-    }
-    for (const pay of seed.payments) {
-      const { id, ...rest } = pay;
-      batch.set(doc(db, 'payments', id), {
-        ...cleanObj(rest as unknown as Record<string, unknown>),
-        ownerId: uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-    for (const tx of seed.transactions) {
-      const { id, ...rest } = tx;
-      batch.set(doc(db, 'transactions', id), {
-        ...cleanObj(rest as unknown as Record<string, unknown>),
-        ownerId: uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-
-    try {
-      await batch.commit();
-      pushToast({ title: 'Sample studio data loaded into Firestore', variant: 'success' });
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, 'batch_seed');
-    }
-  }, [authMode, firebaseUser, pushToast]);
+  const loadSampleDataIntoCloud = useCallback(async () => {
+    if (authMode !== 'cloud' || !cloudUser) return;
+    await loadSampleDataIntoSupabase(cloudUser.id);
+    await refreshWorkspaceData();
+    pushToast({ title: 'Starter studio data loaded into Supabase', variant: 'success' });
+  }, [authMode, cloudUser, pushToast, refreshWorkspaceData]);
 
   // --- BUSINESS & SETTINGS ---
   const updateBusinessProfile = useCallback(
     async (patch: Partial<BusinessProfile>) => {
-      if (authMode === 'firebase' && firebaseUser) {
-        const ref = doc(db, 'business_profiles', firebaseUser.uid);
-        try {
-          await updateDoc(ref, { ...cleanObj(patch as Record<string, unknown>), updatedAt: serverTimestamp() });
-        } catch (err) {
-          handleFirestoreError(err, OperationType.UPDATE, `business_profiles/${firebaseUser.uid}`);
+      if (authMode === 'cloud' && cloudUser) {
+        const nextPatch = { ...patch };
+        if (nextPatch.logoDataUrl?.startsWith('data:image/')) {
+          nextPatch.logoDataUrl = await uploadBase64AssetIfNeeded(
+            nextPatch.logoDataUrl,
+            cloudUser.id,
+            'logos'
+          );
         }
+        await upsertBusinessProfileDb(cloudUser.id, nextPatch);
+        setDataset((prev) => ({
+          ...prev,
+          businessProfile: { ...prev.businessProfile, ...nextPatch },
+        }));
       } else {
         updateSandboxDataset((prev) => ({
           ...prev,
@@ -873,18 +683,25 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
       pushToast({ title: 'Business profile saved', variant: 'success' });
     },
-    [authMode, firebaseUser, updateSandboxDataset, pushToast]
+    [authMode, cloudUser, updateSandboxDataset, pushToast]
   );
 
   const updateSettings = useCallback(
     async (patch: Partial<ApplicationSettings>) => {
-      if (authMode === 'firebase' && firebaseUser) {
-        const ref = doc(db, 'application_settings', firebaseUser.uid);
-        try {
-          await updateDoc(ref, { ...cleanObj(patch as Record<string, unknown>), updatedAt: serverTimestamp() });
-        } catch (err) {
-          handleFirestoreError(err, OperationType.UPDATE, `application_settings/${firebaseUser.uid}`);
+      if (authMode === 'cloud' && cloudUser) {
+        const nextPatch = { ...patch };
+        if (nextPatch.upiStaticQrDataUrl?.startsWith('data:image/')) {
+          nextPatch.upiStaticQrDataUrl = await uploadBase64AssetIfNeeded(
+            nextPatch.upiStaticQrDataUrl,
+            cloudUser.id,
+            'upi-qr'
+          );
         }
+        await upsertSettingsDb(cloudUser.id, nextPatch);
+        setDataset((prev) => ({
+          ...prev,
+          settings: { ...prev.settings, ...nextPatch },
+        }));
       } else {
         updateSandboxDataset((prev) => ({
           ...prev,
@@ -893,21 +710,23 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
       pushToast({ title: 'Settings updated', variant: 'success' });
     },
-    [authMode, firebaseUser, updateSandboxDataset, pushToast]
+    [authMode, cloudUser, updateSandboxDataset, pushToast]
   );
 
   const updateUserDisplayName = useCallback(
     async (displayName: string) => {
-      if (authMode === 'firebase' && auth.currentUser) {
-        await updateProfile(auth.currentUser, { displayName });
-        await updateDoc(doc(db, 'users', auth.currentUser.uid), {
-          displayName,
-          updatedAt: serverTimestamp(),
-        });
+      const clean = displayName.trim();
+      if (!clean) return;
+      if (authMode === 'cloud' && cloudUser) {
+        await updateUserDisplayNameDb(cloudUser.id, clean);
+        if (supabase) {
+          const { data } = await supabase.auth.getUser();
+          if (data.user) setCloudUser(data.user);
+        }
         pushToast({ title: 'Profile updated', variant: 'success' });
       }
     },
-    [authMode, pushToast]
+    [authMode, cloudUser, pushToast]
   );
 
   // --- CLIENTS ---
@@ -915,6 +734,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     async (input: Omit<Client, 'id' | 'ownerId'> & { id?: string }): Promise<Client> => {
       const id = input.id || generateId('cli');
       const isEdit = Boolean(input.id && dataset.clients.some((c) => c.id === input.id));
+      const now = new Date().toISOString();
       const payload: Client = {
         id,
         ownerId: activeOwnerId,
@@ -927,42 +747,24 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         taxNumber: input.taxNumber?.trim() || '',
         notes: input.notes?.trim() || '',
         archived: Boolean(input.archived),
+        updatedAt: now,
+        ...(isEdit ? {} : { createdAt: now }),
       };
 
-      if (authMode === 'firebase' && firebaseUser) {
-        const ref = doc(db, 'clients', id);
-        try {
-          if (isEdit) {
-            await updateDoc(ref, {
-              name: payload.name,
-              company: payload.company,
-              email: payload.email,
-              phone: payload.phone,
-              billingAddress: payload.billingAddress,
-              country: payload.country,
-              taxNumber: payload.taxNumber,
-              notes: payload.notes,
-              archived: payload.archived,
-              updatedAt: serverTimestamp(),
-            });
-          } else {
-            await setDoc(ref, {
-              ...payload,
-              ownerId: firebaseUser.uid,
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
-          }
-        } catch (err) {
-          handleFirestoreError(err, isEdit ? OperationType.UPDATE : OperationType.CREATE, `clients/${id}`);
-        }
+      if (authMode === 'cloud' && cloudUser) {
+        await saveClientDb(cloudUser.id, payload, isEdit);
+        setDataset((prev) => ({
+          ...prev,
+          clients: isEdit
+            ? prev.clients.map((c) => (c.id === id ? { ...c, ...payload } : c))
+            : [payload, ...prev.clients],
+        }));
       } else {
-        const now = new Date().toISOString();
         updateSandboxDataset((prev) => ({
           ...prev,
           clients: isEdit
-            ? prev.clients.map((c) => (c.id === id ? { ...c, ...payload, updatedAt: now } : c))
-            : [{ ...payload, createdAt: now, updatedAt: now }, ...prev.clients],
+            ? prev.clients.map((c) => (c.id === id ? { ...c, ...payload } : c))
+            : [payload, ...prev.clients],
         }));
       }
 
@@ -973,20 +775,24 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         entityLabel: payload.company || payload.name,
         summary: `${isEdit ? 'Updated' : 'Added'} client ${payload.company || payload.name}.`,
       });
-      pushToast({ title: isEdit ? 'Client updated' : 'Client created', description: payload.company || payload.name, variant: 'success' });
+      pushToast({
+        title: isEdit ? 'Client updated' : 'Client created',
+        description: payload.company || payload.name,
+        variant: 'success',
+      });
       return payload;
     },
-    [authMode, firebaseUser, activeOwnerId, dataset.clients, updateSandboxDataset, appendActivityLog, pushToast]
+    [authMode, cloudUser, activeOwnerId, dataset.clients, updateSandboxDataset, appendActivityLog, pushToast]
   );
 
   const archiveClient = useCallback(
     async (clientId: string, archived: boolean) => {
-      if (authMode === 'firebase' && firebaseUser) {
-        try {
-          await updateDoc(doc(db, 'clients', clientId), { archived, updatedAt: serverTimestamp() });
-        } catch (err) {
-          handleFirestoreError(err, OperationType.UPDATE, `clients/${clientId}`);
-        }
+      if (authMode === 'cloud' && cloudUser) {
+        await archiveClientDb(cloudUser.id, clientId, archived);
+        setDataset((prev) => ({
+          ...prev,
+          clients: prev.clients.map((c) => (c.id === clientId ? { ...c, archived } : c)),
+        }));
       } else {
         updateSandboxDataset((prev) => ({
           ...prev,
@@ -995,12 +801,12 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
       pushToast({ title: archived ? 'Client archived' : 'Client restored', variant: 'info' });
     },
-    [authMode, firebaseUser, updateSandboxDataset, pushToast]
+    [authMode, cloudUser, updateSandboxDataset, pushToast]
   );
 
   const deleteClient = useCallback(
     async (clientId: string) => {
-      const hasInvoices = mergedInvoices.some((i) => i.clientId === clientId);
+      const hasInvoices = dataset.invoices.some((i) => i.clientId === clientId);
       const hasPayments = dataset.payments.some((p) => p.clientId === clientId);
       if (hasInvoices || hasPayments) {
         pushToast({
@@ -1011,12 +817,12 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         throw new Error('Client has existing financial records.');
       }
 
-      if (authMode === 'firebase' && firebaseUser) {
-        try {
-          await deleteDoc(doc(db, 'clients', clientId));
-        } catch (err) {
-          handleFirestoreError(err, OperationType.DELETE, `clients/${clientId}`);
-        }
+      if (authMode === 'cloud' && cloudUser) {
+        await deleteClientDb(cloudUser.id, clientId);
+        setDataset((prev) => ({
+          ...prev,
+          clients: prev.clients.filter((c) => c.id !== clientId),
+        }));
       } else {
         updateSandboxDataset((prev) => ({
           ...prev,
@@ -1025,7 +831,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
       pushToast({ title: 'Client deleted', variant: 'info' });
     },
-    [authMode, firebaseUser, dataset.payments, mergedInvoices, updateSandboxDataset, pushToast]
+    [authMode, cloudUser, dataset.payments, dataset.invoices, updateSandboxDataset, pushToast]
   );
 
   const importClients = useCallback(
@@ -1044,6 +850,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
       const toCreate: Client[] = [];
       let skipped = 0;
+      const now = new Date().toISOString();
 
       for (const r of rows) {
         const emailKey = r.email.trim() ? `email:${r.email.trim().toLowerCase()}` : '';
@@ -1067,6 +874,8 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           taxNumber: r.taxNumber.trim(),
           notes: r.notes.trim(),
           archived: Boolean(r.archived),
+          createdAt: now,
+          updatedAt: now,
         });
       }
 
@@ -1079,37 +888,16 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return { imported: 0, skipped };
       }
 
-      if (authMode === 'firebase' && firebaseUser) {
-        const uid = firebaseUser.uid;
-        try {
-          for (let i = 0; i < toCreate.length; i += 400) {
-            const batch = writeBatch(db);
-            for (const c of toCreate.slice(i, i + 400)) {
-              batch.set(doc(db, 'clients', c.id), {
-                ownerId: uid,
-                name: c.name,
-                company: c.company || '',
-                email: c.email || '',
-                phone: c.phone || '',
-                billingAddress: c.billingAddress || '',
-                country: c.country || '',
-                taxNumber: c.taxNumber || '',
-                notes: c.notes || '',
-                archived: c.archived,
-                createdAt: serverTimestamp(),
-                updatedAt: serverTimestamp(),
-              });
-            }
-            await batch.commit();
-          }
-        } catch (err) {
-          handleFirestoreError(err, OperationType.CREATE, 'clients_csv_import');
-        }
+      if (authMode === 'cloud' && cloudUser) {
+        await importClientsBatchDb(cloudUser.id, toCreate);
+        setDataset((prev) => ({
+          ...prev,
+          clients: [...toCreate, ...prev.clients],
+        }));
       } else {
-        const now = new Date().toISOString();
         updateSandboxDataset((prev) => ({
           ...prev,
-          clients: [...toCreate.map((c) => ({ ...c, createdAt: now, updatedAt: now })), ...prev.clients],
+          clients: [...toCreate, ...prev.clients],
         }));
       }
 
@@ -1122,12 +910,15 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
       pushToast({
         title: `Imported ${toCreate.length} ${toCreate.length === 1 ? 'client' : 'clients'}`,
-        description: skipped > 0 ? `${skipped} duplicate ${skipped === 1 ? 'row' : 'rows'} skipped.` : undefined,
+        description:
+          skipped > 0
+            ? `${skipped} duplicate ${skipped === 1 ? 'row' : 'rows'} skipped.`
+            : undefined,
         variant: 'success',
       });
       return { imported: toCreate.length, skipped };
     },
-    [authMode, firebaseUser, activeOwnerId, dataset.clients, updateSandboxDataset, appendActivityLog, pushToast]
+    [authMode, cloudUser, activeOwnerId, dataset.clients, updateSandboxDataset, appendActivityLog, pushToast]
   );
 
   // --- INVOICES & QUOTES ---
@@ -1140,11 +931,12 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const isQuote = documentType === 'quote';
       const docLabel = isQuote ? 'Quote' : 'Invoice';
       const id = input.id || generateId(isQuote ? 'qt' : 'inv');
-      const isEdit = Boolean(input.id && mergedInvoices.some((i) => i.id === input.id));
+      const isEdit = Boolean(input.id && dataset.invoices.some((i) => i.id === input.id));
 
-      // Enforce unique invoiceNumber / quoteNumber per business
-      const duplicateNum = mergedInvoices.some(
-        (i) => i.id !== id && i.invoiceNumber.trim().toLowerCase() === input.invoiceNumber.trim().toLowerCase()
+      const duplicateNum = dataset.invoices.some(
+        (i) =>
+          i.id !== id &&
+          i.invoiceNumber.trim().toLowerCase() === input.invoiceNumber.trim().toLowerCase()
       );
       if (duplicateNum) {
         pushToast({
@@ -1195,6 +987,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
 
       const cleanedTheme = cleanColorThemeForStorage(input.colorTheme);
+      const now = new Date().toISOString();
 
       const invoiceRecord: Invoice = {
         ...input,
@@ -1202,7 +995,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         ownerId: activeOwnerId,
         documentType,
         taxEnabled,
-        taxLabel: taxEnabled ? (input.taxLabel || 'Tax') : '',
+        taxLabel: taxEnabled ? input.taxLabel || 'Tax' : '',
         invoiceTaxRate: effectiveInvoiceTaxRate,
         accentColor: cleanedTheme?.primary || input.accentColor || '',
         ...(cleanedTheme ? { colorTheme: cleanedTheme } : {}),
@@ -1215,73 +1008,33 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         amountPaid: totals.amountPaid,
         outstandingBalance: totals.outstandingBalance,
         items: normalizedItems,
+        updatedAt: now,
+        ...(isEdit ? {} : { createdAt: now }),
       };
 
-      if (authMode === 'firebase' && firebaseUser) {
-        const uid = firebaseUser.uid;
-        const batch = writeBatch(db);
-        const invRef = doc(db, 'invoices', id);
-        const { items: _ignored, id: _invId, createdAt: _c, updatedAt: _u, projectId: _legacyProjectId, ...headerFields } = invoiceRecord as Invoice & { projectId?: string };
-
-        if (isEdit) {
-          // Delete removed subcollection items
-          const existingSnap = await getDocs(collection(db, 'invoices', id, 'items'));
-          const keepIds = new Set(normalizedItems.map((it) => it.id));
-          existingSnap.docs.forEach((d) => {
-            if (!keepIds.has(d.id)) {
-              batch.delete(d.ref);
-            }
-          });
-          batch.update(invRef, {
-            ...cleanObj(headerFields as unknown as Record<string, unknown>),
-            updatedAt: serverTimestamp(),
-          });
-        } else {
-          batch.set(invRef, {
-            ...cleanObj(headerFields as unknown as Record<string, unknown>),
-            ownerId: uid,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-          // Advance auto-numbering counter
-          if (isQuote) {
-            batch.update(doc(db, 'application_settings', uid), {
-              quotePrefix: dataset.settings.quotePrefix || 'QT',
-              nextQuoteNumber: (dataset.settings.nextQuoteNumber ?? 1001) + 1,
-              updatedAt: serverTimestamp(),
-            });
-          } else {
-            batch.update(doc(db, 'application_settings', uid), {
-              nextInvoiceNumber: dataset.settings.nextInvoiceNumber + 1,
-              updatedAt: serverTimestamp(),
-            });
-          }
-        }
-
-        for (const item of normalizedItems) {
-          const itemRef = doc(db, 'invoices', id, 'items', item.id);
-          const { id: _itId, createdAt: _ic, updatedAt: _iu, ...itemFields } = item;
-          batch.set(itemRef, {
-            ...cleanObj(itemFields as unknown as Record<string, unknown>),
-            ownerId: uid,
-            invoiceId: id,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        }
-
-        try {
-          await batch.commit();
-        } catch (err) {
-          handleFirestoreError(err, isEdit ? OperationType.UPDATE : OperationType.CREATE, `invoices/${id}`);
-        }
+      if (authMode === 'cloud' && cloudUser) {
+        await saveInvoiceAtomicDb(cloudUser.id, invoiceRecord, normalizedItems);
+        setDataset((prev) => ({
+          ...prev,
+          invoices: isEdit
+            ? prev.invoices.map((i) => (i.id === id ? invoiceRecord : i))
+            : [invoiceRecord, ...prev.invoices],
+          settings: isEdit
+            ? prev.settings
+            : isQuote
+              ? {
+                  ...prev.settings,
+                  quotePrefix: prev.settings.quotePrefix || 'QT',
+                  nextQuoteNumber: (prev.settings.nextQuoteNumber ?? 1001) + 1,
+                }
+              : { ...prev.settings, nextInvoiceNumber: prev.settings.nextInvoiceNumber + 1 },
+        }));
       } else {
-        const now = new Date().toISOString();
         updateSandboxDataset((prev) => ({
           ...prev,
           invoices: isEdit
-            ? prev.invoices.map((i) => (i.id === id ? { ...invoiceRecord, updatedAt: now } : i))
-            : [{ ...invoiceRecord, createdAt: now, updatedAt: now }, ...prev.invoices],
+            ? prev.invoices.map((i) => (i.id === id ? invoiceRecord : i))
+            : [invoiceRecord, ...prev.invoices],
           settings: isEdit
             ? prev.settings
             : isQuote
@@ -1314,35 +1067,24 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
       return invoiceRecord;
     },
-    [
-      authMode,
-      firebaseUser,
-      activeOwnerId,
-      dataset.settings.nextInvoiceNumber,
-      dataset.settings.nextQuoteNumber,
-      dataset.settings.quotePrefix,
-      mergedInvoices,
-      updateSandboxDataset,
-      appendActivityLog,
-      pushToast,
-    ]
+    [authMode, cloudUser, activeOwnerId, dataset.invoices, updateSandboxDataset, appendActivityLog, pushToast]
   );
 
   const updateInvoiceStatus = useCallback(
     async (invoiceId: string, status: InvoiceStatus) => {
-      const target = mergedInvoices.find((i) => i.id === invoiceId);
+      const target = dataset.invoices.find((i) => i.id === invoiceId);
       if (!target) return;
       if (target.status === 'Cancelled') {
         pushToast({ title: 'Cancelled invoices cannot be reopened', variant: 'error' });
         return;
       }
 
-      if (authMode === 'firebase' && firebaseUser) {
-        try {
-          await updateDoc(doc(db, 'invoices', invoiceId), { status, updatedAt: serverTimestamp() });
-        } catch (err) {
-          handleFirestoreError(err, OperationType.UPDATE, `invoices/${invoiceId}`);
-        }
+      if (authMode === 'cloud' && cloudUser) {
+        await updateInvoiceStatusDb(cloudUser.id, invoiceId, status);
+        setDataset((prev) => ({
+          ...prev,
+          invoices: prev.invoices.map((i) => (i.id === invoiceId ? { ...i, status } : i)),
+        }));
       } else {
         updateSandboxDataset((prev) => ({
           ...prev,
@@ -1358,7 +1100,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
       pushToast({ title: `Invoice marked ${status}`, variant: 'success' });
     },
-    [authMode, firebaseUser, mergedInvoices, updateSandboxDataset, appendActivityLog, pushToast]
+    [authMode, cloudUser, dataset.invoices, updateSandboxDataset, appendActivityLog, pushToast]
   );
 
   const updateInvoiceAppearance = useCallback(
@@ -1367,20 +1109,27 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       patch: { templateId?: InvoiceTemplateId; accentColor?: string; colorTheme?: InvoiceColorTheme }
     ) => {
       const cleanedTheme = patch.colorTheme ? cleanColorThemeForStorage(patch.colorTheme) : undefined;
-      const nextPatch: Record<string, unknown> = {
-        ...(patch.templateId ? { templateId: patch.templateId } : {}),
-        ...(patch.accentColor !== undefined ? { accentColor: patch.accentColor } : {}),
-        ...(cleanedTheme ? { colorTheme: cleanedTheme, accentColor: cleanedTheme.primary } : {}),
-      };
-      if (authMode === 'firebase' && firebaseUser) {
-        try {
-          await updateDoc(doc(db, 'invoices', invoiceId), {
-            ...cleanObj(nextPatch),
-            updatedAt: serverTimestamp(),
-          });
-        } catch (err) {
-          handleFirestoreError(err, OperationType.UPDATE, `invoices/${invoiceId}`);
-        }
+      if (authMode === 'cloud' && cloudUser) {
+        await updateInvoiceAppearanceDb(cloudUser.id, invoiceId, {
+          templateId: patch.templateId,
+          accentColor: patch.accentColor,
+          colorTheme: cleanedTheme,
+        });
+        setDataset((prev) => ({
+          ...prev,
+          invoices: prev.invoices.map((i) =>
+            i.id === invoiceId
+              ? {
+                  ...i,
+                  ...(patch.templateId ? { templateId: patch.templateId } : {}),
+                  ...(patch.accentColor !== undefined ? { accentColor: patch.accentColor } : {}),
+                  ...(cleanedTheme
+                    ? { colorTheme: cleanedTheme, accentColor: cleanedTheme.primary }
+                    : {}),
+                }
+              : i
+          ),
+        }));
       } else {
         updateSandboxDataset((prev) => ({
           ...prev,
@@ -1390,7 +1139,9 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
                   ...i,
                   ...(patch.templateId ? { templateId: patch.templateId } : {}),
                   ...(patch.accentColor !== undefined ? { accentColor: patch.accentColor } : {}),
-                  ...(cleanedTheme ? { colorTheme: cleanedTheme, accentColor: cleanedTheme.primary } : {}),
+                  ...(cleanedTheme
+                    ? { colorTheme: cleanedTheme, accentColor: cleanedTheme.primary }
+                    : {}),
                 }
               : i
           ),
@@ -1398,7 +1149,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
       pushToast({ title: 'Invoice appearance updated', variant: 'info' });
     },
-    [authMode, firebaseUser, updateSandboxDataset, pushToast]
+    [authMode, cloudUser, updateSandboxDataset, pushToast]
   );
 
   const updateInvoiceTemplate = useCallback(
@@ -1410,12 +1161,18 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const duplicateInvoice = useCallback(
     async (invoiceId: string): Promise<Invoice | null> => {
-      const src = mergedInvoices.find((i) => i.id === invoiceId);
+      const src = dataset.invoices.find((i) => i.id === invoiceId);
       if (!src) return null;
       const isQuote = isQuoteDocument(src);
       const nextNum = isQuote
-        ? computeNextQuoteNumber(dataset.settings.quotePrefix || 'QT', dataset.settings.nextQuoteNumber ?? 1001)
-        : computeNextInvoiceNumber(dataset.settings.invoicePrefix, dataset.settings.nextInvoiceNumber);
+        ? computeNextQuoteNumber(
+            dataset.settings.quotePrefix || 'QT',
+            dataset.settings.nextQuoteNumber ?? 1001
+          )
+        : computeNextInvoiceNumber(
+            dataset.settings.invoicePrefix,
+            dataset.settings.nextInvoiceNumber
+          );
       const today = new Date().toISOString().slice(0, 10);
       const due = new Date(Date.now() + 15 * 86400000).toISOString().slice(0, 10);
 
@@ -1435,15 +1192,18 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       );
       return copy;
     },
-    [mergedInvoices, dataset.settings, saveInvoice]
+    [dataset.invoices, dataset.settings, saveInvoice]
   );
 
   const convertQuoteToInvoice = useCallback(
     async (quoteId: string): Promise<Invoice | null> => {
-      const quote = mergedInvoices.find((i) => i.id === quoteId);
+      const quote = dataset.invoices.find((i) => i.id === quoteId);
       if (!quote || !isQuoteDocument(quote)) return null;
 
-      const nextNum = computeNextInvoiceNumber(dataset.settings.invoicePrefix, dataset.settings.nextInvoiceNumber);
+      const nextNum = computeNextInvoiceNumber(
+        dataset.settings.invoicePrefix,
+        dataset.settings.nextInvoiceNumber
+      );
       const today = new Date().toISOString().slice(0, 10);
       const due = new Date(Date.now() + 15 * 86400000).toISOString().slice(0, 10);
 
@@ -1475,31 +1235,31 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
       return newInvoice;
     },
-    [mergedInvoices, dataset.settings, saveInvoice, updateInvoiceStatus, pushToast]
+    [dataset.invoices, dataset.settings, saveInvoice, updateInvoiceStatus, pushToast]
   );
 
   const deleteDraftInvoice = useCallback(
     async (invoiceId: string) => {
-      const target = mergedInvoices.find((i) => i.id === invoiceId);
+      const target = dataset.invoices.find((i) => i.id === invoiceId);
       if (!target) return;
       const canDelete =
         target.status === 'Draft' ||
         (isQuoteDocument(target) && (target.status === 'Declined' || target.status === 'Expired'));
       if (!canDelete) {
-        pushToast({ title: 'Only Draft documents can be deleted', description: 'Cancel issued documents instead.', variant: 'error' });
+        pushToast({
+          title: 'Only Draft documents can be deleted',
+          description: 'Cancel issued documents instead.',
+          variant: 'error',
+        });
         return;
       }
 
-      if (authMode === 'firebase' && firebaseUser) {
-        try {
-          const itemsSnap = await getDocs(collection(db, 'invoices', invoiceId, 'items'));
-          const batch = writeBatch(db);
-          itemsSnap.docs.forEach((d) => batch.delete(d.ref));
-          batch.delete(doc(db, 'invoices', invoiceId));
-          await batch.commit();
-        } catch (err) {
-          handleFirestoreError(err, OperationType.DELETE, `invoices/${invoiceId}`);
-        }
+      if (authMode === 'cloud' && cloudUser) {
+        await deleteDraftInvoiceAtomicDb(invoiceId);
+        setDataset((prev) => ({
+          ...prev,
+          invoices: prev.invoices.filter((i) => i.id !== invoiceId),
+        }));
       } else {
         updateSandboxDataset((prev) => ({
           ...prev,
@@ -1508,18 +1268,21 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
       pushToast({ title: `${target.invoiceNumber} deleted`, variant: 'info' });
     },
-    [authMode, firebaseUser, mergedInvoices, updateSandboxDataset, pushToast]
+    [authMode, cloudUser, dataset.invoices, updateSandboxDataset, pushToast]
   );
 
   const importInvoices = useCallback(
     async (
       rows: ParsedInvoiceImportRow[]
     ): Promise<{ imported: number; skipped: number; clientsCreated: number }> => {
-      const seenNumbers = new Set(mergedInvoices.map((i) => i.invoiceNumber.trim().toLowerCase()));
+      const seenNumbers = new Set(
+        dataset.invoices.map((i) => i.invoiceNumber.trim().toLowerCase())
+      );
       const knownClients = [...dataset.clients];
       const newClients: Client[] = [];
       const newInvoices: Invoice[] = [];
       let skipped = 0;
+      const now = new Date().toISOString();
 
       const cleanedDefaultTheme = cleanColorThemeForStorage(dataset.settings.defaultColorTheme);
 
@@ -1531,7 +1294,6 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }
         seenNumbers.add(numKey);
 
-        // Match existing or newly queued client by email or company/name
         let matchedClient = knownClients.find((c) => {
           if (row.clientEmail && c.email?.trim().toLowerCase() === row.clientEmail.toLowerCase()) {
             return true;
@@ -1556,6 +1318,8 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
             taxNumber: '',
             notes: '',
             archived: false,
+            createdAt: now,
+            updatedAt: now,
           };
           knownClients.push(matchedClient);
           newClients.push(matchedClient);
@@ -1634,7 +1398,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           paymentTerms: row.paymentTerms || dataset.settings.defaultPaymentTerms,
           referenceNumber: '',
           taxEnabled: row.taxEnabled,
-          taxLabel: row.taxEnabled ? (dataset.settings.defaultTaxLabel || 'GST') : '',
+          taxLabel: row.taxEnabled ? dataset.settings.defaultTaxLabel || 'GST' : '',
           taxMode: row.taxMode,
           discountType: 'fixed',
           discountValue: 0,
@@ -1656,7 +1420,8 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
               ? {
                   enabled: true,
                   upiId: dataset.settings.upiId || '',
-                  payeeName: dataset.settings.upiPayeeName || dataset.businessProfile.businessName,
+                  payeeName:
+                    dataset.settings.upiPayeeName || dataset.businessProfile.businessName,
                   qrMode: dataset.settings.upiQrMode || 'dynamic',
                   staticQrDataUrl: dataset.settings.upiStaticQrDataUrl || '',
                   instructions: dataset.settings.upiInstructions || '',
@@ -1673,89 +1438,33 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
             taxNumber: matchedClient.taxNumber,
           },
           items: normalizedItems,
+          createdAt: now,
+          updatedAt: now,
         });
       }
 
       if (newInvoices.length === 0) {
         pushToast({
           title: 'No new documents to import',
-          description: skipped > 0 ? `${skipped} duplicate invoice numbers were skipped.` : undefined,
+          description:
+            skipped > 0 ? `${skipped} duplicate invoice numbers were skipped.` : undefined,
           variant: 'info',
         });
         return { imported: 0, skipped, clientsCreated: 0 };
       }
 
-      if (authMode === 'firebase' && firebaseUser) {
-        const uid = firebaseUser.uid;
-        try {
-          // Commit new clients first so invoice security rules can verify client existence
-          for (let i = 0; i < newClients.length; i += 400) {
-            const cBatch = writeBatch(db);
-            for (const c of newClients.slice(i, i + 400)) {
-              cBatch.set(doc(db, 'clients', c.id), {
-                ownerId: uid,
-                name: c.name,
-                company: c.company || '',
-                email: c.email || '',
-                phone: '',
-                billingAddress: '',
-                country: '',
-                taxNumber: '',
-                notes: '',
-                archived: false,
-                createdAt: serverTimestamp(),
-                updatedAt: serverTimestamp(),
-              });
-            }
-            await cBatch.commit();
-          }
-
-          // Commit invoices and their line items in batches <= 400 ops
-          let opCount = 0;
-          let invBatch = writeBatch(db);
-          const flushBatch = async () => {
-            if (opCount > 0) {
-              await invBatch.commit();
-              invBatch = writeBatch(db);
-              opCount = 0;
-            }
-          };
-
-          for (const inv of newInvoices) {
-            const items = inv.items ?? [];
-            if (opCount + 1 + items.length > 400) {
-              await flushBatch();
-            }
-            const { items: _ignored, id: _invId, createdAt: _c, updatedAt: _u, ...headerFields } = inv;
-            invBatch.set(doc(db, 'invoices', inv.id), {
-              ...cleanObj(headerFields as unknown as Record<string, unknown>),
-              ownerId: uid,
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
-            opCount++;
-            for (const item of items) {
-              const { id: _itId, createdAt: _ic, updatedAt: _iu, ...itemFields } = item;
-              invBatch.set(doc(db, 'invoices', inv.id, 'items', item.id), {
-                ...cleanObj(itemFields as unknown as Record<string, unknown>),
-                ownerId: uid,
-                invoiceId: inv.id,
-                createdAt: serverTimestamp(),
-                updatedAt: serverTimestamp(),
-              });
-              opCount++;
-            }
-          }
-          await flushBatch();
-        } catch (err) {
-          handleFirestoreError(err, OperationType.CREATE, 'invoices_csv_import');
-        }
+      if (authMode === 'cloud' && cloudUser) {
+        await importInvoicesBatchDb(cloudUser.id, newClients, newInvoices);
+        setDataset((prev) => ({
+          ...prev,
+          clients: [...newClients, ...prev.clients],
+          invoices: [...newInvoices, ...prev.invoices],
+        }));
       } else {
-        const now = new Date().toISOString();
         updateSandboxDataset((prev) => ({
           ...prev,
-          clients: [...newClients.map((c) => ({ ...c, createdAt: now, updatedAt: now })), ...prev.clients],
-          invoices: [...newInvoices.map((inv) => ({ ...inv, createdAt: now, updatedAt: now })), ...prev.invoices],
+          clients: [...newClients, ...prev.clients],
+          invoices: [...newInvoices, ...prev.invoices],
         }));
       }
 
@@ -1768,21 +1477,24 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
       pushToast({
         title: `Imported ${newInvoices.length} ${newInvoices.length === 1 ? 'document' : 'documents'}`,
-        description: [
-          newClients.length > 0 ? `${newClients.length} new ${newClients.length === 1 ? 'client' : 'clients'} created` : null,
-          skipped > 0 ? `${skipped} duplicates skipped` : null,
-        ]
-          .filter(Boolean)
-          .join(' · ') || undefined,
+        description:
+          [
+            newClients.length > 0
+              ? `${newClients.length} new ${newClients.length === 1 ? 'client' : 'clients'} created`
+              : null,
+            skipped > 0 ? `${skipped} duplicates skipped` : null,
+          ]
+            .filter(Boolean)
+            .join(' · ') || undefined,
         variant: 'success',
       });
       return { imported: newInvoices.length, skipped, clientsCreated: newClients.length };
     },
     [
       authMode,
-      firebaseUser,
+      cloudUser,
       activeOwnerId,
-      mergedInvoices,
+      dataset.invoices,
       dataset.clients,
       dataset.settings,
       dataset.businessProfile,
@@ -1802,15 +1514,21 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
 
       const invoiceId = (input.invoiceId || '').trim();
-      const invoice = invoiceId ? mergedInvoices.find((i) => i.id === invoiceId) : undefined;
+      const invoice = invoiceId ? dataset.invoices.find((i) => i.id === invoiceId) : undefined;
       if (invoiceId && !invoice) throw new Error('Invoice not found.');
       if (invoice) {
         if (isQuoteDocument(invoice)) {
-          pushToast({ title: 'Convert quote to an invoice before recording payment', variant: 'error' });
+          pushToast({
+            title: 'Convert quote to an invoice before recording payment',
+            variant: 'error',
+          });
           throw new Error('Cannot record payment against a quote.');
         }
         if (invoice.status === 'Cancelled' || invoice.status === 'Draft') {
-          pushToast({ title: `Cannot record payment on ${invoice.status} invoice`, variant: 'error' });
+          pushToast({
+            title: `Cannot record payment on ${invoice.status} invoice`,
+            variant: 'error',
+          });
           throw new Error(`Cannot record payment on ${invoice.status} invoice.`);
         }
         if (amount > invoice.outstandingBalance + 0.009) {
@@ -1829,7 +1547,6 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         throw new Error('Client is required.');
       }
 
-      // Duplicate payment guard on non-empty referenceNumber
       if (input.referenceNumber?.trim() && invoice) {
         const dupRef = dataset.payments.some(
           (p) =>
@@ -1856,6 +1573,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         client?.name ||
         'Client';
       const roundedAmount = roundCurrency(amount, currency);
+      const now = new Date().toISOString();
 
       const createdPayment: Payment = {
         id: paymentId,
@@ -1871,116 +1589,75 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         method: input.method,
         referenceNumber: input.referenceNumber || '',
         notes: input.notes || '',
-        createdAt: new Date().toISOString(),
+        createdAt: now,
       };
 
-      if (authMode === 'firebase' && firebaseUser) {
-        const uid = firebaseUser.uid;
-        try {
-          await runTransaction(db, async (trx) => {
-            if (invoice) {
-              const invRef = doc(db, 'invoices', invoice.id);
-              const invSnap = await trx.get(invRef);
-              if (!invSnap.exists()) throw new Error('Invoice does not exist.');
-              const invData = invSnap.data() as Invoice;
-              const newPaid = roundCurrency((invData.amountPaid || 0) + roundedAmount, invData.currency);
-              const newOutstanding = roundCurrency(Math.max(0, invData.grandTotal - newPaid), invData.currency);
-              const newStatus = computeInvoiceStatus({
-                currentStatus: invData.status === 'Draft' ? 'Sent' : invData.status,
-                grandTotal: invData.grandTotal,
-                amountPaid: newPaid,
-                dueDate: invData.dueDate,
-                currency: invData.currency,
-              });
+      const newTx: Transaction = {
+        id: txId,
+        ownerId: activeOwnerId,
+        date: input.paymentDate,
+        description: invoice
+          ? `Payment for ${invoice.invoiceNumber} (${clientName})`
+          : `Payment receipt ${receiptNumber} (${clientName})`,
+        clientId,
+        clientName,
+        invoiceId: invoice ? invoice.id : '',
+        invoiceNumber: invoice ? invoice.invoiceNumber : '',
+        paymentId,
+        type: 'Income',
+        amount: roundedAmount,
+        currency,
+        method: input.method,
+        notes: input.referenceNumber || input.notes || receiptNumber,
+        createdAt: now,
+      };
 
-              trx.update(invRef, {
-                amountPaid: newPaid,
-                outstandingBalance: newOutstanding,
-                status: newStatus,
-                updatedAt: serverTimestamp(),
-              });
-            }
-
-            trx.set(doc(db, 'payments', paymentId), {
-              ownerId: uid,
-              receiptNumber,
-              invoiceId: invoice ? invoice.id : '',
-              invoiceNumber: invoice ? invoice.invoiceNumber : '',
-              clientId,
-              clientName,
-              amount: roundedAmount,
-              currency,
-              paymentDate: input.paymentDate,
-              method: input.method,
-              referenceNumber: input.referenceNumber || '',
-              notes: input.notes || '',
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
+      const invoiceUpdate = invoice
+        ? (() => {
+            const newPaid = roundCurrency(invoice.amountPaid + roundedAmount, invoice.currency);
+            const newOutstanding = roundCurrency(
+              Math.max(0, invoice.grandTotal - newPaid),
+              invoice.currency
+            );
+            const newStatus = computeInvoiceStatus({
+              currentStatus: invoice.status === 'Draft' ? 'Sent' : invoice.status,
+              grandTotal: invoice.grandTotal,
+              amountPaid: newPaid,
+              dueDate: invoice.dueDate,
+              currency: invoice.currency,
             });
+            return {
+              amountPaid: newPaid,
+              outstandingBalance: newOutstanding,
+              status: newStatus,
+            };
+          })()
+        : undefined;
 
-            trx.set(doc(db, 'transactions', txId), {
-              ownerId: uid,
-              date: input.paymentDate,
-              description: invoice
-                ? `Payment for ${invoice.invoiceNumber} (${clientName})`
-                : `Payment receipt ${receiptNumber} (${clientName})`,
-              clientId,
-              clientName,
-              invoiceId: invoice ? invoice.id : '',
-              invoiceNumber: invoice ? invoice.invoiceNumber : '',
-              paymentId,
-              type: 'Income',
-              amount: roundedAmount,
-              currency,
-              method: input.method,
-              notes: input.referenceNumber || input.notes || receiptNumber,
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
-          });
-        } catch (err) {
-          handleFirestoreError(err, OperationType.WRITE, `payments/${paymentId}`);
-        }
+      if (authMode === 'cloud' && cloudUser) {
+        await recordPaymentAtomicDb(cloudUser.id, createdPayment, newTx, invoiceUpdate);
+        setDataset((prev) => ({
+          ...prev,
+          payments: [createdPayment, ...prev.payments],
+          transactions: [newTx, ...prev.transactions],
+          invoices:
+            invoice && invoiceUpdate
+              ? prev.invoices.map((i) =>
+                  i.id === invoice.id ? { ...i, ...invoiceUpdate } : i
+                )
+              : prev.invoices,
+        }));
       } else {
-        const newTx: Transaction = {
-          id: txId,
-          ownerId: activeOwnerId,
-          date: input.paymentDate,
-          description: invoice
-            ? `Payment for ${invoice.invoiceNumber} (${clientName})`
-            : `Payment receipt ${receiptNumber} (${clientName})`,
-          clientId,
-          clientName,
-          invoiceId: invoice ? invoice.id : '',
-          invoiceNumber: invoice ? invoice.invoiceNumber : '',
-          paymentId,
-          type: 'Income',
-          amount: roundedAmount,
-          currency,
-          method: input.method,
-          notes: input.referenceNumber || input.notes || receiptNumber,
-          createdAt: new Date().toISOString(),
-        };
-
         updateSandboxDataset((prev) => ({
           ...prev,
           payments: [createdPayment, ...prev.payments],
           transactions: [newTx, ...prev.transactions],
-          invoices: invoice
-            ? prev.invoices.map((i) => {
-                if (i.id !== invoice.id) return i;
-                const newPaid = roundCurrency(i.amountPaid + roundedAmount, i.currency);
-                const newOutstanding = roundCurrency(Math.max(0, i.grandTotal - newPaid), i.currency);
-                const newStatus = computeInvoiceStatus({
-                  currentStatus: i.status,
-                  grandTotal: i.grandTotal,
-                  amountPaid: newPaid,
-                  dueDate: i.dueDate,
-                  currency: i.currency,
-                });
-                return { ...i, amountPaid: newPaid, outstandingBalance: newOutstanding, status: newStatus };
-              })
-            : prev.invoices,
+          invoices:
+            invoice && invoiceUpdate
+              ? prev.invoices.map((i) =>
+                  i.id === invoice.id ? { ...i, ...invoiceUpdate } : i
+                )
+              : prev.invoices,
         }));
       }
 
@@ -2000,7 +1677,17 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
       return createdPayment;
     },
-    [authMode, firebaseUser, activeOwnerId, dataset.clients, dataset.payments, mergedInvoices, updateSandboxDataset, appendActivityLog, pushToast]
+    [
+      authMode,
+      cloudUser,
+      activeOwnerId,
+      dataset.clients,
+      dataset.payments,
+      dataset.invoices,
+      updateSandboxDataset,
+      appendActivityLog,
+      pushToast,
+    ]
   );
 
   const editPayment = useCallback(
@@ -2011,7 +1698,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const existingPay = dataset.payments.find((p) => p.id === paymentId);
       if (!existingPay) return;
       const invoice = existingPay.invoiceId
-        ? mergedInvoices.find((i) => i.id === existingPay.invoiceId)
+        ? dataset.invoices.find((i) => i.id === existingPay.invoiceId)
         : undefined;
       if (existingPay.invoiceId && !invoice) return;
 
@@ -2046,35 +1733,40 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         });
       }
 
-      if (authMode === 'firebase' && firebaseUser) {
-        try {
-          const batch = writeBatch(db);
-          batch.update(doc(db, 'payments', paymentId), {
-            ...cleanObj(patch as Record<string, unknown>),
-            amount: updatedAmount,
-            updatedAt: serverTimestamp(),
-          });
-          if (invoice) {
-            batch.update(doc(db, 'invoices', invoice.id), {
-              amountPaid: newPaid,
-              outstandingBalance: newOutstanding,
-              status: newStatus,
-              updatedAt: serverTimestamp(),
-            });
-          }
-          const linkedTx = dataset.transactions.find((t) => t.paymentId === paymentId);
-          if (linkedTx) {
-            batch.update(doc(db, 'transactions', linkedTx.id), {
-              amount: updatedAmount,
-              date: patch.paymentDate || linkedTx.date,
-              method: patch.method || linkedTx.method,
-              updatedAt: serverTimestamp(),
-            });
-          }
-          await batch.commit();
-        } catch (err) {
-          handleFirestoreError(err, OperationType.UPDATE, `payments/${paymentId}`);
-        }
+      if (authMode === 'cloud' && cloudUser) {
+        await editPaymentAtomicDb(
+          paymentId,
+          { ...patch, amount: updatedAmount },
+          invoice ? newStatus : undefined
+        );
+        setDataset((prev) => ({
+          ...prev,
+          payments: prev.payments.map((p) =>
+            p.id === paymentId ? { ...p, ...patch, amount: updatedAmount } : p
+          ),
+          transactions: prev.transactions.map((t) =>
+            t.paymentId === paymentId
+              ? {
+                  ...t,
+                  amount: updatedAmount,
+                  date: patch.paymentDate || t.date,
+                  method: patch.method || t.method,
+                }
+              : t
+          ),
+          invoices: invoice
+            ? prev.invoices.map((i) =>
+                i.id === invoice.id
+                  ? {
+                      ...i,
+                      amountPaid: newPaid,
+                      outstandingBalance: newOutstanding,
+                      status: newStatus,
+                    }
+                  : i
+              )
+            : prev.invoices,
+        }));
       } else {
         updateSandboxDataset((prev) => ({
           ...prev,
@@ -2094,7 +1786,12 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           invoices: invoice
             ? prev.invoices.map((i) =>
                 i.id === invoice.id
-                  ? { ...i, amountPaid: newPaid, outstandingBalance: newOutstanding, status: newStatus }
+                  ? {
+                      ...i,
+                      amountPaid: newPaid,
+                      outstandingBalance: newOutstanding,
+                      status: newStatus,
+                    }
                   : i
               )
             : prev.invoices,
@@ -2102,56 +1799,45 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
       pushToast({ title: 'Payment updated', variant: 'success' });
     },
-    [authMode, firebaseUser, dataset.payments, dataset.transactions, mergedInvoices, updateSandboxDataset, pushToast]
+    [authMode, cloudUser, dataset.payments, dataset.invoices, updateSandboxDataset, pushToast]
   );
 
   const saveTransaction = useCallback(
     async (input: Omit<Transaction, 'id' | 'ownerId'> & { id?: string }) => {
       const id = input.id || generateId('tx');
       const isEdit = Boolean(input.id && dataset.transactions.some((t) => t.id === input.id));
+      const now = new Date().toISOString();
       const payload: Transaction = {
         ...input,
         id,
         ownerId: activeOwnerId,
         amount: roundCurrency(Number(input.amount) || 0, input.currency),
+        updatedAt: now,
+        ...(isEdit ? {} : { createdAt: now }),
       };
 
-      if (authMode === 'firebase' && firebaseUser) {
-        try {
-          if (isEdit) {
-            await updateDoc(doc(db, 'transactions', id), {
-              date: payload.date,
-              description: payload.description,
-              type: payload.type,
-              amount: payload.amount,
-              currency: payload.currency,
-              method: payload.method,
-              notes: payload.notes || '',
-              updatedAt: serverTimestamp(),
-            });
-          } else {
-            const { id: _id, ...rest } = payload;
-            await setDoc(doc(db, 'transactions', id), {
-              ...cleanObj(rest as unknown as Record<string, unknown>),
-              ownerId: firebaseUser.uid,
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
-          }
-        } catch (err) {
-          handleFirestoreError(err, isEdit ? OperationType.UPDATE : OperationType.CREATE, `transactions/${id}`);
-        }
+      if (authMode === 'cloud' && cloudUser) {
+        await saveTransactionDb(cloudUser.id, payload, isEdit);
+        setDataset((prev) => ({
+          ...prev,
+          transactions: isEdit
+            ? prev.transactions.map((t) => (t.id === id ? payload : t))
+            : [payload, ...prev.transactions],
+        }));
       } else {
         updateSandboxDataset((prev) => ({
           ...prev,
           transactions: isEdit
             ? prev.transactions.map((t) => (t.id === id ? payload : t))
-            : [{ ...payload, createdAt: new Date().toISOString() }, ...prev.transactions],
+            : [payload, ...prev.transactions],
         }));
       }
-      pushToast({ title: isEdit ? 'Transaction updated' : 'Transaction added', variant: 'success' });
+      pushToast({
+        title: isEdit ? 'Transaction updated' : 'Transaction added',
+        variant: 'success',
+      });
     },
-    [authMode, firebaseUser, activeOwnerId, dataset.transactions, updateSandboxDataset, pushToast]
+    [authMode, cloudUser, activeOwnerId, dataset.transactions, updateSandboxDataset, pushToast]
   );
 
   const deleteTransaction = useCallback(
@@ -2165,12 +1851,12 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         });
         return;
       }
-      if (authMode === 'firebase' && firebaseUser) {
-        try {
-          await deleteDoc(doc(db, 'transactions', txId));
-        } catch (err) {
-          handleFirestoreError(err, OperationType.DELETE, `transactions/${txId}`);
-        }
+      if (authMode === 'cloud' && cloudUser) {
+        await deleteTransactionDb(cloudUser.id, txId);
+        setDataset((prev) => ({
+          ...prev,
+          transactions: prev.transactions.filter((t) => t.id !== txId),
+        }));
       } else {
         updateSandboxDataset((prev) => ({
           ...prev,
@@ -2179,18 +1865,18 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
       pushToast({ title: 'Transaction removed', variant: 'info' });
     },
-    [authMode, firebaseUser, dataset.transactions, updateSandboxDataset, pushToast]
+    [authMode, cloudUser, dataset.transactions, updateSandboxDataset, pushToast]
   );
 
   // --- NOTIFICATIONS ---
   const markNotificationRead = useCallback(
     async (id: string) => {
-      if (authMode === 'firebase' && firebaseUser) {
-        try {
-          await updateDoc(doc(db, 'notifications', id), { read: true });
-        } catch (err) {
-          handleFirestoreError(err, OperationType.UPDATE, `notifications/${id}`);
-        }
+      if (authMode === 'cloud' && cloudUser) {
+        await markNotificationReadDb(cloudUser.id, id);
+        setDataset((prev) => ({
+          ...prev,
+          notifications: prev.notifications.map((n) => (n.id === id ? { ...n, read: true } : n)),
+        }));
       } else {
         updateSandboxDataset((prev) => ({
           ...prev,
@@ -2198,32 +1884,43 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }));
       }
     },
-    [authMode, firebaseUser, updateSandboxDataset]
+    [authMode, cloudUser, updateSandboxDataset]
   );
 
   const markAllNotificationsRead = useCallback(async () => {
-    if (authMode === 'firebase' && firebaseUser) {
-      const batch = writeBatch(db);
-      dataset.notifications.filter((n) => !n.read).forEach((n) => {
-        batch.update(doc(db, 'notifications', n.id), { read: true });
-      });
-      await batch.commit();
+    if (authMode === 'cloud' && cloudUser) {
+      await markAllNotificationsReadDb(cloudUser.id);
+      setDataset((prev) => ({
+        ...prev,
+        notifications: prev.notifications.map((n) => ({ ...n, read: true })),
+      }));
     } else {
       updateSandboxDataset((prev) => ({
         ...prev,
         notifications: prev.notifications.map((n) => ({ ...n, read: true })),
       }));
     }
-  }, [authMode, firebaseUser, dataset.notifications, updateSandboxDataset]);
+  }, [authMode, cloudUser, updateSandboxDataset]);
 
+  const userMeta = (cloudUser?.user_metadata || {}) as Record<string, unknown>;
   const activeUserName =
-    authMode === 'firebase'
-      ? firebaseUser?.displayName || firebaseUser?.email?.split('@')[0] || 'Account'
+    authMode === 'cloud'
+      ? String(
+          userMeta.full_name ||
+            userMeta.name ||
+            userMeta.display_name ||
+            cloudUser?.email?.split('@')[0] ||
+            'Account'
+        )
       : dataset.businessProfile.businessName || 'Beyond Motion Creative Studios Pvt. Ltd.';
   const activeUserEmail =
-    authMode === 'firebase' ? firebaseUser?.email || '' : dataset.businessProfile.email || 'hello@beyondmotion.studio';
+    authMode === 'cloud'
+      ? cloudUser?.email || ''
+      : dataset.businessProfile.email || 'hello@beyondmotion.studio';
   const activeUserPhoto =
-    authMode === 'firebase' && firebaseUser?.photoURL ? firebaseUser.photoURL : '';
+    authMode === 'cloud'
+      ? String(userMeta.avatar_url || userMeta.picture || '')
+      : '';
 
   return (
     <AppDataContext.Provider
@@ -2232,15 +1929,17 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         authReady,
         loadingData,
         refreshingDashboard,
+        passwordRecoveryActive,
+        clearPasswordRecovery,
         refreshWorkspaceData,
-        firebaseUser,
+        cloudUser,
         activeUserName,
         activeUserEmail,
         activeUserPhoto,
         businessProfile: dataset.businessProfile,
         settings: dataset.settings,
         clients: dataset.clients,
-        invoices: mergedInvoices,
+        invoices: dataset.invoices,
         payments: dataset.payments,
         transactions: dataset.transactions,
         notifications: dataset.notifications,
@@ -2255,7 +1954,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         changePassword,
         enterSandboxMode,
         resetSandboxData,
-        loadSampleDataIntoFirebase,
+        loadSampleDataIntoCloud,
         logout,
         deleteAccount,
         updateBusinessProfile,

@@ -4,6 +4,7 @@
  */
 
 import React from 'react';
+import { AuthModal } from './components/AuthModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LandingPage } from './components/LandingPage';
 import { ToastContainer } from './components/ui/SharedUi';
@@ -11,7 +12,14 @@ import { WorkspaceShell } from './components/WorkspaceShell';
 import { AppDataProvider, useAppData } from './context/AppDataContext';
 
 const RootRouter: React.FC = () => {
-  const { authMode, authReady, toasts, dismissToast } = useAppData();
+  const {
+    authMode,
+    authReady,
+    passwordRecoveryActive,
+    clearPasswordRecovery,
+    toasts,
+    dismissToast,
+  } = useAppData();
 
   if (!authReady) {
     return (
@@ -34,6 +42,11 @@ const RootRouter: React.FC = () => {
   return (
     <>
       {authMode === 'guest' ? <LandingPage /> : <WorkspaceShell />}
+      <AuthModal
+        open={passwordRecoveryActive}
+        initialMode="update-password"
+        onClose={clearPasswordRecovery}
+      />
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </>
   );

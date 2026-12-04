@@ -15,6 +15,7 @@ import {
   resolveInvoiceTheme,
 } from './invoiceColors';
 import { getInvoiceQrImageDataUrl, resolveInvoiceUpi, type ResolvedInvoiceUpi } from './upi';
+import { resolveAssetToDataUrl } from './storage';
 import type {
   BusinessProfile,
   Client,
@@ -111,7 +112,10 @@ export async function generateInvoicePdf(invoice: Invoice, itemsOverride?: Invoi
   const upiResolution: ResolvedInvoiceUpi = isQuote
     ? { state: 'hidden', upiId: '', payeeName: '', qrMode: 'dynamic', upiUri: '', payableAmount: 0 }
     : resolveInvoiceUpi(invoice);
-  const upiQrDataUrl = isQuote ? null : await getInvoiceQrImageDataUrl(upiResolution);
+  const [upiQrDataUrl, resolvedBizLogoDataUrl] = await Promise.all([
+    isQuote ? Promise.resolve(null) : getInvoiceQrImageDataUrl(upiResolution),
+    resolveAssetToDataUrl(biz.logoDataUrl),
+  ]);
 
   const margin = tpl === 'creative-agency' ? 20 : 16;
   const contentRight = PAGE_W - 16;
@@ -135,7 +139,7 @@ export async function generateInvoicePdf(invoice: Invoice, itemsOverride?: Invoi
         );
       } else {
         let leftX = margin;
-        if (tryAddImage(doc, biz.logoDataUrl, margin, 10, 14, 14)) {
+        if (tryAddImage(doc, resolvedBizLogoDataUrl, margin, 10, 14, 14)) {
           leftX += 18;
         }
         doc.setFont('helvetica', 'bold');
@@ -222,7 +226,7 @@ export async function generateInvoicePdf(invoice: Invoice, itemsOverride?: Invoi
         doc.text(`${biz.businessName} · ${invoice.invoiceNumber} (Continued)`, margin, 14);
       } else {
         let leftX = margin;
-        if (tryAddImage(doc, biz.logoDataUrl, margin, 12, 12, 12)) {
+        if (tryAddImage(doc, resolvedBizLogoDataUrl, margin, 12, 12, 12)) {
           leftX += 15;
         }
         doc.setFont('helvetica', 'bold');
@@ -256,7 +260,7 @@ export async function generateInvoicePdf(invoice: Invoice, itemsOverride?: Invoi
         doc.text(`${biz.businessName} / ${invoice.invoiceNumber} — Continued`, margin, 14);
       } else {
         let leftX = margin;
-        if (tryAddImage(doc, biz.logoDataUrl, margin, 12, 13, 13)) {
+        if (tryAddImage(doc, resolvedBizLogoDataUrl, margin, 12, 13, 13)) {
           leftX += 16;
         }
         doc.setFont('helvetica', 'bold');
@@ -708,14 +712,15 @@ export async function generateInvoicePdf(invoice: Invoice, itemsOverride?: Invoi
   doc.save(`${invoice.invoiceNumber}.pdf`);
 }
 
-export function generatePaymentReceiptPdf(params: {
+export async function generatePaymentReceiptPdf(params: {
   payment: Payment;
   businessProfile: BusinessProfile;
   invoice?: Invoice;
   client?: Client;
   colorTheme?: InvoiceColorTheme;
-}): void {
+}): Promise<void> {
   const { payment, businessProfile, invoice, client, colorTheme } = params;
+  const resolvedLogoDataUrl = await resolveAssetToDataUrl(businessProfile.logoDataUrl);
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const receiptNumber = getPaymentReceiptNumber(payment);
   const theme = resolveInvoiceTheme('modern-card', colorTheme || invoice?.colorTheme, invoice?.accentColor);
@@ -736,7 +741,7 @@ export function generatePaymentReceiptPdf(params: {
   doc.rect(0, 44, PAGE_W, 1.4, 'F');
 
   let leftX = margin;
-  if (tryAddImage(doc, businessProfile.logoDataUrl, margin, 10, 14, 14)) {
+  if (tryAddImage(doc, resolvedLogoDataUrl, margin, 10, 14, 14)) {
     leftX += 18;
   }
 

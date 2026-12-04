@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { useAppData } from '../../context/AppDataContext';
 import { CURRENCY_LIST, formatMoney } from '../../lib/currencies';
-import { generateId } from '../../lib/firebase';
+import { generateId } from '../../lib/ids';
 import {
   calculateInvoiceTotals,
   calculateLineItem,

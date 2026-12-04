@@ -450,7 +450,7 @@ export const PaymentsView: React.FC<{
                           title="Download Receipt PDF"
                           aria-label={`Download receipt PDF ${rcptNum}`}
                           onClick={() =>
-                            generatePaymentReceiptPdf({
+                            void generatePaymentReceiptPdf({
                               payment: pay,
                               businessProfile,
                               invoice: linkedInv,
