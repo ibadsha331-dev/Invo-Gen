@@ -129,7 +129,9 @@ export function computeDashboardMetrics(params: {
     todayIso = new Date().toISOString().slice(0, 10),
   } = params;
 
-  const filteredInvoices = invoices.filter((inv) => isDateInRange(inv.issueDate, dateRange));
+  const filteredInvoices = invoices.filter(
+    (inv) => inv.documentType !== 'quote' && isDateInRange(inv.issueDate, dateRange)
+  );
   const filteredPayments = payments.filter((p) => isDateInRange(p.paymentDate, dateRange));
   const filteredTransactions = transactions.filter((t) => isDateInRange(t.date, dateRange));
 
@@ -272,7 +274,7 @@ export function computeRevenueTimeSeries(params: {
   };
 
   for (const inv of invoices) {
-    if (inv.currency !== currency || inv.status === 'Draft' || inv.status === 'Cancelled') continue;
+    if (inv.documentType === 'quote' || inv.currency !== currency || inv.status === 'Draft' || inv.status === 'Cancelled') continue;
     if (!isDateInRange(inv.issueDate, dateRange)) continue;
     const { key, label } = getKeyAndLabel(inv.issueDate);
     const pt = buckets.get(key) ?? { key, label, collected: 0, billed: 0 };
@@ -297,7 +299,9 @@ export function computeClientFinancialSummary(
   invoices: Invoice[],
   primaryCurrency: CurrencyCode
 ) {
-  const clientInvoices = invoices.filter((i) => i.clientId === clientId && i.status !== 'Cancelled');
+  const clientInvoices = invoices.filter(
+    (i) => i.clientId === clientId && i.documentType !== 'quote' && i.status !== 'Cancelled'
+  );
   const activeInvoices = clientInvoices.filter((i) => i.status !== 'Draft');
 
   const byCurrency = new Map<CurrencyCode, { billed: number; received: number; outstanding: number }>();

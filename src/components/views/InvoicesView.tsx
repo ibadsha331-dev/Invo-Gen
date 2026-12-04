@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowRightLeft,
   Ban,
+  CheckCircle2,
   Copy,
   CreditCard,
   Download,
@@ -9,15 +11,18 @@ import {
   FileText,
   Plus,
   Printer,
+  Receipt,
   RotateCcw,
   Search,
   Send,
   Trash2,
+  Upload,
   X,
+  XCircle,
 } from 'lucide-react';
 import { useAppData } from '../../context/AppDataContext';
 import { formatMoney } from '../../lib/currencies';
-import { getEffectiveInvoiceStatus } from '../../lib/finance';
+import { getEffectiveInvoiceStatus, isQuoteDocument } from '../../lib/finance';
 import {
   INVOICE_THEME_PRESETS,
   TEMPLATE_DEFAULT_THEMES,
@@ -26,25 +31,19 @@ import {
 } from '../../lib/invoiceColors';
 import { generateInvoicePdf } from '../../lib/pdfGenerator';
 import { InvoiceTemplateRenderer, TEMPLATE_CATALOG } from '../invoices/InvoiceTemplateRenderer';
+import { PaymentReceiptModal } from '../invoices/PaymentReceiptModal';
+import { CsvImportModal } from '../modals/CsvImportModal';
 import { InlineSpinner, SubtleProgressBar } from '../ui/MotionPrimitives';
 import { ConfirmDialog, EmptyState, ModalPortal, StatusBadge } from '../ui/SharedUi';
 import { InvoiceEditorModal } from './InvoiceEditorModal';
 import type {
+  DocumentType,
   Invoice,
   InvoiceStatus,
   InvoiceTemplateId,
+  Payment,
   PaymentMethod,
 } from '../../types/models';
-
-const INVOICE_STATUSES: InvoiceStatus[] = [
-  'Draft',
-  'Sent',
-  'Viewed',
-  'Partially Paid',
-  'Paid',
-  'Overdue',
-  'Cancelled',
-];
 
 const PAYMENT_METHODS: PaymentMethod[] = [
   'Bank Transfer',
@@ -59,27 +58,40 @@ const PAYMENT_METHODS: PaymentMethod[] = [
 export const InvoicesView: React.FC<{
   initialInvoiceId?: string;
   initialOpenNew?: boolean;
+  initialDocumentType?: DocumentType;
   prefillClientId?: string;
   onClearPrefills?: () => void;
 }> = ({
   initialInvoiceId,
   initialOpenNew,
+  initialDocumentType = 'invoice',
   prefillClientId,
   onClearPrefills,
 }) => {
   const {
+    businessProfile,
     invoices,
+    payments,
     clients,
     settings,
     updateInvoiceStatus,
     updateInvoiceTemplate,
     updateInvoiceAppearance,
     duplicateInvoice,
+    convertQuoteToInvoice,
     deleteDraftInvoice,
     recordPayment,
     pushToast,
   } = useAppData();
 
+  const [docFilter, setDocFilter] = useState<DocumentType>(() => {
+    if (initialInvoiceId) {
+      const target = invoices.find((i) => i.id === initialInvoiceId);
+      if (target && isQuoteDocument(target)) return 'quote';
+    }
+    return initialOpenNew ? initialDocumentType : 'invoice';
+  });
+  const [editorDocType, setEditorDocType] = useState<DocumentType>(initialDocumentType);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [clientFilter, setClientFilter] = useState<string>('ALL');
@@ -98,23 +110,33 @@ export const InvoicesView: React.FC<{
     Boolean(initialOpenNew || prefillClientId)
   );
   const [editingInvoice, setEditingInvoice] = useState<Invoice | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
   const [viewingInvoiceId, setViewingInvoiceId] = useState<string | null>(
     initialInvoiceId || null
   );
+  const [receiptPayment, setReceiptPayment] = useState<Payment | null>(null);
 
   useEffect(() => {
     if (initialOpenNew || prefillClientId) {
       setEditingInvoice(null);
+      setEditorDocType(initialDocumentType);
+      setDocFilter(initialDocumentType);
+      setStatusFilter('ALL');
       setEditorOpen(true);
     }
-  }, [initialOpenNew, prefillClientId]);
+  }, [initialOpenNew, initialDocumentType, prefillClientId]);
 
   useEffect(() => {
     if (initialInvoiceId) {
       setViewingInvoiceId(initialInvoiceId);
+      const target = invoices.find((i) => i.id === initialInvoiceId);
+      if (target) {
+        setDocFilter(isQuoteDocument(target) ? 'quote' : 'invoice');
+      }
     }
-  }, [initialInvoiceId]);
+  }, [initialInvoiceId, invoices]);
   const [pdfBusyId, setPdfBusyId] = useState<string | null>(null);
+  const [convertingId, setConvertingId] = useState<string | null>(null);
 
   const [cancelConfirmId, setCancelConfirmId] = useState<string | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
@@ -128,8 +150,38 @@ export const InvoicesView: React.FC<{
   const [payNotes, setPayNotes] = useState('');
   const [payBusy, setPayBusy] = useState(false);
 
+  const invoiceCount = useMemo(
+    () => invoices.filter((inv) => !isQuoteDocument(inv)).length,
+    [invoices]
+  );
+  const quoteCount = useMemo(
+    () => invoices.filter((inv) => isQuoteDocument(inv)).length,
+    [invoices]
+  );
+
+  const docsOfActiveType = useMemo(
+    () =>
+      invoices.filter((inv) =>
+        docFilter === 'quote' ? isQuoteDocument(inv) : !isQuoteDocument(inv)
+      ),
+    [invoices, docFilter]
+  );
+
+  const latestPaymentByInvoice = useMemo(() => {
+    const map = new Map<string, Payment>();
+    const sorted = [...payments].sort((a, b) =>
+      (b.paymentDate || '').localeCompare(a.paymentDate || '')
+    );
+    for (const p of sorted) {
+      if (p.invoiceId && !map.has(p.invoiceId)) {
+        map.set(p.invoiceId, p);
+      }
+    }
+    return map;
+  }, [payments]);
+
   const filtered = useMemo(() => {
-    return invoices
+    return docsOfActiveType
       .map((inv) => ({ inv, effectiveStatus: getEffectiveInvoiceStatus(inv) }))
       .filter(({ inv, effectiveStatus }) => {
         if (statusFilter !== 'ALL' && effectiveStatus !== statusFilter) return false;
@@ -157,7 +209,7 @@ export const InvoicesView: React.FC<{
         return sortDir === 'asc' ? cmp : -cmp;
       });
   }, [
-    invoices,
+    docsOfActiveType,
     statusFilter,
     clientFilter,
     dateFrom,
@@ -226,16 +278,30 @@ export const InvoicesView: React.FC<{
     }
   };
 
+  const handleConvertToInvoice = async (quoteId: string) => {
+    setConvertingId(quoteId);
+    try {
+      const created = await convertQuoteToInvoice(quoteId);
+      if (created) {
+        setDocFilter('invoice');
+        setStatusFilter('ALL');
+        setViewingInvoiceId(created.id);
+      }
+    } finally {
+      setConvertingId(null);
+    }
+  };
+
   const [filtersOpen, setFiltersOpen] = useState(false);
 
   const statusCounts = useMemo(() => {
-    const counts: Record<string, number> = { ALL: invoices.length };
-    for (const inv of invoices) {
+    const counts: Record<string, number> = { ALL: docsOfActiveType.length };
+    for (const inv of docsOfActiveType) {
       const st = getEffectiveInvoiceStatus(inv);
       counts[st] = (counts[st] || 0) + 1;
     }
     return counts;
-  }, [invoices]);
+  }, [docsOfActiveType]);
 
   const formatDisplayDate = (iso?: string) => {
     if (!iso) return '—';
@@ -247,16 +313,28 @@ export const InvoicesView: React.FC<{
   const controlCls =
     'px-2.5 py-1.5 text-xs rounded-lg bg-[#F8FAFC] dark:bg-[#0A0F16] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] focus:outline-none focus:border-[#2B82C9] dark:focus:border-[#3B96DF]';
 
-  const statusTabs: { value: string; label: string }[] = [
-    { value: 'ALL', label: 'All' },
-    { value: 'Draft', label: 'Draft' },
-    { value: 'Sent', label: 'Sent' },
-    { value: 'Partially Paid', label: 'Pending' },
-    { value: 'Paid', label: 'Paid' },
-    { value: 'Overdue', label: 'Overdue' },
-    ...(statusCounts['Viewed'] ? [{ value: 'Viewed', label: 'Viewed' }] : []),
-    ...(statusCounts['Cancelled'] ? [{ value: 'Cancelled', label: 'Cancelled' }] : []),
-  ];
+  const statusTabs: { value: string; label: string }[] =
+    docFilter === 'quote'
+      ? [
+          { value: 'ALL', label: 'All' },
+          { value: 'Draft', label: 'Draft' },
+          { value: 'Sent', label: 'Sent' },
+          { value: 'Accepted', label: 'Accepted' },
+          { value: 'Declined', label: 'Declined' },
+          { value: 'Expired', label: 'Expired' },
+          ...(statusCounts['Viewed'] ? [{ value: 'Viewed', label: 'Viewed' }] : []),
+          ...(statusCounts['Cancelled'] ? [{ value: 'Cancelled', label: 'Cancelled' }] : []),
+        ]
+      : [
+          { value: 'ALL', label: 'All' },
+          { value: 'Draft', label: 'Draft' },
+          { value: 'Sent', label: 'Sent' },
+          { value: 'Partially Paid', label: 'Pending' },
+          { value: 'Paid', label: 'Paid' },
+          { value: 'Overdue', label: 'Overdue' },
+          ...(statusCounts['Viewed'] ? [{ value: 'Viewed', label: 'Viewed' }] : []),
+          ...(statusCounts['Cancelled'] ? [{ value: 'Cancelled', label: 'Cancelled' }] : []),
+        ];
 
   const hasAdvancedFilters =
     clientFilter !== 'ALL' || Boolean(dateFrom) || Boolean(dateTo) || Boolean(minAmount) || Boolean(maxAmount);
@@ -269,23 +347,88 @@ export const InvoicesView: React.FC<{
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="font-display text-[26px] sm:text-[28px] font-bold tracking-tight text-[#111827] dark:text-[#F3F6FA] leading-tight">
-            Invoices
+            {docFilter === 'quote' ? 'Quotes' : 'Invoices'}
           </h1>
           <p className="text-[13px] text-[#64748B] dark:text-[#94A3B8] mt-1">
-            Create, send and track every invoice
+            Create, send and manage invoices and client quotes
           </p>
         </div>
+      </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setEditingInvoice(null);
-            setEditorOpen(true);
-          }}
-          className="px-4 py-2.5 text-[13px] font-medium rounded-lg bg-[#2B82C9] hover:bg-[#216CAD] text-white inline-flex items-center gap-1.5 shadow-xs transition-colors whitespace-nowrap shrink-0"
+      {/* Document Type Switcher + Inline Creation Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div
+          className="inline-flex items-center p-1 rounded-xl bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37]"
+          role="tablist"
+          aria-label="Document type"
         >
-          <Plus className="w-4 h-4" /> New invoice
-        </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={docFilter === 'invoice'}
+            onClick={() => {
+              setDocFilter('invoice');
+              setStatusFilter('ALL');
+              setPage(1);
+            }}
+            className={`px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors ${
+              docFilter === 'invoice'
+                ? 'bg-[#E5F1FA] dark:bg-[#17304A] text-[#1E6091] dark:text-[#6FB7EE]'
+                : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA]'
+            }`}
+          >
+            Invoices <span className="ml-1 font-inter-num opacity-80">{invoiceCount}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={docFilter === 'quote'}
+            onClick={() => {
+              setDocFilter('quote');
+              setStatusFilter('ALL');
+              setPage(1);
+            }}
+            className={`px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors ${
+              docFilter === 'quote'
+                ? 'bg-[#E5F1FA] dark:bg-[#17304A] text-[#1E6091] dark:text-[#6FB7EE]'
+                : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA]'
+            }`}
+          >
+            Quotes <span className="ml-1 font-inter-num opacity-80">{quoteCount}</span>
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setImportOpen(true)}
+            className="px-3.5 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+          >
+            <Upload className="w-3.5 h-3.5 text-[#64748B] dark:text-[#94A3B8]" /> Import CSV
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setEditingInvoice(null);
+              setEditorDocType('quote');
+              setEditorOpen(true);
+            }}
+            className="px-3.5 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+          >
+            <Plus className="w-3.5 h-3.5 text-[#2B82C9] dark:text-[#6FB7EE]" /> New quote
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setEditingInvoice(null);
+              setEditorDocType('invoice');
+              setEditorOpen(true);
+            }}
+            className="px-3.5 py-2 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#216CAD] text-white inline-flex items-center gap-1.5 shadow-xs transition-colors whitespace-nowrap"
+          >
+            <Plus className="w-3.5 h-3.5" /> New invoice
+          </button>
+        </div>
       </div>
 
       {/* Status Filter Pills + Search */}
@@ -410,14 +553,19 @@ export const InvoicesView: React.FC<{
         )}
       </div>
 
-      {/* Invoices Table */}
+      {/* Documents Table */}
       {paged.length === 0 ? (
         <EmptyState
-          title="No invoices found"
-          description="Create your first invoice or adjust your search and filter criteria."
-          actionLabel="Create Invoice"
+          title={docFilter === 'quote' ? 'No quotes found' : 'No invoices found'}
+          description={
+            docFilter === 'quote'
+              ? 'Create a price quote for a client and convert it into an invoice once approved.'
+              : 'Create your first invoice or adjust your search and filter criteria.'
+          }
+          actionLabel={docFilter === 'quote' ? 'Create Quote' : 'Create Invoice'}
           onAction={() => {
             setEditingInvoice(null);
+            setEditorDocType(docFilter);
             setEditorOpen(true);
           }}
           icon={<FileText className="w-8 h-8" />}
@@ -428,17 +576,28 @@ export const InvoicesView: React.FC<{
             <table className="w-full text-left border-collapse text-sm">
               <thead>
                 <tr className="border-b border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F4F7FA] dark:bg-[#16202C] text-xs font-medium text-[#64748B] dark:text-[#94A3B8]">
-                  <th className="py-3 px-4 font-medium">Invoice</th>
+                  <th className="py-3 px-4 font-medium">
+                    {docFilter === 'quote' ? 'Quote' : 'Invoice'}
+                  </th>
                   <th className="py-3 px-4 font-medium">Client</th>
                   <th className="py-3 px-4 text-right font-medium">Amount</th>
                   <th className="py-3 px-4 font-medium">Issued</th>
-                  <th className="py-3 px-4 font-medium">Due</th>
+                  <th className="py-3 px-4 font-medium">
+                    {docFilter === 'quote' ? 'Valid Until' : 'Due'}
+                  </th>
                   <th className="py-3 px-4 font-medium">Status</th>
                   <th className="py-3 px-4 text-right font-medium">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E5EAF0] dark:divide-[#1F2A37]">
-                {paged.map(({ inv, effectiveStatus }) => (
+                {paged.map(({ inv, effectiveStatus }) => {
+                  const rowIsQuote = isQuoteDocument(inv);
+                  const latestPay = !rowIsQuote ? latestPaymentByInvoice.get(inv.id) : undefined;
+                  const canDeleteRow =
+                    effectiveStatus === 'Draft' ||
+                    (rowIsQuote && (effectiveStatus === 'Declined' || effectiveStatus === 'Expired'));
+
+                  return (
                   <tr
                     key={inv.id}
                     className="hover:bg-[#F8FAFC] dark:hover:bg-[#16202C]/60 transition-colors"
@@ -459,7 +618,7 @@ export const InvoicesView: React.FC<{
                       <span className="font-inter-num text-[13px] font-semibold text-[#111827] dark:text-[#F3F6FA]">
                         {formatMoney(inv.grandTotal, inv.currency)}
                       </span>
-                      {inv.outstandingBalance > 0 && inv.amountPaid > 0 && (
+                      {!rowIsQuote && inv.outstandingBalance > 0 && inv.amountPaid > 0 && (
                         <p className="font-inter-num text-[11px] text-[#64748B] dark:text-[#94A3B8]">
                           Bal: {formatMoney(inv.outstandingBalance, inv.currency)}
                         </p>
@@ -498,10 +657,11 @@ export const InvoicesView: React.FC<{
                         {effectiveStatus !== 'Cancelled' && (
                           <button
                             type="button"
-                            title="Edit Invoice"
+                            title={rowIsQuote ? 'Edit Quote' : 'Edit Invoice'}
                             aria-label={`Edit ${inv.invoiceNumber}`}
                             onClick={() => {
                               setEditingInvoice(inv);
+                              setEditorDocType(rowIsQuote ? 'quote' : 'invoice');
                               setEditorOpen(true);
                             }}
                             className="p-1.5 rounded-md text-[#64748B] hover:text-[#111827] dark:hover:text-[#F3F6FA] hover:bg-[#EEF2F6] dark:hover:bg-[#16202C]"
@@ -511,7 +671,7 @@ export const InvoicesView: React.FC<{
                         )}
                         <button
                           type="button"
-                          title="Duplicate Invoice"
+                          title={rowIsQuote ? 'Duplicate Quote' : 'Duplicate Invoice'}
                           aria-label={`Duplicate ${inv.invoiceNumber}`}
                           onClick={() => void duplicateInvoice(inv.id)}
                           className="p-1.5 rounded-md text-[#64748B] hover:text-[#111827] dark:hover:text-[#F3F6FA] hover:bg-[#EEF2F6] dark:hover:bg-[#16202C]"
@@ -529,7 +689,46 @@ export const InvoicesView: React.FC<{
                             <Send className="w-3.5 h-3.5" />
                           </button>
                         )}
-                        {effectiveStatus !== 'Draft' &&
+                        {rowIsQuote && (effectiveStatus === 'Sent' || effectiveStatus === 'Viewed') && (
+                          <>
+                            <button
+                              type="button"
+                              title="Mark Accepted"
+                              aria-label={`Mark ${inv.invoiceNumber} as accepted`}
+                              onClick={() => void updateInvoiceStatus(inv.id, 'Accepted')}
+                              className="p-1.5 rounded-md text-[#1D8A4E] dark:text-emerald-400 hover:bg-[#EEF2F6] dark:hover:bg-[#16202C]"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              title="Mark Declined"
+                              aria-label={`Mark ${inv.invoiceNumber} as declined`}
+                              onClick={() => void updateInvoiceStatus(inv.id, 'Declined')}
+                              className="p-1.5 rounded-md text-[#C83A3A] dark:text-rose-400 hover:bg-[#EEF2F6] dark:hover:bg-[#16202C]"
+                            >
+                              <XCircle className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        )}
+                        {rowIsQuote && effectiveStatus !== 'Cancelled' && (
+                          <button
+                            type="button"
+                            title="Convert to Invoice"
+                            disabled={convertingId === inv.id}
+                            aria-label={`Convert ${inv.invoiceNumber} to invoice`}
+                            onClick={() => void handleConvertToInvoice(inv.id)}
+                            className="p-1.5 rounded-md text-[#2B82C9] dark:text-[#6FB7EE] hover:bg-[#EEF2F6] dark:hover:bg-[#16202C] disabled:opacity-40"
+                          >
+                            {convertingId === inv.id ? (
+                              <InlineSpinner className="w-3.5 h-3.5" />
+                            ) : (
+                              <ArrowRightLeft className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        )}
+                        {!rowIsQuote &&
+                          effectiveStatus !== 'Draft' &&
                           effectiveStatus !== 'Paid' &&
                           effectiveStatus !== 'Cancelled' && (
                             <button
@@ -542,11 +741,22 @@ export const InvoicesView: React.FC<{
                               <CreditCard className="w-3.5 h-3.5" />
                             </button>
                           )}
-                        {effectiveStatus === 'Draft' ? (
+                        {latestPay && (
                           <button
                             type="button"
-                            title="Delete Draft"
-                            aria-label={`Delete draft ${inv.invoiceNumber}`}
+                            title="View Payment Receipt"
+                            aria-label={`View payment receipt for ${inv.invoiceNumber}`}
+                            onClick={() => setReceiptPayment(latestPay)}
+                            className="p-1.5 rounded-md text-[#1D8A4E] dark:text-emerald-400 hover:bg-[#EEF2F6] dark:hover:bg-[#16202C]"
+                          >
+                            <Receipt className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {canDeleteRow ? (
+                          <button
+                            type="button"
+                            title={rowIsQuote ? 'Delete Quote' : 'Delete Draft'}
+                            aria-label={`Delete ${inv.invoiceNumber}`}
                             onClick={() => setDeleteConfirmId(inv.id)}
                             className="p-1.5 rounded-md text-[#64748B] hover:text-rose-600 hover:bg-[#EEF2F6] dark:hover:bg-[#16202C]"
                           >
@@ -556,7 +766,7 @@ export const InvoicesView: React.FC<{
                           effectiveStatus !== 'Cancelled' && (
                             <button
                               type="button"
-                              title="Cancel Invoice"
+                              title={rowIsQuote ? 'Cancel Quote' : 'Cancel Invoice'}
                               aria-label={`Cancel ${inv.invoiceNumber}`}
                               onClick={() => setCancelConfirmId(inv.id)}
                               className="p-1.5 rounded-md text-[#64748B] hover:text-rose-600 hover:bg-[#EEF2F6] dark:hover:bg-[#16202C]"
@@ -568,7 +778,8 @@ export const InvoicesView: React.FC<{
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -576,7 +787,8 @@ export const InvoicesView: React.FC<{
           {totalPages > 1 && (
             <div className="px-4 py-3 border-t border-[#E5EAF0] dark:border-[#1F2A37] flex items-center justify-between text-xs text-[#64748B] dark:text-[#94A3B8]">
               <span>
-                Page {page} of {totalPages} ({filtered.length} invoices)
+                Page {page} of {totalPages} ({filtered.length}{' '}
+                {docFilter === 'quote' ? 'quotes' : 'invoices'})
               </span>
               <div className="flex gap-2">
                 <button
@@ -754,17 +966,44 @@ export const InvoicesView: React.FC<{
               >
                 <Printer className="w-3.5 h-3.5" /> Print
               </button>
-              {getEffectiveInvoiceStatus(viewingInvoice) !== 'Paid' &&
-                getEffectiveInvoiceStatus(viewingInvoice) !== 'Draft' &&
+              {isQuoteDocument(viewingInvoice) ? (
                 getEffectiveInvoiceStatus(viewingInvoice) !== 'Cancelled' && (
                   <button
                     type="button"
-                    onClick={() => openPaymentModal(viewingInvoice)}
-                    className="px-3 py-1.5 text-xs font-medium rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white inline-flex items-center gap-1.5"
+                    disabled={convertingId === viewingInvoice.id}
+                    onClick={() => void handleConvertToInvoice(viewingInvoice.id)}
+                    className="px-3 py-1.5 text-xs font-medium rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white inline-flex items-center gap-1.5 disabled:opacity-60"
                   >
-                    <CreditCard className="w-3.5 h-3.5" /> Record Payment
+                    <ArrowRightLeft className="w-3.5 h-3.5" />
+                    {convertingId === viewingInvoice.id ? 'Converting...' : 'Convert to Invoice'}
                   </button>
-                )}
+                )
+              ) : (
+                <>
+                  {latestPaymentByInvoice.get(viewingInvoice.id) && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setReceiptPayment(latestPaymentByInvoice.get(viewingInvoice.id) || null)
+                      }
+                      className="px-3 py-1.5 text-xs font-medium rounded-lg border border-emerald-500/40 bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 hover:opacity-90 inline-flex items-center gap-1.5"
+                    >
+                      <Receipt className="w-3.5 h-3.5" /> View Receipt
+                    </button>
+                  )}
+                  {getEffectiveInvoiceStatus(viewingInvoice) !== 'Paid' &&
+                    getEffectiveInvoiceStatus(viewingInvoice) !== 'Draft' &&
+                    getEffectiveInvoiceStatus(viewingInvoice) !== 'Cancelled' && (
+                      <button
+                        type="button"
+                        onClick={() => openPaymentModal(viewingInvoice)}
+                        className="px-3 py-1.5 text-xs font-medium rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white inline-flex items-center gap-1.5"
+                      >
+                        <CreditCard className="w-3.5 h-3.5" /> Record Payment
+                      </button>
+                    )}
+                </>
+              )}
             </div>
           </div>
 
@@ -778,11 +1017,12 @@ export const InvoicesView: React.FC<{
         );
       })()}
 
-      {/* Invoice Editor Modal */}
+      {/* Invoice / Quote Editor Modal */}
       {editorOpen && (
         <InvoiceEditorModal
           open={editorOpen}
           editingInvoice={editingInvoice}
+          initialDocumentType={editingInvoice ? (isQuoteDocument(editingInvoice) ? 'quote' : 'invoice') : editorDocType}
           prefillClientId={prefillClientId}
           onClose={() => {
             setEditorOpen(false);
@@ -941,15 +1181,39 @@ export const InvoicesView: React.FC<{
 
       <ConfirmDialog
         open={Boolean(deleteConfirmId)}
-        title="Delete draft invoice?"
-        description="This permanently deletes the draft invoice and its line items."
-        confirmLabel="Delete Draft"
+        title="Delete document?"
+        description="This permanently deletes the document and its line items."
+        confirmLabel="Delete"
         destructive
         onCancel={() => setDeleteConfirmId(null)}
         onConfirm={async () => {
           if (deleteConfirmId) await deleteDraftInvoice(deleteConfirmId);
           setDeleteConfirmId(null);
         }}
+      />
+
+      <PaymentReceiptModal
+        payment={receiptPayment}
+        businessProfile={businessProfile}
+        invoice={
+          receiptPayment?.invoiceId
+            ? invoices.find((i) => i.id === receiptPayment.invoiceId)
+            : undefined
+        }
+        client={
+          receiptPayment
+            ? clients.find((c) => c.id === receiptPayment.clientId)
+            : undefined
+        }
+        colorTheme={settings.defaultColorTheme}
+        onClose={() => setReceiptPayment(null)}
+      />
+
+      <CsvImportModal
+        open={importOpen}
+        mode="invoices"
+        defaultDocType={docFilter}
+        onClose={() => setImportOpen(false)}
       />
     </div>
   );

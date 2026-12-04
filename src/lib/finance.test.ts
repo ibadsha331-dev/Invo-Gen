@@ -5,9 +5,20 @@ import {
   calculateInvoiceTotals,
   computeInvoiceStatus,
   computeNextInvoiceNumber,
+  computeNextQuoteNumber,
+  computeNextReceiptNumber,
+  getPaymentReceiptNumber,
+  isQuoteDocument,
 } from './finance';
 import { computeDashboardMetrics } from './analytics';
-import { buildCsv } from './csv';
+import {
+  CLIENTS_SAMPLE_CSV,
+  INVOICES_SAMPLE_CSV,
+  buildCsv,
+  parseClientsCsv,
+  parseCsvMatrix,
+  parseInvoicesCsv,
+} from './csv';
 import { formatMoney } from './currencies';
 import {
   INVOICE_PRESET_COLORS,
@@ -377,4 +388,198 @@ test('analytics isolates currencies, excludes Draft/Cancelled, and avoids double
 test('CSV builder escapes commas, quotes, and formula characters', () => {
   const csv = buildCsv(['Name', 'Note'], [['Acme, Inc.', '=SUM(A1:A2)']]);
   assert.equal(csv, 'Name,Note\r\n"Acme, Inc.",\'=SUM(A1:A2)');
+});
+
+test('quote lifecycle transitions, quote numbering, and payment receipt numbering', () => {
+  const today = '2026-11-29';
+  assert.equal(
+    computeInvoiceStatus(
+      { currentStatus: 'Draft', documentType: 'quote', grandTotal: 5000, amountPaid: 0, dueDate: '2026-11-01' },
+      today
+    ),
+    'Draft'
+  );
+  assert.equal(
+    computeInvoiceStatus(
+      { currentStatus: 'Sent', documentType: 'quote', grandTotal: 5000, amountPaid: 0, dueDate: '2026-12-10' },
+      today
+    ),
+    'Sent'
+  );
+  assert.equal(
+    computeInvoiceStatus(
+      { currentStatus: 'Sent', documentType: 'quote', grandTotal: 5000, amountPaid: 0, dueDate: '2026-11-10' },
+      today
+    ),
+    'Expired'
+  );
+  assert.equal(
+    computeInvoiceStatus(
+      { currentStatus: 'Accepted', documentType: 'quote', grandTotal: 5000, amountPaid: 0, dueDate: '2026-11-10' },
+      today
+    ),
+    'Accepted'
+  );
+  assert.equal(
+    computeInvoiceStatus(
+      { currentStatus: 'Declined', documentType: 'quote', grandTotal: 5000, amountPaid: 0, dueDate: '2026-11-10' },
+      today
+    ),
+    'Declined'
+  );
+
+  assert.equal(computeNextQuoteNumber('QT', 1001), 'QT-1001');
+  assert.equal(isQuoteDocument({ documentType: 'quote' }), true);
+  assert.equal(isQuoteDocument({ documentType: 'invoice' }), false);
+
+  const nextReceipt = computeNextReceiptNumber([
+    { receiptNumber: 'RCPT-1001' },
+    { receiptNumber: 'RCPT-1005' },
+  ]);
+  assert.equal(nextReceipt, 'RCPT-1006');
+
+  assert.equal(
+    getPaymentReceiptNumber({ id: 'pay_abc123', receiptNumber: 'RCPT-1002' }),
+    'RCPT-1002'
+  );
+  assert.equal(getPaymentReceiptNumber({ id: 'pay_abc123' }), 'RCPT-0123');
+  assert.equal(getPaymentReceiptNumber({ id: 'pay_abcdef' }), 'RCPT-ABCDEF');
+});
+
+test('analytics excludes quotes from revenue/receivables and includes standalone receipts in totalReceived', () => {
+  const clients: Client[] = [{ id: 'c1', ownerId: 'u1', name: 'A', archived: false }];
+  const invoices: Invoice[] = [
+    {
+      id: 'i1',
+      ownerId: 'u1',
+      clientId: 'c1',
+      documentType: 'invoice',
+      invoiceNumber: 'INV-1001',
+      templateId: 'bold-statement',
+      status: 'Sent',
+      issueDate: '2026-11-01',
+      dueDate: '2026-12-15',
+      currency: 'INR',
+      taxMode: 'exclusive',
+      discountType: 'fixed',
+      discountValue: 0,
+      invoiceTaxRate: 0,
+      additionalCharges: 0,
+      subtotal: 10000,
+      totalDiscounts: 0,
+      totalTaxes: 0,
+      grandTotal: 10000,
+      amountPaid: 4000,
+      outstandingBalance: 6000,
+      businessSnapshot: { businessName: 'Studio' },
+      clientSnapshot: { name: 'A' },
+    },
+    {
+      id: 'q1',
+      ownerId: 'u1',
+      clientId: 'c1',
+      documentType: 'quote',
+      invoiceNumber: 'QT-1001',
+      templateId: 'bold-statement',
+      status: 'Sent',
+      issueDate: '2026-11-05',
+      dueDate: '2026-12-20',
+      currency: 'INR',
+      taxMode: 'exclusive',
+      discountType: 'fixed',
+      discountValue: 0,
+      invoiceTaxRate: 0,
+      additionalCharges: 0,
+      subtotal: 50000,
+      totalDiscounts: 0,
+      totalTaxes: 0,
+      grandTotal: 50000,
+      amountPaid: 0,
+      outstandingBalance: 50000,
+      businessSnapshot: { businessName: 'Studio' },
+      clientSnapshot: { name: 'A' },
+    },
+  ];
+  const payments: Payment[] = [
+    {
+      id: 'p1',
+      ownerId: 'u1',
+      invoiceId: 'i1',
+      invoiceNumber: 'INV-1001',
+      receiptNumber: 'RCPT-1001',
+      clientId: 'c1',
+      amount: 4000,
+      currency: 'INR',
+      paymentDate: '2026-11-10',
+      method: 'UPI',
+    },
+    {
+      id: 'p2',
+      ownerId: 'u1',
+      invoiceId: '',
+      invoiceNumber: '',
+      receiptNumber: 'RCPT-1002',
+      clientId: 'c1',
+      amount: 2500,
+      currency: 'INR',
+      paymentDate: '2026-11-12',
+      method: 'Bank Transfer',
+    },
+  ];
+
+  const metrics = computeDashboardMetrics({
+    invoices,
+    payments,
+    transactions: [],
+    clients,
+    primaryCurrency: 'INR',
+    todayIso: '2026-11-29',
+  });
+
+  assert.equal(metrics.totalInvoices, 1);
+  assert.equal(metrics.primaryTotals.totalBilled, 10000);
+  assert.equal(metrics.primaryTotals.pendingAmount, 6000);
+  assert.equal(metrics.primaryTotals.totalReceived, 6500);
+});
+
+test('CSV parser handles BOM, quoted commas, escaped quotes, and spreadsheet guard unescaping', () => {
+  const matrix = parseCsvMatrix('\uFEFFName,Company,Note\r\n"Doe, Jane","Acme ""Co""","\'=FORMULA"');
+  assert.equal(matrix.length, 2);
+  assert.deepEqual(matrix[1], ['Doe, Jane', 'Acme "Co"', "'=FORMULA"]);
+
+  const parsedClients = parseClientsCsv(CLIENTS_SAMPLE_CSV);
+  assert.equal(parsedClients.errors.length, 0);
+  assert.equal(parsedClients.rows.length, 2);
+  assert.equal(parsedClients.rows[0].name, 'Rohan Kapoor');
+  assert.equal(parsedClients.rows[0].company, 'Kapoor Ventures Pvt Ltd');
+  assert.equal(parsedClients.rows[0].taxNumber, '27AABCK1234F1Z5');
+
+  const invalidClients = parseClientsCsv('Name,Email\n,missing@example.com\nValid Person,ok@example.com');
+  assert.equal(invalidClients.errors.length, 1);
+  assert.equal(invalidClients.rows.length, 1);
+  assert.equal(invalidClients.rows[0].name, 'Valid Person');
+});
+
+test('Invoice CSV parser groups multi-row line items and distinguishes quotes from invoices', () => {
+  const parsed = parseInvoicesCsv(INVOICES_SAMPLE_CSV, {
+    currency: 'INR',
+    taxRate: 18,
+    paymentTerms: 'Net 15',
+  });
+  assert.equal(parsed.errors.length, 0);
+  assert.equal(parsed.rows.length, 2);
+
+  const inv = parsed.rows[0];
+  assert.equal(inv.invoiceNumber, 'INV-2001');
+  assert.equal(inv.documentType, 'invoice');
+  assert.equal(inv.items.length, 2);
+  assert.equal(inv.items[0].unitPrice, 45000);
+  assert.equal(inv.items[1].quantity, 10);
+  assert.equal(inv.taxEnabled, true);
+
+  const qt = parsed.rows[1];
+  assert.equal(qt.invoiceNumber, 'QT-2001');
+  assert.equal(qt.documentType, 'quote');
+  assert.equal(qt.currency, 'USD');
+  assert.equal(qt.items.length, 1);
 });

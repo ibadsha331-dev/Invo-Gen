@@ -1,16 +1,16 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowRight, Plus } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 import { useAppData } from '../../context/AppDataContext';
 import { formatMoney } from '../../lib/currencies';
 import { computeDashboardMetrics, computeRevenueTimeSeries } from '../../lib/analytics';
-import { getEffectiveInvoiceStatus } from '../../lib/finance';
+import { getEffectiveInvoiceStatus, isQuoteDocument } from '../../lib/finance';
 import { DashboardSkeleton, Reveal } from '../ui/MotionPrimitives';
 import { StatusBadge } from '../ui/SharedUi';
 import type { CurrencyCode } from '../../types/models';
 
 export type WorkspaceNavTarget =
   | { page: 'dashboard' }
-  | { page: 'invoices'; action?: 'new'; invoiceId?: string }
+  | { page: 'invoices'; action?: 'new' | 'new-quote'; invoiceId?: string }
   | { page: 'clients'; action?: 'new'; clientId?: string }
   | { page: 'payments'; action?: 'new' }
   | { page: 'transactions' }
@@ -62,7 +62,11 @@ export const DashboardView: React.FC<{
   }, [metrics.currencyBreakdown, settings.defaultCurrency]);
 
   const recentInvoices = useMemo(
-    () => [...invoices].sort((a, b) => (b.issueDate || '').localeCompare(a.issueDate || '')).slice(0, 5),
+    () =>
+      invoices
+        .filter((i) => !isQuoteDocument(i))
+        .sort((a, b) => (b.issueDate || '').localeCompare(a.issueDate || ''))
+        .slice(0, 5),
     [invoices]
   );
 
@@ -160,8 +164,8 @@ export const DashboardView: React.FC<{
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          {availableCurrencies.length > 1 && (
+        {availableCurrencies.length > 1 && (
+          <div className="flex flex-wrap items-center gap-2.5">
             <div
               className="flex items-center gap-1 p-1 rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37]"
               role="group"
@@ -182,17 +186,8 @@ export const DashboardView: React.FC<{
                 </button>
               ))}
             </div>
-          )}
-
-          <button
-            type="button"
-            onClick={() => onNavigate({ page: 'invoices', action: 'new' })}
-            className="px-4 py-2.5 text-[13px] font-medium rounded-lg bg-[#2B82C9] hover:bg-[#216CAD] text-white inline-flex items-center gap-1.5 shadow-xs transition-colors whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-4 h-4" />
-            New invoice
-          </button>
-        </div>
+          </div>
+        )}
       </div>
 
       {/* 1. 4-Column KPI Row */}
@@ -297,6 +292,13 @@ export const DashboardView: React.FC<{
                 className="w-full py-2.5 px-4 text-[13px] font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#16202C]/60 text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F8FAFC] dark:hover:bg-[#16202C] transition-colors text-center"
               >
                 Create invoice
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate({ page: 'invoices', action: 'new-quote' })}
+                className="w-full py-2.5 px-4 text-[13px] font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#16202C]/60 text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F8FAFC] dark:hover:bg-[#16202C] transition-colors text-center"
+              >
+                Create quote
               </button>
               <button
                 type="button"

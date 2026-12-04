@@ -18,10 +18,10 @@ const RootRouter: React.FC = () => {
       <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0A0F16] text-[#111827] dark:text-[#F3F6FA] flex items-center justify-center">
         <div className="text-center space-y-2">
           <div className="inline-flex items-center justify-center gap-2 text-base font-semibold tracking-tight">
-            <img
-              src="/assets/aistudio/paper-note_a248144a.png"
-              alt="INVO GEN logo"
-              className="w-5 h-5 object-contain shrink-0 dark:invert"
+            <span
+              role="img"
+              aria-label="INVO GEN logo"
+              className="brand-logo-mark w-5 h-5"
             />
             <span>INVO GEN</span>
           </div>

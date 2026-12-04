@@ -88,11 +88,12 @@
         "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "clientId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "projectId": { "type": "string", "maxLength": 128 },
+        "documentType": { "type": "string", "enum": ["invoice", "quote"] },
         "invoiceNumber": { "type": "string", "minLength": 1, "maxLength": 40 },
         "templateId": { "type": "string", "enum": ["bold-statement", "minimal-editorial", "modern-card", "creative-agency"] },
         "accentColor": { "type": "string", "maxLength": 16 },
         "colorTheme": { "type": "object" },
-        "status": { "type": "string", "enum": ["Draft", "Sent", "Viewed", "Partially Paid", "Paid", "Overdue", "Cancelled"] },
+        "status": { "type": "string", "enum": ["Draft", "Sent", "Viewed", "Partially Paid", "Paid", "Overdue", "Cancelled", "Accepted", "Declined", "Expired"] },
         "issueDate": { "type": "string", "maxLength": 20 },
         "dueDate": { "type": "string", "maxLength": 20 },
         "currency": { "type": "string", "minLength": 3, "maxLength": 3 },
@@ -151,7 +152,8 @@
       "type": "object",
       "properties": {
         "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "invoiceId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "receiptNumber": { "type": "string", "maxLength": 40 },
+        "invoiceId": { "type": "string", "maxLength": 128 },
         "invoiceNumber": { "type": "string", "maxLength": 40 },
         "clientId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "clientName": { "type": "string", "maxLength": 160 },
@@ -164,7 +166,7 @@
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["ownerId", "invoiceId", "clientId", "amount", "currency", "paymentDate", "method", "createdAt", "updatedAt"]
+      "required": ["ownerId", "clientId", "amount", "currency", "paymentDate", "method", "createdAt", "updatedAt"]
     },
     "Transaction": {
       "title": "Transaction",
@@ -226,6 +228,8 @@
         "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "invoicePrefix": { "type": "string", "minLength": 1, "maxLength": 16 },
         "nextInvoiceNumber": { "type": "number" },
+        "quotePrefix": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "nextQuoteNumber": { "type": "number" },
         "defaultCurrency": { "type": "string", "minLength": 3, "maxLength": 3 },
         "defaultTaxEnabled": { "type": "boolean" },
         "defaultTaxLabel": { "type": "string", "maxLength": 40 },

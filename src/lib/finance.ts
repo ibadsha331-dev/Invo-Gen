@@ -2,9 +2,11 @@ import { getCurrencyMeta } from './currencies';
 import type {
   CurrencyCode,
   DiscountType,
+  DocumentType,
   Invoice,
   InvoiceItem,
   InvoiceStatus,
+  Payment,
   TaxMode,
 } from '../types/models';
 
@@ -219,6 +221,10 @@ export function isInvoiceTaxEnabled(invoice: Pick<Invoice, 'taxEnabled' | 'total
   return (invoice.totalTaxes || 0) > 0 || (invoice.invoiceTaxRate || 0) > 0;
 }
 
+export function isQuoteDocument(doc?: Pick<Invoice, 'documentType'> | null): boolean {
+  return doc?.documentType === 'quote';
+}
+
 export function computeInvoiceStatus(
   params: {
     currentStatus: InvoiceStatus;
@@ -226,10 +232,26 @@ export function computeInvoiceStatus(
     amountPaid: number;
     dueDate: string;
     currency?: CurrencyCode;
+    documentType?: DocumentType;
   },
   todayIso: string = new Date().toISOString().slice(0, 10)
 ): InvoiceStatus {
-  const { currentStatus, grandTotal, amountPaid, dueDate, currency = 'INR' } = params;
+  const { currentStatus, grandTotal, amountPaid, dueDate, currency = 'INR', documentType = 'invoice' } = params;
+  if (documentType === 'quote') {
+    if (
+      currentStatus === 'Cancelled' ||
+      currentStatus === 'Draft' ||
+      currentStatus === 'Accepted' ||
+      currentStatus === 'Declined'
+    ) {
+      return currentStatus;
+    }
+    if (dueDate && dueDate < todayIso) {
+      return 'Expired';
+    }
+    return currentStatus === 'Viewed' ? 'Viewed' : 'Sent';
+  }
+
   if (currentStatus === 'Cancelled') return 'Cancelled';
   if (currentStatus === 'Draft') return 'Draft';
 
@@ -256,7 +278,7 @@ export function computeInvoiceStatus(
 }
 
 export function getEffectiveInvoiceStatus(
-  invoice: Pick<Invoice, 'status' | 'grandTotal' | 'amountPaid' | 'dueDate' | 'currency'>,
+  invoice: Pick<Invoice, 'status' | 'grandTotal' | 'amountPaid' | 'dueDate' | 'currency' | 'documentType'>,
   todayIso: string = new Date().toISOString().slice(0, 10)
 ): InvoiceStatus {
   return computeInvoiceStatus(
@@ -266,6 +288,7 @@ export function getEffectiveInvoiceStatus(
       amountPaid: invoice.amountPaid,
       dueDate: invoice.dueDate,
       currency: invoice.currency,
+      documentType: invoice.documentType,
     },
     todayIso
   );
@@ -275,6 +298,36 @@ export function computeNextInvoiceNumber(prefix: string, nextNumber: number): st
   const cleanPrefix = (prefix || 'INV').trim();
   const padded = String(Math.max(1, Math.floor(nextNumber))).padStart(4, '0');
   return `${cleanPrefix}-${padded}`;
+}
+
+export function computeNextQuoteNumber(prefix = 'QT', nextNumber = 1001): string {
+  const cleanPrefix = (prefix || 'QT').trim();
+  const padded = String(Math.max(1, Math.floor(nextNumber))).padStart(4, '0');
+  return `${cleanPrefix}-${padded}`;
+}
+
+export function getPaymentReceiptNumber(payment: Pick<Payment, 'id' | 'receiptNumber'>): string {
+  if (payment.receiptNumber && payment.receiptNumber.trim()) {
+    return payment.receiptNumber.trim();
+  }
+  const clean = payment.id.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+  const numMatch = clean.match(/(\d+)$/);
+  if (numMatch) {
+    return `RCPT-${numMatch[1].padStart(4, '0')}`;
+  }
+  return `RCPT-${clean.slice(-6) || '0001'}`;
+}
+
+export function computeNextReceiptNumber(payments: Pick<Payment, 'receiptNumber'>[]): string {
+  let maxNum = 1000;
+  for (const p of payments) {
+    const match = (p.receiptNumber || '').match(/(\d+)$/);
+    if (match) {
+      const n = Number(match[1]);
+      if (Number.isFinite(n) && n > maxNum) maxNum = n;
+    }
+  }
+  return `RCPT-${String(maxNum + 1).padStart(4, '0')}`;
 }
 
 export function normalizeItemsWithTotals(

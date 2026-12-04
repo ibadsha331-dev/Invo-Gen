@@ -273,10 +273,10 @@ export const LandingPage: React.FC = () => {
       <nav className="ig-nav" aria-label="Main navigation">
         <div className="ig-w">
           <a className="ig-logo" href="#top">
-            <img
-              src="/assets/aistudio/paper-note_a248144a.png"
-              alt="INVO GEN logo"
-              className="w-[22px] h-[22px] object-contain shrink-0 dark:invert"
+            <span
+              role="img"
+              aria-label="INVO GEN logo"
+              className="brand-logo-mark w-[22px] h-[22px]"
             />
             INVO GEN
           </a>
@@ -436,10 +436,9 @@ export const LandingPage: React.FC = () => {
               <div ref={winRef} className="ig-win">
                 <div className="ig-side-nav">
                   <b className="flex items-center gap-1.5">
-                    <img
-                      src="/assets/aistudio/paper-note_a248144a.png"
-                      alt=""
-                      className="w-3.5 h-3.5 object-contain shrink-0 dark:invert"
+                    <span
+                      aria-hidden="true"
+                      className="brand-logo-mark w-3.5 h-3.5"
                     />
                     INVO GEN
                   </b>
@@ -695,10 +694,9 @@ export const LandingPage: React.FC = () => {
       <footer className="ig-footer">
         <div className="ig-w">
           <a className="ig-logo" href="#top">
-            <img
-              src="/assets/aistudio/paper-note_a248144a.png"
-              alt=""
-              className="w-4 h-4 object-contain shrink-0 dark:invert"
+            <span
+              aria-hidden="true"
+              className="brand-logo-mark w-4 h-4"
             />
             INVO GEN
           </a>

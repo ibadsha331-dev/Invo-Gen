@@ -15,6 +15,7 @@ export const StatusBadge: React.FC<{ status: InvoiceStatus | 'Received'; size?: 
 }) => {
   const styles: Record<string, string> = {
     Paid: 'bg-[#E6F5EC] dark:bg-emerald-500/15 text-[#1D8A4E] dark:text-emerald-400',
+    Accepted: 'bg-[#E6F5EC] dark:bg-emerald-500/15 text-[#1D8A4E] dark:text-emerald-400',
     Received: 'bg-[#E6F5EC] dark:bg-emerald-500/15 text-[#1D8A4E] dark:text-emerald-400',
     Completed: 'bg-[#E6F5EC] dark:bg-emerald-500/15 text-[#1D8A4E] dark:text-emerald-400',
     Sent: 'bg-[#E5F1FA] dark:bg-[#19334D] text-[#2573B0] dark:text-[#6FB7EE]',
@@ -26,6 +27,8 @@ export const StatusBadge: React.FC<{ status: InvoiceStatus | 'Received'; size?: 
     'Not Started': 'bg-[#EFF2F6] dark:bg-[#1E293B] text-[#5B6778] dark:text-[#CBD5E1]',
     Draft: 'bg-[#EFF2F6] dark:bg-[#1E293B] text-[#5B6778] dark:text-[#CBD5E1]',
     Overdue: 'bg-[#FCEAEA] dark:bg-rose-500/15 text-[#C83A3A] dark:text-rose-400',
+    Declined: 'bg-[#FCEAEA] dark:bg-rose-500/15 text-[#C83A3A] dark:text-rose-400',
+    Expired: 'bg-[#FDF1E2] dark:bg-amber-500/15 text-[#C56B19] dark:text-amber-400',
     Ghosted: 'bg-[#F1ECFA] dark:bg-violet-500/15 text-[#6D48B5] dark:text-violet-400',
     Cancelled: 'bg-[#EFF2F6] dark:bg-[#1E293B] text-[#64748B] dark:text-[#94A3B8]',
   };

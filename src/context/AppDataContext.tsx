@@ -43,11 +43,15 @@ import {
   calculateInvoiceTotals,
   computeInvoiceStatus,
   computeNextInvoiceNumber,
+  computeNextQuoteNumber,
+  computeNextReceiptNumber,
   isInvoiceTaxEnabled,
+  isQuoteDocument,
   normalizeItemsWithTotals,
   roundCurrency,
 } from '../lib/finance';
 import { INVOICE_THEME_PRESETS, cleanColorThemeForStorage } from '../lib/invoiceColors';
+import type { ParsedClientImportRow, ParsedInvoiceImportRow } from '../lib/csv';
 import type {
   ActivityLog,
   ApplicationSettings,
@@ -113,6 +117,10 @@ interface AppDataContextValue {
 
   // Clients
   saveClient: (client: Omit<Client, 'id' | 'ownerId'> & { id?: string }) => Promise<Client>;
+  importClients: (
+    rows: ParsedClientImportRow[],
+    options?: { skipDuplicates?: boolean }
+  ) => Promise<{ imported: number; skipped: number }>;
   archiveClient: (clientId: string, archived: boolean) => Promise<void>;
   deleteClient: (clientId: string) => Promise<void>;
 
@@ -121,6 +129,9 @@ interface AppDataContextValue {
     invoice: Omit<Invoice, 'id' | 'ownerId'> & { id?: string },
     items: Omit<InvoiceItem, 'ownerId' | 'invoiceId'>[]
   ) => Promise<Invoice>;
+  importInvoices: (
+    rows: ParsedInvoiceImportRow[]
+  ) => Promise<{ imported: number; skipped: number; clientsCreated: number }>;
   updateInvoiceStatus: (invoiceId: string, status: InvoiceStatus) => Promise<void>;
   updateInvoiceTemplate: (invoiceId: string, templateId: InvoiceTemplateId) => Promise<void>;
   updateInvoiceAppearance: (
@@ -128,10 +139,11 @@ interface AppDataContextValue {
     patch: { templateId?: InvoiceTemplateId; accentColor?: string; colorTheme?: InvoiceColorTheme }
   ) => Promise<void>;
   duplicateInvoice: (invoiceId: string) => Promise<Invoice | null>;
+  convertQuoteToInvoice: (quoteId: string) => Promise<Invoice | null>;
   deleteDraftInvoice: (invoiceId: string) => Promise<void>;
 
   // Payments & Transactions
-  recordPayment: (payment: Omit<Payment, 'id' | 'ownerId'>) => Promise<void>;
+  recordPayment: (payment: Omit<Payment, 'id' | 'ownerId'>) => Promise<Payment>;
   editPayment: (paymentId: string, patch: Partial<Pick<Payment, 'amount' | 'paymentDate' | 'method' | 'referenceNumber' | 'notes'>>) => Promise<void>;
   saveTransaction: (tx: Omit<Transaction, 'id' | 'ownerId'> & { id?: string }) => Promise<void>;
   deleteTransaction: (txId: string) => Promise<void>;
@@ -231,6 +243,8 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         settings: {
           ...DEFAULT_SEED.settings,
           ...stored.settings,
+          quotePrefix: stored.settings.quotePrefix || 'QT',
+          nextQuoteNumber: stored.settings.nextQuoteNumber ?? 1001,
           theme: stored.settings.theme === 'dark' ? 'dark' : 'light',
           defaultTaxEnabled: stored.settings.defaultTaxEnabled ?? false,
           defaultTaxLabel: stored.settings.defaultTaxLabel || 'GST',
@@ -325,6 +339,8 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           ownerId: uid,
           invoicePrefix: 'INV',
           nextInvoiceNumber: 1001,
+          quotePrefix: 'QT',
+          nextQuoteNumber: 1001,
           defaultCurrency: 'INR',
           defaultTaxEnabled: false,
           defaultTaxLabel: 'GST',
@@ -389,6 +405,8 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
               settings: {
                 ...DEFAULT_SEED.settings,
                 ...d,
+                quotePrefix: d.quotePrefix || 'QT',
+                nextQuoteNumber: d.nextQuoteNumber ?? 1001,
                 defaultTaxEnabled: d.defaultTaxEnabled ?? false,
                 defaultTaxLabel: d.defaultTaxLabel || 'GST',
                 upiQrMode: d.upiQrMode || 'dynamic',
@@ -588,6 +606,8 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
                     return {
                       ...DEFAULT_SEED.settings,
                       ...d,
+                      quotePrefix: d.quotePrefix || 'QT',
+                      nextQuoteNumber: d.nextQuoteNumber ?? 1001,
                       defaultTaxEnabled: d.defaultTaxEnabled ?? false,
                       defaultTaxLabel: d.defaultTaxLabel || 'GST',
                       upiQrMode: d.upiQrMode || 'dynamic',
@@ -1003,26 +1023,131 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [authMode, firebaseUser, dataset.payments, mergedInvoices, updateSandboxDataset, pushToast]
   );
 
-  // --- INVOICES ---
+  const importClients = useCallback(
+    async (
+      rows: ParsedClientImportRow[],
+      options?: { skipDuplicates?: boolean }
+    ): Promise<{ imported: number; skipped: number }> => {
+      const skipDuplicates = options?.skipDuplicates ?? true;
+      const seenKeys = new Set<string>();
+      if (skipDuplicates) {
+        dataset.clients.forEach((c) => {
+          if (c.email?.trim()) seenKeys.add(`email:${c.email.trim().toLowerCase()}`);
+          seenKeys.add(`name:${(c.company || c.name).trim().toLowerCase()}`);
+        });
+      }
+
+      const toCreate: Client[] = [];
+      let skipped = 0;
+
+      for (const r of rows) {
+        const emailKey = r.email.trim() ? `email:${r.email.trim().toLowerCase()}` : '';
+        const nameKey = `name:${(r.company || r.name).trim().toLowerCase()}`;
+        if (skipDuplicates && ((emailKey && seenKeys.has(emailKey)) || seenKeys.has(nameKey))) {
+          skipped++;
+          continue;
+        }
+        if (emailKey) seenKeys.add(emailKey);
+        seenKeys.add(nameKey);
+
+        toCreate.push({
+          id: generateId('cli'),
+          ownerId: activeOwnerId,
+          name: r.name.trim(),
+          company: r.company.trim(),
+          email: r.email.trim(),
+          phone: r.phone.trim(),
+          billingAddress: r.billingAddress.trim(),
+          country: r.country.trim(),
+          taxNumber: r.taxNumber.trim(),
+          notes: r.notes.trim(),
+          archived: Boolean(r.archived),
+        });
+      }
+
+      if (toCreate.length === 0) {
+        pushToast({
+          title: 'No new clients to import',
+          description: skipped > 0 ? `${skipped} duplicate rows were skipped.` : undefined,
+          variant: 'info',
+        });
+        return { imported: 0, skipped };
+      }
+
+      if (authMode === 'firebase' && firebaseUser) {
+        const uid = firebaseUser.uid;
+        try {
+          for (let i = 0; i < toCreate.length; i += 400) {
+            const batch = writeBatch(db);
+            for (const c of toCreate.slice(i, i + 400)) {
+              batch.set(doc(db, 'clients', c.id), {
+                ownerId: uid,
+                name: c.name,
+                company: c.company || '',
+                email: c.email || '',
+                phone: c.phone || '',
+                billingAddress: c.billingAddress || '',
+                country: c.country || '',
+                taxNumber: c.taxNumber || '',
+                notes: c.notes || '',
+                archived: c.archived,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+            }
+            await batch.commit();
+          }
+        } catch (err) {
+          handleFirestoreError(err, OperationType.CREATE, 'clients_csv_import');
+        }
+      } else {
+        const now = new Date().toISOString();
+        updateSandboxDataset((prev) => ({
+          ...prev,
+          clients: [...toCreate.map((c) => ({ ...c, createdAt: now, updatedAt: now })), ...prev.clients],
+        }));
+      }
+
+      await appendActivityLog({
+        action: 'CLIENTS_IMPORTED',
+        entityType: 'client',
+        entityId: toCreate[0].id,
+        entityLabel: `${toCreate.length} clients`,
+        summary: `Imported ${toCreate.length} ${toCreate.length === 1 ? 'client' : 'clients'} from CSV.`,
+      });
+      pushToast({
+        title: `Imported ${toCreate.length} ${toCreate.length === 1 ? 'client' : 'clients'}`,
+        description: skipped > 0 ? `${skipped} duplicate ${skipped === 1 ? 'row' : 'rows'} skipped.` : undefined,
+        variant: 'success',
+      });
+      return { imported: toCreate.length, skipped };
+    },
+    [authMode, firebaseUser, activeOwnerId, dataset.clients, updateSandboxDataset, appendActivityLog, pushToast]
+  );
+
+  // --- INVOICES & QUOTES ---
   const saveInvoice = useCallback(
     async (
       input: Omit<Invoice, 'id' | 'ownerId'> & { id?: string },
       rawItems: Omit<InvoiceItem, 'ownerId' | 'invoiceId'>[]
     ): Promise<Invoice> => {
-      const id = input.id || generateId('inv');
+      const documentType = input.documentType === 'quote' ? 'quote' : 'invoice';
+      const isQuote = documentType === 'quote';
+      const docLabel = isQuote ? 'Quote' : 'Invoice';
+      const id = input.id || generateId(isQuote ? 'qt' : 'inv');
       const isEdit = Boolean(input.id && mergedInvoices.some((i) => i.id === input.id));
 
-      // Enforce unique invoiceNumber per business
+      // Enforce unique invoiceNumber / quoteNumber per business
       const duplicateNum = mergedInvoices.some(
         (i) => i.id !== id && i.invoiceNumber.trim().toLowerCase() === input.invoiceNumber.trim().toLowerCase()
       );
       if (duplicateNum) {
         pushToast({
-          title: 'Duplicate invoice number',
-          description: `Invoice number ${input.invoiceNumber} already exists.`,
+          title: `Duplicate ${docLabel.toLowerCase()} number`,
+          description: `${docLabel} number ${input.invoiceNumber} already exists.`,
           variant: 'error',
         });
-        throw new Error(`Duplicate invoice number: ${input.invoiceNumber}`);
+        throw new Error(`Duplicate ${docLabel.toLowerCase()} number: ${input.invoiceNumber}`);
       }
 
       const taxEnabled = isInvoiceTaxEnabled(input);
@@ -1052,7 +1177,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         discountValue: input.discountValue,
         invoiceTaxRate: effectiveInvoiceTaxRate,
         additionalCharges: input.additionalCharges,
-        amountPaid: input.amountPaid,
+        amountPaid: isQuote ? 0 : input.amountPaid,
       });
 
       const computedStatus = computeInvoiceStatus({
@@ -1061,6 +1186,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         amountPaid: totals.amountPaid,
         dueDate: input.dueDate,
         currency: input.currency,
+        documentType,
       });
 
       const cleanedTheme = cleanColorThemeForStorage(input.colorTheme);
@@ -1069,6 +1195,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         ...input,
         id,
         ownerId: activeOwnerId,
+        documentType,
         taxEnabled,
         taxLabel: taxEnabled ? (input.taxLabel || 'Tax') : '',
         invoiceTaxRate: effectiveInvoiceTaxRate,
@@ -1112,10 +1239,18 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
             updatedAt: serverTimestamp(),
           });
           // Advance auto-numbering counter
-          batch.update(doc(db, 'application_settings', uid), {
-            nextInvoiceNumber: dataset.settings.nextInvoiceNumber + 1,
-            updatedAt: serverTimestamp(),
-          });
+          if (isQuote) {
+            batch.update(doc(db, 'application_settings', uid), {
+              quotePrefix: dataset.settings.quotePrefix || 'QT',
+              nextQuoteNumber: (dataset.settings.nextQuoteNumber ?? 1001) + 1,
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            batch.update(doc(db, 'application_settings', uid), {
+              nextInvoiceNumber: dataset.settings.nextInvoiceNumber + 1,
+              updatedAt: serverTimestamp(),
+            });
+          }
         }
 
         for (const item of normalizedItems) {
@@ -1144,25 +1279,48 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
             : [{ ...invoiceRecord, createdAt: now, updatedAt: now }, ...prev.invoices],
           settings: isEdit
             ? prev.settings
-            : { ...prev.settings, nextInvoiceNumber: prev.settings.nextInvoiceNumber + 1 },
+            : isQuote
+              ? {
+                  ...prev.settings,
+                  quotePrefix: prev.settings.quotePrefix || 'QT',
+                  nextQuoteNumber: (prev.settings.nextQuoteNumber ?? 1001) + 1,
+                }
+              : { ...prev.settings, nextInvoiceNumber: prev.settings.nextInvoiceNumber + 1 },
         }));
       }
 
       await appendActivityLog({
-        action: isEdit ? 'INVOICE_UPDATED' : 'INVOICE_CREATED',
+        action: isEdit
+          ? isQuote
+            ? 'QUOTE_UPDATED'
+            : 'INVOICE_UPDATED'
+          : isQuote
+            ? 'QUOTE_CREATED'
+            : 'INVOICE_CREATED',
         entityType: 'invoice',
         entityId: id,
         entityLabel: invoiceRecord.invoiceNumber,
-        summary: `${isEdit ? 'Updated' : 'Created'} invoice ${invoiceRecord.invoiceNumber} (${invoiceRecord.status}).`,
+        summary: `${isEdit ? 'Updated' : 'Created'} ${docLabel.toLowerCase()} ${invoiceRecord.invoiceNumber} (${invoiceRecord.status}).`,
       });
       pushToast({
-        title: isEdit ? 'Invoice updated' : 'Invoice saved',
+        title: isEdit ? `${docLabel} updated` : `${docLabel} saved`,
         description: `${invoiceRecord.invoiceNumber} · ${invoiceRecord.status}`,
         variant: 'success',
       });
       return invoiceRecord;
     },
-    [authMode, firebaseUser, activeOwnerId, dataset.settings.nextInvoiceNumber, mergedInvoices, updateSandboxDataset, appendActivityLog, pushToast]
+    [
+      authMode,
+      firebaseUser,
+      activeOwnerId,
+      dataset.settings.nextInvoiceNumber,
+      dataset.settings.nextQuoteNumber,
+      dataset.settings.quotePrefix,
+      mergedInvoices,
+      updateSandboxDataset,
+      appendActivityLog,
+      pushToast,
+    ]
   );
 
   const updateInvoiceStatus = useCallback(
@@ -1249,7 +1407,10 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     async (invoiceId: string): Promise<Invoice | null> => {
       const src = mergedInvoices.find((i) => i.id === invoiceId);
       if (!src) return null;
-      const nextNum = computeNextInvoiceNumber(dataset.settings.invoicePrefix, dataset.settings.nextInvoiceNumber);
+      const isQuote = isQuoteDocument(src);
+      const nextNum = isQuote
+        ? computeNextQuoteNumber(dataset.settings.quotePrefix || 'QT', dataset.settings.nextQuoteNumber ?? 1001)
+        : computeNextInvoiceNumber(dataset.settings.invoicePrefix, dataset.settings.nextInvoiceNumber);
       const today = new Date().toISOString().slice(0, 10);
       const due = new Date(Date.now() + 15 * 86400000).toISOString().slice(0, 10);
 
@@ -1257,6 +1418,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         {
           ...src,
           id: undefined,
+          documentType: isQuote ? 'quote' : 'invoice',
           invoiceNumber: nextNum,
           status: 'Draft',
           issueDate: today,
@@ -1271,12 +1433,55 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [mergedInvoices, dataset.settings, saveInvoice]
   );
 
+  const convertQuoteToInvoice = useCallback(
+    async (quoteId: string): Promise<Invoice | null> => {
+      const quote = mergedInvoices.find((i) => i.id === quoteId);
+      if (!quote || !isQuoteDocument(quote)) return null;
+
+      const nextNum = computeNextInvoiceNumber(dataset.settings.invoicePrefix, dataset.settings.nextInvoiceNumber);
+      const today = new Date().toISOString().slice(0, 10);
+      const due = new Date(Date.now() + 15 * 86400000).toISOString().slice(0, 10);
+
+      const newInvoice = await saveInvoice(
+        {
+          ...quote,
+          id: undefined,
+          documentType: 'invoice',
+          invoiceNumber: nextNum,
+          status: 'Draft',
+          issueDate: today,
+          dueDate: due,
+          paymentTerms: dataset.settings.defaultPaymentTerms || 'Net 15',
+          referenceNumber: quote.referenceNumber || quote.invoiceNumber,
+          amountPaid: 0,
+          outstandingBalance: quote.grandTotal,
+        },
+        (quote.items ?? []).map((it) => ({ ...it, id: generateId('item') }))
+      );
+
+      if (quote.status !== 'Accepted' && quote.status !== 'Cancelled') {
+        await updateInvoiceStatus(quote.id, 'Accepted');
+      }
+
+      pushToast({
+        title: `Converted ${quote.invoiceNumber} to invoice`,
+        description: `Created draft ${newInvoice.invoiceNumber}.`,
+        variant: 'success',
+      });
+      return newInvoice;
+    },
+    [mergedInvoices, dataset.settings, saveInvoice, updateInvoiceStatus, pushToast]
+  );
+
   const deleteDraftInvoice = useCallback(
     async (invoiceId: string) => {
       const target = mergedInvoices.find((i) => i.id === invoiceId);
       if (!target) return;
-      if (target.status !== 'Draft') {
-        pushToast({ title: 'Only Draft invoices can be deleted', description: 'Cancel issued invoices instead.', variant: 'error' });
+      const canDelete =
+        target.status === 'Draft' ||
+        (isQuoteDocument(target) && (target.status === 'Declined' || target.status === 'Expired'));
+      if (!canDelete) {
+        pushToast({ title: 'Only Draft documents can be deleted', description: 'Cancel issued documents instead.', variant: 'error' });
         return;
       }
 
@@ -1296,40 +1501,334 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           invoices: prev.invoices.filter((i) => i.id !== invoiceId),
         }));
       }
-      pushToast({ title: `Draft ${target.invoiceNumber} deleted`, variant: 'info' });
+      pushToast({ title: `${target.invoiceNumber} deleted`, variant: 'info' });
     },
     [authMode, firebaseUser, mergedInvoices, updateSandboxDataset, pushToast]
   );
 
-  // --- PAYMENTS & TRANSACTIONS ---
+  const importInvoices = useCallback(
+    async (
+      rows: ParsedInvoiceImportRow[]
+    ): Promise<{ imported: number; skipped: number; clientsCreated: number }> => {
+      const seenNumbers = new Set(mergedInvoices.map((i) => i.invoiceNumber.trim().toLowerCase()));
+      const knownClients = [...dataset.clients];
+      const newClients: Client[] = [];
+      const newInvoices: Invoice[] = [];
+      let skipped = 0;
+
+      const cleanedDefaultTheme = cleanColorThemeForStorage(dataset.settings.defaultColorTheme);
+
+      for (const row of rows) {
+        const numKey = row.invoiceNumber.trim().toLowerCase();
+        if (!numKey || seenNumbers.has(numKey)) {
+          skipped++;
+          continue;
+        }
+        seenNumbers.add(numKey);
+
+        // Match existing or newly queued client by email or company/name
+        let matchedClient = knownClients.find((c) => {
+          if (row.clientEmail && c.email?.trim().toLowerCase() === row.clientEmail.toLowerCase()) {
+            return true;
+          }
+          const targetName = (row.clientCompany || row.clientName).trim().toLowerCase();
+          return (
+            c.name.trim().toLowerCase() === targetName ||
+            (c.company || '').trim().toLowerCase() === targetName
+          );
+        });
+
+        if (!matchedClient) {
+          matchedClient = {
+            id: generateId('cli'),
+            ownerId: activeOwnerId,
+            name: row.clientName.trim(),
+            company: row.clientCompany.trim(),
+            email: row.clientEmail.trim(),
+            phone: '',
+            billingAddress: '',
+            country: '',
+            taxNumber: '',
+            notes: '',
+            archived: false,
+          };
+          knownClients.push(matchedClient);
+          newClients.push(matchedClient);
+        }
+
+        const isQuote = row.documentType === 'quote';
+        const invId = generateId(isQuote ? 'qt' : 'inv');
+        const normalizedItems = normalizeItemsWithTotals(
+          row.items.map((it, idx) => ({
+            id: generateId('item'),
+            ownerId: activeOwnerId,
+            invoiceId: invId,
+            sortOrder: idx,
+            description: it.description,
+            quantity: it.quantity,
+            unit: it.unit,
+            unitPrice: it.unitPrice,
+            discountType: 'fixed',
+            discountValue: 0,
+            taxRate: row.taxEnabled ? it.taxRate : 0,
+            lineTotal: 0,
+          })),
+          row.currency,
+          row.invoiceTaxRate,
+          row.taxMode,
+          row.taxEnabled
+        );
+
+        const provisionalTotals = calculateInvoiceTotals({
+          items: normalizedItems,
+          currency: row.currency,
+          taxEnabled: row.taxEnabled,
+          taxMode: row.taxMode,
+          discountType: 'fixed',
+          discountValue: 0,
+          invoiceTaxRate: row.invoiceTaxRate,
+          additionalCharges: 0,
+          amountPaid: 0,
+        });
+
+        const initialPaid = !isQuote && row.status === 'Paid' ? provisionalTotals.grandTotal : 0;
+        const totals = calculateInvoiceTotals({
+          items: normalizedItems,
+          currency: row.currency,
+          taxEnabled: row.taxEnabled,
+          taxMode: row.taxMode,
+          discountType: 'fixed',
+          discountValue: 0,
+          invoiceTaxRate: row.invoiceTaxRate,
+          additionalCharges: 0,
+          amountPaid: initialPaid,
+        });
+
+        const computedStatus = computeInvoiceStatus({
+          currentStatus: row.status,
+          grandTotal: totals.grandTotal,
+          amountPaid: totals.amountPaid,
+          dueDate: row.dueDate,
+          currency: row.currency,
+          documentType: row.documentType,
+        });
+
+        newInvoices.push({
+          id: invId,
+          ownerId: activeOwnerId,
+          clientId: matchedClient.id,
+          documentType: row.documentType,
+          invoiceNumber: row.invoiceNumber,
+          templateId: dataset.settings.defaultTemplate,
+          accentColor: cleanedDefaultTheme?.primary || dataset.settings.defaultAccentColor || '',
+          ...(cleanedDefaultTheme ? { colorTheme: cleanedDefaultTheme } : {}),
+          status: computedStatus,
+          issueDate: row.issueDate,
+          dueDate: row.dueDate,
+          currency: row.currency,
+          paymentTerms: row.paymentTerms || dataset.settings.defaultPaymentTerms,
+          referenceNumber: '',
+          taxEnabled: row.taxEnabled,
+          taxLabel: row.taxEnabled ? (dataset.settings.defaultTaxLabel || 'GST') : '',
+          taxMode: row.taxMode,
+          discountType: 'fixed',
+          discountValue: 0,
+          invoiceTaxRate: row.invoiceTaxRate,
+          additionalCharges: 0,
+          subtotal: totals.subtotal,
+          totalDiscounts: totals.totalDiscounts,
+          totalTaxes: totals.totalTaxes,
+          grandTotal: totals.grandTotal,
+          amountPaid: totals.amountPaid,
+          outstandingBalance: totals.outstandingBalance,
+          paymentInstructions: dataset.settings.defaultPaymentInstructions,
+          notes: row.notes || dataset.settings.defaultNotes,
+          terms: '',
+          signatureName: '',
+          customFields: [],
+          upiSnapshot:
+            !isQuote && dataset.settings.upiEnabled
+              ? {
+                  enabled: true,
+                  upiId: dataset.settings.upiId || '',
+                  payeeName: dataset.settings.upiPayeeName || dataset.businessProfile.businessName,
+                  qrMode: dataset.settings.upiQrMode || 'dynamic',
+                  staticQrDataUrl: dataset.settings.upiStaticQrDataUrl || '',
+                  instructions: dataset.settings.upiInstructions || '',
+                }
+              : undefined,
+          businessSnapshot: { ...dataset.businessProfile },
+          clientSnapshot: {
+            name: matchedClient.name,
+            company: matchedClient.company,
+            email: matchedClient.email,
+            phone: matchedClient.phone,
+            billingAddress: matchedClient.billingAddress,
+            country: matchedClient.country,
+            taxNumber: matchedClient.taxNumber,
+          },
+          items: normalizedItems,
+        });
+      }
+
+      if (newInvoices.length === 0) {
+        pushToast({
+          title: 'No new documents to import',
+          description: skipped > 0 ? `${skipped} duplicate invoice numbers were skipped.` : undefined,
+          variant: 'info',
+        });
+        return { imported: 0, skipped, clientsCreated: 0 };
+      }
+
+      if (authMode === 'firebase' && firebaseUser) {
+        const uid = firebaseUser.uid;
+        try {
+          // Commit new clients first so invoice security rules can verify client existence
+          for (let i = 0; i < newClients.length; i += 400) {
+            const cBatch = writeBatch(db);
+            for (const c of newClients.slice(i, i + 400)) {
+              cBatch.set(doc(db, 'clients', c.id), {
+                ownerId: uid,
+                name: c.name,
+                company: c.company || '',
+                email: c.email || '',
+                phone: '',
+                billingAddress: '',
+                country: '',
+                taxNumber: '',
+                notes: '',
+                archived: false,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+            }
+            await cBatch.commit();
+          }
+
+          // Commit invoices and their line items in batches <= 400 ops
+          let opCount = 0;
+          let invBatch = writeBatch(db);
+          const flushBatch = async () => {
+            if (opCount > 0) {
+              await invBatch.commit();
+              invBatch = writeBatch(db);
+              opCount = 0;
+            }
+          };
+
+          for (const inv of newInvoices) {
+            const items = inv.items ?? [];
+            if (opCount + 1 + items.length > 400) {
+              await flushBatch();
+            }
+            const { items: _ignored, id: _invId, createdAt: _c, updatedAt: _u, ...headerFields } = inv;
+            invBatch.set(doc(db, 'invoices', inv.id), {
+              ...cleanObj(headerFields as unknown as Record<string, unknown>),
+              ownerId: uid,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+            opCount++;
+            for (const item of items) {
+              const { id: _itId, createdAt: _ic, updatedAt: _iu, ...itemFields } = item;
+              invBatch.set(doc(db, 'invoices', inv.id, 'items', item.id), {
+                ...cleanObj(itemFields as unknown as Record<string, unknown>),
+                ownerId: uid,
+                invoiceId: inv.id,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+              opCount++;
+            }
+          }
+          await flushBatch();
+        } catch (err) {
+          handleFirestoreError(err, OperationType.CREATE, 'invoices_csv_import');
+        }
+      } else {
+        const now = new Date().toISOString();
+        updateSandboxDataset((prev) => ({
+          ...prev,
+          clients: [...newClients.map((c) => ({ ...c, createdAt: now, updatedAt: now })), ...prev.clients],
+          invoices: [...newInvoices.map((inv) => ({ ...inv, createdAt: now, updatedAt: now })), ...prev.invoices],
+        }));
+      }
+
+      await appendActivityLog({
+        action: 'INVOICES_IMPORTED',
+        entityType: 'invoice',
+        entityId: newInvoices[0].id,
+        entityLabel: `${newInvoices.length} documents`,
+        summary: `Imported ${newInvoices.length} ${newInvoices.length === 1 ? 'document' : 'documents'} from CSV.`,
+      });
+      pushToast({
+        title: `Imported ${newInvoices.length} ${newInvoices.length === 1 ? 'document' : 'documents'}`,
+        description: [
+          newClients.length > 0 ? `${newClients.length} new ${newClients.length === 1 ? 'client' : 'clients'} created` : null,
+          skipped > 0 ? `${skipped} duplicates skipped` : null,
+        ]
+          .filter(Boolean)
+          .join(' · ') || undefined,
+        variant: 'success',
+      });
+      return { imported: newInvoices.length, skipped, clientsCreated: newClients.length };
+    },
+    [
+      authMode,
+      firebaseUser,
+      activeOwnerId,
+      mergedInvoices,
+      dataset.clients,
+      dataset.settings,
+      dataset.businessProfile,
+      updateSandboxDataset,
+      appendActivityLog,
+      pushToast,
+    ]
+  );
+
+  // --- PAYMENTS, RECEIPTS & TRANSACTIONS ---
   const recordPayment = useCallback(
-    async (input: Omit<Payment, 'id' | 'ownerId'>) => {
+    async (input: Omit<Payment, 'id' | 'ownerId'>): Promise<Payment> => {
       const amount = Number(input.amount);
       if (!Number.isFinite(amount) || amount <= 0) {
         pushToast({ title: 'Invalid payment amount', variant: 'error' });
         throw new Error('Payment amount must be greater than zero.');
       }
 
-      const invoice = mergedInvoices.find((i) => i.id === input.invoiceId);
-      if (!invoice) throw new Error('Invoice not found.');
-      if (invoice.status === 'Cancelled' || invoice.status === 'Draft') {
-        pushToast({ title: `Cannot record payment on ${invoice.status} invoice`, variant: 'error' });
-        throw new Error(`Cannot record payment on ${invoice.status} invoice.`);
+      const invoiceId = (input.invoiceId || '').trim();
+      const invoice = invoiceId ? mergedInvoices.find((i) => i.id === invoiceId) : undefined;
+      if (invoiceId && !invoice) throw new Error('Invoice not found.');
+      if (invoice) {
+        if (isQuoteDocument(invoice)) {
+          pushToast({ title: 'Convert quote to an invoice before recording payment', variant: 'error' });
+          throw new Error('Cannot record payment against a quote.');
+        }
+        if (invoice.status === 'Cancelled' || invoice.status === 'Draft') {
+          pushToast({ title: `Cannot record payment on ${invoice.status} invoice`, variant: 'error' });
+          throw new Error(`Cannot record payment on ${invoice.status} invoice.`);
+        }
+        if (amount > invoice.outstandingBalance + 0.009) {
+          pushToast({
+            title: 'Payment exceeds balance due',
+            description: `Maximum collectible amount is ${invoice.outstandingBalance}.`,
+            variant: 'error',
+          });
+          throw new Error('Payment exceeds outstanding balance.');
+        }
       }
-      if (amount > invoice.outstandingBalance + 0.009) {
-        pushToast({
-          title: 'Payment exceeds balance due',
-          description: `Maximum collectible amount is ${invoice.outstandingBalance}.`,
-          variant: 'error',
-        });
-        throw new Error('Payment exceeds outstanding balance.');
+
+      const client = dataset.clients.find((c) => c.id === (invoice?.clientId || input.clientId));
+      if (!client && !invoice) {
+        pushToast({ title: 'Please select a client for this receipt', variant: 'error' });
+        throw new Error('Client is required.');
       }
 
       // Duplicate payment guard on non-empty referenceNumber
-      if (input.referenceNumber?.trim()) {
+      if (input.referenceNumber?.trim() && invoice) {
         const dupRef = dataset.payments.some(
           (p) =>
-            p.invoiceId === input.invoiceId &&
+            p.invoiceId === invoice.id &&
             p.referenceNumber?.trim().toLowerCase() === input.referenceNumber?.trim().toLowerCase()
         );
         if (dupRef) {
@@ -1340,33 +1839,72 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
       const paymentId = generateId('pay');
       const txId = generateId('tx');
+      const receiptNumber =
+        (input.receiptNumber || '').trim() || computeNextReceiptNumber(dataset.payments);
+      const currency = invoice?.currency || input.currency;
+      const clientId = invoice?.clientId || input.clientId;
+      const clientName =
+        input.clientName ||
+        invoice?.clientSnapshot.company ||
+        invoice?.clientSnapshot.name ||
+        client?.company ||
+        client?.name ||
+        'Client';
+      const roundedAmount = roundCurrency(amount, currency);
+
+      const createdPayment: Payment = {
+        id: paymentId,
+        ownerId: activeOwnerId,
+        receiptNumber,
+        invoiceId: invoice ? invoice.id : '',
+        invoiceNumber: invoice ? invoice.invoiceNumber : '',
+        clientId,
+        clientName,
+        amount: roundedAmount,
+        currency,
+        paymentDate: input.paymentDate,
+        method: input.method,
+        referenceNumber: input.referenceNumber || '',
+        notes: input.notes || '',
+        createdAt: new Date().toISOString(),
+      };
 
       if (authMode === 'firebase' && firebaseUser) {
         const uid = firebaseUser.uid;
         try {
           await runTransaction(db, async (trx) => {
-            const invRef = doc(db, 'invoices', invoice.id);
-            const invSnap = await trx.get(invRef);
-            if (!invSnap.exists()) throw new Error('Invoice does not exist.');
-            const invData = invSnap.data() as Invoice;
-            const newPaid = roundCurrency((invData.amountPaid || 0) + amount, invData.currency);
-            const newOutstanding = roundCurrency(Math.max(0, invData.grandTotal - newPaid), invData.currency);
-            const newStatus = computeInvoiceStatus({
-              currentStatus: invData.status === 'Draft' ? 'Sent' : invData.status,
-              grandTotal: invData.grandTotal,
-              amountPaid: newPaid,
-              dueDate: invData.dueDate,
-              currency: invData.currency,
-            });
+            if (invoice) {
+              const invRef = doc(db, 'invoices', invoice.id);
+              const invSnap = await trx.get(invRef);
+              if (!invSnap.exists()) throw new Error('Invoice does not exist.');
+              const invData = invSnap.data() as Invoice;
+              const newPaid = roundCurrency((invData.amountPaid || 0) + roundedAmount, invData.currency);
+              const newOutstanding = roundCurrency(Math.max(0, invData.grandTotal - newPaid), invData.currency);
+              const newStatus = computeInvoiceStatus({
+                currentStatus: invData.status === 'Draft' ? 'Sent' : invData.status,
+                grandTotal: invData.grandTotal,
+                amountPaid: newPaid,
+                dueDate: invData.dueDate,
+                currency: invData.currency,
+              });
+
+              trx.update(invRef, {
+                amountPaid: newPaid,
+                outstandingBalance: newOutstanding,
+                status: newStatus,
+                updatedAt: serverTimestamp(),
+              });
+            }
 
             trx.set(doc(db, 'payments', paymentId), {
               ownerId: uid,
-              invoiceId: invoice.id,
-              invoiceNumber: invoice.invoiceNumber,
-              clientId: invoice.clientId,
-              clientName: input.clientName || invoice.clientSnapshot.company || invoice.clientSnapshot.name,
-              amount: roundCurrency(amount, invoice.currency),
-              currency: invoice.currency,
+              receiptNumber,
+              invoiceId: invoice ? invoice.id : '',
+              invoiceNumber: invoice ? invoice.invoiceNumber : '',
+              clientId,
+              clientName,
+              amount: roundedAmount,
+              currency,
               paymentDate: input.paymentDate,
               method: input.method,
               referenceNumber: input.referenceNumber || '',
@@ -1378,25 +1916,20 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
             trx.set(doc(db, 'transactions', txId), {
               ownerId: uid,
               date: input.paymentDate,
-              description: `Payment for ${invoice.invoiceNumber} (${input.clientName || invoice.clientSnapshot.name})`,
-              clientId: invoice.clientId,
-              clientName: input.clientName || invoice.clientSnapshot.company || invoice.clientSnapshot.name,
-              invoiceId: invoice.id,
-              invoiceNumber: invoice.invoiceNumber,
+              description: invoice
+                ? `Payment for ${invoice.invoiceNumber} (${clientName})`
+                : `Payment receipt ${receiptNumber} (${clientName})`,
+              clientId,
+              clientName,
+              invoiceId: invoice ? invoice.id : '',
+              invoiceNumber: invoice ? invoice.invoiceNumber : '',
               paymentId,
               type: 'Income',
-              amount: roundCurrency(amount, invoice.currency),
-              currency: invoice.currency,
+              amount: roundedAmount,
+              currency,
               method: input.method,
-              notes: input.referenceNumber || input.notes || '',
+              notes: input.referenceNumber || input.notes || receiptNumber,
               createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
-
-            trx.update(invRef, {
-              amountPaid: newPaid,
-              outstandingBalance: newOutstanding,
-              status: newStatus,
               updatedAt: serverTimestamp(),
             });
           });
@@ -1404,59 +1937,45 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           handleFirestoreError(err, OperationType.WRITE, `payments/${paymentId}`);
         }
       } else {
-        const newPaid = roundCurrency(invoice.amountPaid + amount, invoice.currency);
-        const newOutstanding = roundCurrency(Math.max(0, invoice.grandTotal - newPaid), invoice.currency);
-        const newStatus = computeInvoiceStatus({
-          currentStatus: invoice.status,
-          grandTotal: invoice.grandTotal,
-          amountPaid: newPaid,
-          dueDate: invoice.dueDate,
-          currency: invoice.currency,
-        });
-
-        const newPayment: Payment = {
-          id: paymentId,
-          ownerId: activeOwnerId,
-          invoiceId: invoice.id,
-          invoiceNumber: invoice.invoiceNumber,
-          clientId: invoice.clientId,
-          clientName: input.clientName || invoice.clientSnapshot.company || invoice.clientSnapshot.name,
-          amount: roundCurrency(amount, invoice.currency),
-          currency: invoice.currency,
-          paymentDate: input.paymentDate,
-          method: input.method,
-          referenceNumber: input.referenceNumber || '',
-          notes: input.notes || '',
-          createdAt: new Date().toISOString(),
-        };
-
         const newTx: Transaction = {
           id: txId,
           ownerId: activeOwnerId,
           date: input.paymentDate,
-          description: `Payment for ${invoice.invoiceNumber} (${newPayment.clientName})`,
-          clientId: invoice.clientId,
-          clientName: newPayment.clientName,
-          invoiceId: invoice.id,
-          invoiceNumber: invoice.invoiceNumber,
+          description: invoice
+            ? `Payment for ${invoice.invoiceNumber} (${clientName})`
+            : `Payment receipt ${receiptNumber} (${clientName})`,
+          clientId,
+          clientName,
+          invoiceId: invoice ? invoice.id : '',
+          invoiceNumber: invoice ? invoice.invoiceNumber : '',
           paymentId,
           type: 'Income',
-          amount: newPayment.amount,
-          currency: invoice.currency,
+          amount: roundedAmount,
+          currency,
           method: input.method,
-          notes: input.referenceNumber || input.notes || '',
+          notes: input.referenceNumber || input.notes || receiptNumber,
           createdAt: new Date().toISOString(),
         };
 
         updateSandboxDataset((prev) => ({
           ...prev,
-          payments: [newPayment, ...prev.payments],
+          payments: [createdPayment, ...prev.payments],
           transactions: [newTx, ...prev.transactions],
-          invoices: prev.invoices.map((i) =>
-            i.id === invoice.id
-              ? { ...i, amountPaid: newPaid, outstandingBalance: newOutstanding, status: newStatus }
-              : i
-          ),
+          invoices: invoice
+            ? prev.invoices.map((i) => {
+                if (i.id !== invoice.id) return i;
+                const newPaid = roundCurrency(i.amountPaid + roundedAmount, i.currency);
+                const newOutstanding = roundCurrency(Math.max(0, i.grandTotal - newPaid), i.currency);
+                const newStatus = computeInvoiceStatus({
+                  currentStatus: i.status,
+                  grandTotal: i.grandTotal,
+                  amountPaid: newPaid,
+                  dueDate: i.dueDate,
+                  currency: i.currency,
+                });
+                return { ...i, amountPaid: newPaid, outstandingBalance: newOutstanding, status: newStatus };
+              })
+            : prev.invoices,
         }));
       }
 
@@ -1464,12 +1983,19 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         action: 'PAYMENT_RECORDED',
         entityType: 'payment',
         entityId: paymentId,
-        entityLabel: invoice.invoiceNumber,
-        summary: `Recorded payment of ${amount} ${invoice.currency} on ${invoice.invoiceNumber}.`,
+        entityLabel: invoice ? invoice.invoiceNumber : receiptNumber,
+        summary: invoice
+          ? `Recorded payment ${receiptNumber} of ${roundedAmount} ${currency} on ${invoice.invoiceNumber}.`
+          : `Issued standalone payment receipt ${receiptNumber} of ${roundedAmount} ${currency} for ${clientName}.`,
       });
-      pushToast({ title: 'Payment recorded', description: `${invoice.invoiceNumber} updated.`, variant: 'success' });
+      pushToast({
+        title: invoice ? 'Payment recorded' : 'Payment receipt created',
+        description: `${receiptNumber}${invoice ? ` · ${invoice.invoiceNumber} updated` : ''}`,
+        variant: 'success',
+      });
+      return createdPayment;
     },
-    [authMode, firebaseUser, activeOwnerId, dataset.payments, mergedInvoices, updateSandboxDataset, appendActivityLog, pushToast]
+    [authMode, firebaseUser, activeOwnerId, dataset.clients, dataset.payments, mergedInvoices, updateSandboxDataset, appendActivityLog, pushToast]
   );
 
   const editPayment = useCallback(
@@ -1479,8 +2005,10 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     ) => {
       const existingPay = dataset.payments.find((p) => p.id === paymentId);
       if (!existingPay) return;
-      const invoice = mergedInvoices.find((i) => i.id === existingPay.invoiceId);
-      if (!invoice) return;
+      const invoice = existingPay.invoiceId
+        ? mergedInvoices.find((i) => i.id === existingPay.invoiceId)
+        : undefined;
+      if (existingPay.invoiceId && !invoice) return;
 
       const updatedAmount = patch.amount !== undefined ? Number(patch.amount) : existingPay.amount;
       if (!Number.isFinite(updatedAmount) || updatedAmount <= 0) {
@@ -1488,26 +2016,30 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return;
       }
 
-      const otherPaid = roundCurrency(
-        dataset.payments
-          .filter((p) => p.invoiceId === invoice.id && p.id !== paymentId)
-          .reduce((acc, p) => acc + p.amount, 0),
-        invoice.currency
-      );
-      const newPaid = roundCurrency(otherPaid + updatedAmount, invoice.currency);
-      if (newPaid > invoice.grandTotal + 0.009) {
-        pushToast({ title: 'Total payments cannot exceed invoice total', variant: 'error' });
-        return;
+      let newPaid = 0;
+      let newOutstanding = 0;
+      let newStatus: InvoiceStatus = 'Sent';
+      if (invoice) {
+        const otherPaid = roundCurrency(
+          dataset.payments
+            .filter((p) => p.invoiceId === invoice.id && p.id !== paymentId)
+            .reduce((acc, p) => acc + p.amount, 0),
+          invoice.currency
+        );
+        newPaid = roundCurrency(otherPaid + updatedAmount, invoice.currency);
+        if (newPaid > invoice.grandTotal + 0.009) {
+          pushToast({ title: 'Total payments cannot exceed invoice total', variant: 'error' });
+          return;
+        }
+        newOutstanding = roundCurrency(Math.max(0, invoice.grandTotal - newPaid), invoice.currency);
+        newStatus = computeInvoiceStatus({
+          currentStatus: 'Sent',
+          grandTotal: invoice.grandTotal,
+          amountPaid: newPaid,
+          dueDate: invoice.dueDate,
+          currency: invoice.currency,
+        });
       }
-
-      const newOutstanding = roundCurrency(Math.max(0, invoice.grandTotal - newPaid), invoice.currency);
-      const newStatus = computeInvoiceStatus({
-        currentStatus: 'Sent',
-        grandTotal: invoice.grandTotal,
-        amountPaid: newPaid,
-        dueDate: invoice.dueDate,
-        currency: invoice.currency,
-      });
 
       if (authMode === 'firebase' && firebaseUser) {
         try {
@@ -1517,12 +2049,14 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
             amount: updatedAmount,
             updatedAt: serverTimestamp(),
           });
-          batch.update(doc(db, 'invoices', invoice.id), {
-            amountPaid: newPaid,
-            outstandingBalance: newOutstanding,
-            status: newStatus,
-            updatedAt: serverTimestamp(),
-          });
+          if (invoice) {
+            batch.update(doc(db, 'invoices', invoice.id), {
+              amountPaid: newPaid,
+              outstandingBalance: newOutstanding,
+              status: newStatus,
+              updatedAt: serverTimestamp(),
+            });
+          }
           const linkedTx = dataset.transactions.find((t) => t.paymentId === paymentId);
           if (linkedTx) {
             batch.update(doc(db, 'transactions', linkedTx.id), {
@@ -1552,11 +2086,13 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
                 }
               : t
           ),
-          invoices: prev.invoices.map((i) =>
-            i.id === invoice.id
-              ? { ...i, amountPaid: newPaid, outstandingBalance: newOutstanding, status: newStatus }
-              : i
-          ),
+          invoices: invoice
+            ? prev.invoices.map((i) =>
+                i.id === invoice.id
+                  ? { ...i, amountPaid: newPaid, outstandingBalance: newOutstanding, status: newStatus }
+                  : i
+              )
+            : prev.invoices,
         }));
       }
       pushToast({ title: 'Payment updated', variant: 'success' });
@@ -1721,13 +2257,16 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         updateSettings,
         updateUserDisplayName,
         saveClient,
+        importClients,
         archiveClient,
         deleteClient,
         saveInvoice,
+        importInvoices,
         updateInvoiceStatus,
         updateInvoiceTemplate,
         updateInvoiceAppearance,
         duplicateInvoice,
+        convertQuoteToInvoice,
         deleteDraftInvoice,
         recordPayment,
         editPayment,

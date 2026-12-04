@@ -1,6 +1,12 @@
 import { jsPDF } from 'jspdf';
 import { formatMoneyPdf } from './currencies';
-import { calculateLineItem, getEffectiveInvoiceStatus, isInvoiceTaxEnabled } from './finance';
+import {
+  calculateLineItem,
+  getEffectiveInvoiceStatus,
+  getPaymentReceiptNumber,
+  isInvoiceTaxEnabled,
+  isQuoteDocument,
+} from './finance';
 import {
   getContrastTextRgb,
   hexToRgb,
@@ -8,8 +14,16 @@ import {
   relativeLuminance,
   resolveInvoiceTheme,
 } from './invoiceColors';
-import { getInvoiceQrImageDataUrl, resolveInvoiceUpi } from './upi';
-import type { CurrencyCode, Invoice, InvoiceItem } from '../types/models';
+import { getInvoiceQrImageDataUrl, resolveInvoiceUpi, type ResolvedInvoiceUpi } from './upi';
+import type {
+  BusinessProfile,
+  Client,
+  CurrencyCode,
+  Invoice,
+  InvoiceColorTheme,
+  InvoiceItem,
+  Payment,
+} from '../types/models';
 
 const PAGE_W = 210;
 const PAGE_H = 297;
@@ -54,6 +68,7 @@ export async function generateInvoicePdf(invoice: Invoice, itemsOverride?: Invoi
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const items = itemsOverride ?? invoice.items ?? [];
   const effectiveStatus = getEffectiveInvoiceStatus(invoice);
+  const isQuote = isQuoteDocument(invoice);
   const biz = invoice.businessSnapshot;
   const cli = invoice.clientSnapshot;
   const currency = invoice.currency;
@@ -93,8 +108,10 @@ export async function generateInvoicePdf(invoice: Invoice, itemsOverride?: Invoi
       : theme.darkPrimary
   );
 
-  const upiResolution = resolveInvoiceUpi(invoice);
-  const upiQrDataUrl = await getInvoiceQrImageDataUrl(upiResolution);
+  const upiResolution: ResolvedInvoiceUpi = isQuote
+    ? { state: 'hidden', upiId: '', payeeName: '', qrMode: 'dynamic', upiUri: '', payableAmount: 0 }
+    : resolveInvoiceUpi(invoice);
+  const upiQrDataUrl = isQuote ? null : await getInvoiceQrImageDataUrl(upiResolution);
 
   const margin = tpl === 'creative-agency' ? 20 : 16;
   const contentRight = PAGE_W - 16;
@@ -111,7 +128,11 @@ export async function generateInvoicePdf(invoice: Invoice, itemsOverride?: Invoi
       if (isContinuation) {
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(10);
-        doc.text(`${biz.businessName} — INVOICE ${invoice.invoiceNumber} (Continued)`, margin, 11.5);
+        doc.text(
+          `${biz.businessName} — ${isQuote ? 'QUOTE' : 'INVOICE'} ${invoice.invoiceNumber} (Continued)`,
+          margin,
+          11.5
+        );
       } else {
         let leftX = margin;
         if (tryAddImage(doc, biz.logoDataUrl, margin, 10, 14, 14)) {
@@ -135,7 +156,7 @@ export async function generateInvoicePdf(invoice: Invoice, itemsOverride?: Invoi
         doc.setTextColor(headerContrastRgb[0], headerContrastRgb[1], headerContrastRgb[2]);
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(26);
-        doc.text('INVOICE', contentRight, 20, { align: 'right' });
+        doc.text(isQuote ? 'QUOTE' : 'INVOICE', contentRight, 20, { align: 'right' });
         doc.setFontSize(10.5);
         doc.setTextColor(headerAccentRgb[0], headerAccentRgb[1], headerAccentRgb[2]);
         doc.text(invoice.invoiceNumber, contentRight, 28, { align: 'right' });
@@ -149,7 +170,7 @@ export async function generateInvoicePdf(invoice: Invoice, itemsOverride?: Invoi
         doc.setFont('times', 'italic');
         doc.setFontSize(10);
         doc.setTextColor(100, 116, 139);
-        doc.text(`Invoice ${invoice.invoiceNumber} — Continued`, margin, 14);
+        doc.text(`${isQuote ? 'Quote' : 'Invoice'} ${invoice.invoiceNumber} — Continued`, margin, 14);
         doc.setDrawColor(borderRgb[0], borderRgb[1], borderRgb[2]);
         doc.setLineWidth(0.3);
         doc.line(margin, 17, contentRight, 17);
@@ -157,7 +178,7 @@ export async function generateInvoicePdf(invoice: Invoice, itemsOverride?: Invoi
         doc.setFont('times', 'normal');
         doc.setFontSize(28);
         doc.setTextColor(primaryRgb[0], primaryRgb[1], primaryRgb[2]);
-        doc.text('Invoice', margin, 24);
+        doc.text(isQuote ? 'Quote' : 'Invoice', margin, 24);
 
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(9);
@@ -219,7 +240,7 @@ export async function generateInvoicePdf(invoice: Invoice, itemsOverride?: Invoi
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(8);
         doc.setTextColor(primaryRgb[0], primaryRgb[1], primaryRgb[2]);
-        doc.text('INVOICE', contentRight - 51, 16.5);
+        doc.text(isQuote ? 'QUOTE' : 'INVOICE', contentRight - 51, 16.5);
         doc.setFontSize(12);
         doc.setTextColor(15, 23, 42);
         doc.text(invoice.invoiceNumber, contentRight - 51, 23.5);
@@ -250,7 +271,7 @@ export async function generateInvoicePdf(invoice: Invoice, itemsOverride?: Invoi
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(22);
         doc.setTextColor(primaryRgb[0], primaryRgb[1], primaryRgb[2]);
-        doc.text('INVOICE', contentRight, 19, { align: 'right' });
+        doc.text(isQuote ? 'QUOTE' : 'INVOICE', contentRight, 19, { align: 'right' });
         doc.setFontSize(10);
         doc.setTextColor(15, 23, 42);
         doc.text(`#${invoice.invoiceNumber}`, contentRight, 26, { align: 'right' });
@@ -273,7 +294,7 @@ export async function generateInvoicePdf(invoice: Invoice, itemsOverride?: Invoi
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.5);
     doc.setTextColor(secondaryRgb[0], secondaryRgb[1], secondaryRgb[2]);
-    doc.text('BILLED TO', margin + 4, y + 6);
+    doc.text(isQuote ? 'PREPARED FOR' : 'BILLED TO', margin + 4, y + 6);
     doc.setFontSize(10);
     doc.setTextColor(15, 23, 42);
     doc.text(safeText(cli.company || cli.name), margin + 4, y + 12);
@@ -294,12 +315,12 @@ export async function generateInvoicePdf(invoice: Invoice, itemsOverride?: Invoi
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.5);
     doc.setTextColor(secondaryRgb[0], secondaryRgb[1], secondaryRgb[2]);
-    doc.text('INVOICE DETAILS', mx, y + 6);
+    doc.text(isQuote ? 'QUOTE DETAILS' : 'INVOICE DETAILS', mx, y + 6);
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8.5);
     const metaRows: [string, string, boolean][] = [
       ['Issue Date:', invoice.issueDate, false],
-      ['Due Date:', invoice.dueDate, false],
+      [isQuote ? 'Valid Until:' : 'Due Date:', invoice.dueDate, false],
       ['Terms:', invoice.paymentTerms || 'Due on receipt', false],
       ['Currency:', invoice.currency, false],
       ['Status:', effectiveStatus, true],
@@ -328,7 +349,7 @@ export async function generateInvoicePdf(invoice: Invoice, itemsOverride?: Invoi
     } else {
       doc.setTextColor(secondaryRgb[0], secondaryRgb[1], secondaryRgb[2]);
     }
-    doc.text('BILL TO', margin, y);
+    doc.text(isQuote ? 'PREPARED FOR' : 'BILL TO', margin, y);
     y += 5;
 
     doc.setFont(tpl === 'minimal-editorial' ? 'times' : 'helvetica', 'bold');
@@ -360,7 +381,7 @@ export async function generateInvoicePdf(invoice: Invoice, itemsOverride?: Invoi
     const metaXLabel = contentRight - 58;
     const metaPairs: [string, string][] = [
       ['Issue Date', invoice.issueDate],
-      ['Due Date', invoice.dueDate],
+      [isQuote ? 'Valid Until' : 'Due Date', invoice.dueDate],
       ['Payment Terms', invoice.paymentTerms || 'Net 15'],
       ['Currency', invoice.currency],
       ['Status', effectiveStatus],
@@ -512,7 +533,7 @@ export async function generateInvoicePdf(invoice: Invoice, itemsOverride?: Invoi
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(10.5);
     doc.setTextColor(totalHighlightTextRgb[0], totalHighlightTextRgb[1], totalHighlightTextRgb[2]);
-    doc.text('GRAND TOTAL', totalsLeft, y + 2);
+    doc.text(isQuote ? 'QUOTED TOTAL' : 'GRAND TOTAL', totalsLeft, y + 2);
     doc.setTextColor(totalAmountRgb[0], totalAmountRgb[1], totalAmountRgb[2]);
     doc.text(formatMoneyPdf(invoice.grandTotal, currency), contentRight - 2, y + 2, { align: 'right' });
     y += 11;
@@ -522,7 +543,7 @@ export async function generateInvoicePdf(invoice: Invoice, itemsOverride?: Invoi
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(10.5);
     doc.setTextColor(totalHighlightTextRgb[0], totalHighlightTextRgb[1], totalHighlightTextRgb[2]);
-    doc.text('TOTAL DUE', totalsLeft, y + 2);
+    doc.text(isQuote ? 'ESTIMATED TOTAL' : 'TOTAL DUE', totalsLeft, y + 2);
     doc.text(formatMoneyPdf(invoice.grandTotal, currency), contentRight - 2, y + 2, { align: 'right' });
     y += 11;
   } else if (tpl === 'creative-agency') {
@@ -532,18 +553,20 @@ export async function generateInvoicePdf(invoice: Invoice, itemsOverride?: Invoi
     doc.setLineWidth(0.6);
     doc.line(totalsLeft - 3, y - 3.5, contentRight, y - 3.5);
     y += 1.5;
-    drawTotalLine('Grand Total', formatMoneyPdf(invoice.grandTotal, currency), true);
+    drawTotalLine(isQuote ? 'Quoted Total' : 'Grand Total', formatMoneyPdf(invoice.grandTotal, currency), true);
   } else {
     doc.setDrawColor(primaryRgb[0], primaryRgb[1], primaryRgb[2]);
     doc.setLineWidth(0.5);
     doc.line(totalsLeft - 2, y - 2.5, contentRight, y - 2.5);
-    drawTotalLine('Grand Total', formatMoneyPdf(invoice.grandTotal, currency), true);
+    drawTotalLine(isQuote ? 'Quoted Total' : 'Grand Total', formatMoneyPdf(invoice.grandTotal, currency), true);
   }
 
-  if (invoice.amountPaid > 0) {
+  if (!isQuote && invoice.amountPaid > 0) {
     drawTotalLine('Amount Paid', `-${formatMoneyPdf(invoice.amountPaid, currency)}`);
   }
-  drawTotalLine('Balance Due', formatMoneyPdf(invoice.outstandingBalance, currency), true);
+  if (!isQuote) {
+    drawTotalLine('Balance Due', formatMoneyPdf(invoice.outstandingBalance, currency), true);
+  }
 
   // Custom Fields, Notes, Payment Instructions, UPI QR & Signature
   ensureSpace(44, false);
@@ -683,6 +706,267 @@ export async function generateInvoicePdf(invoice: Invoice, itemsOverride?: Invoi
   }
 
   doc.save(`${invoice.invoiceNumber}.pdf`);
+}
+
+export function generatePaymentReceiptPdf(params: {
+  payment: Payment;
+  businessProfile: BusinessProfile;
+  invoice?: Invoice;
+  client?: Client;
+  colorTheme?: InvoiceColorTheme;
+}): void {
+  const { payment, businessProfile, invoice, client, colorTheme } = params;
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const receiptNumber = getPaymentReceiptNumber(payment);
+  const theme = resolveInvoiceTheme('modern-card', colorTheme || invoice?.colorTheme, invoice?.accentColor);
+  const primaryRgb = hexToRgb(theme.primary);
+  const darkPrimaryRgb = hexToRgb(theme.darkPrimary);
+  const lightBgRgb = hexToRgb(theme.lightBg);
+  const borderRgb = hexToRgb(theme.border);
+  const headerTextRgb = getContrastTextRgb(theme.darkPrimary);
+
+  const margin = 16;
+  const contentRight = PAGE_W - 16;
+  const contentW = contentRight - margin;
+
+  // Header Banner
+  doc.setFillColor(darkPrimaryRgb[0], darkPrimaryRgb[1], darkPrimaryRgb[2]);
+  doc.rect(0, 0, PAGE_W, 44, 'F');
+  doc.setFillColor(primaryRgb[0], primaryRgb[1], primaryRgb[2]);
+  doc.rect(0, 44, PAGE_W, 1.4, 'F');
+
+  let leftX = margin;
+  if (tryAddImage(doc, businessProfile.logoDataUrl, margin, 10, 14, 14)) {
+    leftX += 18;
+  }
+
+  doc.setTextColor(headerTextRgb[0], headerTextRgb[1], headerTextRgb[2]);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(14);
+  doc.text(safeText(businessProfile.businessName) || 'Business', leftX, 16.5);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  const headerSubRgb: [number, number, number] =
+    relativeLuminance(theme.darkPrimary) <= 0.42 ? [203, 213, 225] : [82, 91, 86];
+  doc.setTextColor(headerSubRgb[0], headerSubRgb[1], headerSubRgb[2]);
+  const contactLine = [businessProfile.email, businessProfile.phone, businessProfile.website]
+    .filter(Boolean)
+    .join('  ·  ');
+  if (contactLine) doc.text(contactLine, leftX, 22.5);
+  if (businessProfile.address) {
+    doc.text(businessProfile.address.replace(/\n/g, ', '), leftX, 28, { maxWidth: 96 });
+  }
+  if (businessProfile.taxNumber) {
+    doc.text(`Tax ID: ${businessProfile.taxNumber}`, leftX, 37.5);
+  }
+
+  doc.setTextColor(headerTextRgb[0], headerTextRgb[1], headerTextRgb[2]);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(22);
+  doc.text('PAYMENT RECEIPT', contentRight, 19.5, { align: 'right' });
+  doc.setFontSize(10.5);
+  doc.text(receiptNumber, contentRight, 27, { align: 'right' });
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(headerSubRgb[0], headerSubRgb[1], headerSubRgb[2]);
+  doc.text('STATUS: RECEIVED', contentRight, 33.5, { align: 'right' });
+
+  let y = 58;
+
+  // Amount Paid Highlight Card
+  doc.setFillColor(lightBgRgb[0], lightBgRgb[1], lightBgRgb[2]);
+  doc.setDrawColor(borderRgb[0], borderRgb[1], borderRgb[2]);
+  doc.roundedRect(margin, y, contentW, 28, 2.5, 2.5, 'FD');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8);
+  doc.setTextColor(primaryRgb[0], primaryRgb[1], primaryRgb[2]);
+  doc.text('AMOUNT RECEIVED', margin + 6, y + 8.5);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(20);
+  doc.setTextColor(15, 23, 42);
+  doc.text(formatMoneyPdf(payment.amount, payment.currency), margin + 6, y + 20);
+
+  // Payment Received Stamp
+  doc.setFillColor(236, 253, 245);
+  doc.setDrawColor(16, 185, 129);
+  doc.roundedRect(contentRight - 46, y + 7, 40, 13, 2, 2, 'FD');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(4, 120, 87);
+  doc.text('PAYMENT RECEIVED', contentRight - 26, y + 15, { align: 'center' });
+
+  y += 38;
+
+  // Received From & Receipt Details columns
+  const colW = (contentW - 8) / 2;
+  const startY = y;
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8);
+  doc.setTextColor(primaryRgb[0], primaryRgb[1], primaryRgb[2]);
+  doc.text('RECEIVED FROM', margin, y);
+  y += 5.5;
+
+  const clientDisplay =
+    payment.clientName ||
+    invoice?.clientSnapshot.company ||
+    invoice?.clientSnapshot.name ||
+    client?.company ||
+    client?.name ||
+    'Client';
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(11);
+  doc.setTextColor(15, 23, 42);
+  doc.text(clientDisplay, margin, y);
+  y += 5;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.8);
+  doc.setTextColor(71, 85, 105);
+  const contactName = invoice?.clientSnapshot.name || client?.name;
+  if (contactName && contactName !== clientDisplay) {
+    doc.text(`Attn: ${contactName}`, margin, y);
+    y += 4.5;
+  }
+  const clientEmail = invoice?.clientSnapshot.email || client?.email;
+  if (clientEmail) {
+    doc.text(clientEmail, margin, y);
+    y += 4.5;
+  }
+  const clientAddress = invoice?.clientSnapshot.billingAddress || client?.billingAddress;
+  if (clientAddress) {
+    y = addWrappedText(doc, clientAddress, margin, y, colW, 4.3);
+  }
+  const clientTax = invoice?.clientSnapshot.taxNumber || client?.taxNumber;
+  if (clientTax) {
+    doc.text(`Tax ID: ${clientTax}`, margin, y);
+    y += 4.5;
+  }
+
+  let ry = startY;
+  const rx = margin + colW + 8;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8);
+  doc.setTextColor(primaryRgb[0], primaryRgb[1], primaryRgb[2]);
+  doc.text('RECEIPT DETAILS', rx, ry);
+  ry += 5.5;
+
+  const details: [string, string][] = [
+    ['Receipt Number', receiptNumber],
+    ['Payment Date', payment.paymentDate],
+    ['Payment Method', payment.method],
+    ['Currency', payment.currency],
+  ];
+  if (payment.referenceNumber) {
+    details.push(['Reference #', payment.referenceNumber]);
+  }
+  if (payment.invoiceNumber) {
+    details.push(['Applied to Invoice', payment.invoiceNumber]);
+  }
+
+  for (const [k, v] of details) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.8);
+    doc.setTextColor(100, 116, 139);
+    doc.text(k, rx, ry);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(15, 23, 42);
+    doc.text(v, contentRight, ry, { align: 'right' });
+    ry += 5.4;
+  }
+
+  y = Math.max(y, ry) + 10;
+
+  // Payment Breakdown Table
+  doc.setFillColor(primaryRgb[0], primaryRgb[1], primaryRgb[2]);
+  doc.rect(margin, y, contentW, 8.5, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8);
+  doc.setTextColor(255, 255, 255);
+  doc.text('PAYMENT DESCRIPTION', margin + 3, y + 5.6);
+  doc.text('METHOD', contentRight - 46, y + 5.6, { align: 'right' });
+  doc.text('AMOUNT', contentRight - 3, y + 5.6, { align: 'right' });
+  y += 12;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.5);
+  doc.setTextColor(15, 23, 42);
+  const descText = payment.invoiceNumber
+    ? `Payment received toward Invoice ${payment.invoiceNumber}`
+    : `Payment received from ${clientDisplay}`;
+  doc.text(descText, margin + 3, y);
+  doc.setTextColor(71, 85, 105);
+  doc.text(payment.method, contentRight - 46, y, { align: 'right' });
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(15, 23, 42);
+  doc.text(formatMoneyPdf(payment.amount, payment.currency), contentRight - 3, y, { align: 'right' });
+  y += 5;
+  doc.setDrawColor(borderRgb[0], borderRgb[1], borderRgb[2]);
+  doc.setLineWidth(0.25);
+  doc.line(margin, y, contentRight, y);
+  y += 8;
+
+  if (invoice) {
+    const totalsLeft = contentRight - 76;
+    const drawSummaryRow = (label: string, value: string, bold = false) => {
+      doc.setFont('helvetica', bold ? 'bold' : 'normal');
+      doc.setFontSize(9);
+      doc.setTextColor(bold ? 15 : 71, bold ? 23 : 85, bold ? 42 : 105);
+      doc.text(label, totalsLeft, y);
+      doc.text(value, contentRight - 3, y, { align: 'right' });
+      y += 5.5;
+    };
+    drawSummaryRow('Invoice Total', formatMoneyPdf(invoice.grandTotal, invoice.currency));
+    drawSummaryRow('This Payment', formatMoneyPdf(payment.amount, payment.currency));
+    drawSummaryRow(
+      'Remaining Invoice Balance',
+      formatMoneyPdf(invoice.outstandingBalance, invoice.currency),
+      true
+    );
+    y += 4;
+  }
+
+  if (payment.notes) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(100, 116, 139);
+    doc.text('NOTES', margin, y);
+    y += 4.5;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.8);
+    doc.setTextColor(71, 85, 105);
+    y = addWrappedText(doc, payment.notes, margin, y, contentW, 4.4) + 6;
+  }
+
+  // Signature & Footer
+  const sigY = Math.max(y + 12, PAGE_H - 38);
+  doc.setDrawColor(148, 163, 184);
+  doc.setLineWidth(0.3);
+  doc.line(contentRight - 56, sigY, contentRight, sigY);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(71, 85, 105);
+  doc.text(safeText(businessProfile.businessName) || 'Authorized Signatory', contentRight, sigY + 4.5, {
+    align: 'right',
+  });
+  doc.setFontSize(7.5);
+  doc.setTextColor(148, 163, 184);
+  doc.text('Authorized Signature', contentRight, sigY + 8.5, { align: 'right' });
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.5);
+  doc.setTextColor(148, 163, 184);
+  doc.text(
+    `Generated by INVO GEN  ·  ${receiptNumber}  ·  Official Payment Receipt`,
+    PAGE_W / 2,
+    PAGE_H - 8,
+    { align: 'center' }
+  );
+
+  doc.save(`${receiptNumber}.pdf`);
 }
 
 export function exportFinancialReportPdf(params: {

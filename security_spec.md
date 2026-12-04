@@ -5,7 +5,7 @@
 2. A `Project` cannot be created unless its referenced `clientId` exists in `/clients` and belongs to `request.auth.uid`.
 3. An `Invoice` cannot be created unless its referenced `clientId` exists in `/clients` and belongs to `request.auth.uid`.
 4. An `InvoiceItem` inside `/invoices/{invoiceId}/items/{itemId}` cannot be read or written unless the parent `/invoices/{invoiceId}` document exists and belongs to `request.auth.uid` (Master Gate).
-5. A `Payment` cannot be created unless its referenced `invoiceId` exists in `/invoices` and belongs to `request.auth.uid`, and `amount > 0`.
+5. A `Payment` cannot be created unless its referenced `clientId` exists in `/clients` and belongs to `request.auth.uid`, and if an `invoiceId` is provided it must exist in `/invoices` and belong to `request.auth.uid`, with `amount > 0`.
 6. Once an `Invoice` reaches terminal `Cancelled` status, non-administrative edits to line totals or financial amounts are blocked (Cancelled invoices cannot become collectible).
 7. `ownerId` and `createdAt` are immutable after document creation across all collections.
 8. All `createdAt` and `updatedAt` timestamps must equal `request.time`.

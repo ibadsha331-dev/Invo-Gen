@@ -129,7 +129,10 @@ service cloud.firestore {
     }
 
     function isValidInvoiceStatus(s) {
-      return s in ['Draft', 'Sent', 'Viewed', 'Partially Paid', 'Paid', 'Overdue', 'Cancelled'];
+      return s in [
+        'Draft', 'Sent', 'Viewed', 'Partially Paid', 'Paid', 'Overdue', 'Cancelled',
+        'Accepted', 'Declined', 'Expired'
+      ];
     }
 
     function isValidCustomFields(fields) {
@@ -189,7 +192,7 @@ service cloud.firestore {
           'outstandingBalance', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'clientId', 'projectId', 'invoiceNumber', 'templateId', 'accentColor', 'colorTheme', 'status',
+          'ownerId', 'clientId', 'projectId', 'documentType', 'invoiceNumber', 'templateId', 'accentColor', 'colorTheme', 'status',
           'issueDate', 'dueDate', 'currency', 'paymentTerms', 'referenceNumber',
           'taxEnabled', 'taxLabel', 'taxMode', 'discountType', 'discountValue',
           'invoiceTaxRate', 'additionalCharges', 'subtotal', 'totalDiscounts',
@@ -201,6 +204,7 @@ service cloud.firestore {
         && isValidOwner(data)
         && isValidId(data.clientId)
         && (!('projectId' in data) || (data.projectId is string && data.projectId.size() <= 128))
+        && (!('documentType' in data) || data.documentType in ['invoice', 'quote'])
         && data.invoiceNumber is string && data.invoiceNumber.size() >= 1 && data.invoiceNumber.size() <= 40
         && isValidInvoiceTemplate(data.templateId)
         && (!('accentColor' in data) || (data.accentColor is string && data.accentColor.size() <= 16))
@@ -267,16 +271,17 @@ service cloud.firestore {
 
     function isValidPayment(data) {
       return data.keys().hasAll([
-          'ownerId', 'invoiceId', 'clientId', 'amount',
+          'ownerId', 'clientId', 'amount',
           'currency', 'paymentDate', 'method', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'invoiceId', 'invoiceNumber', 'clientId', 'clientName',
+          'ownerId', 'receiptNumber', 'invoiceId', 'invoiceNumber', 'clientId', 'clientName',
           'amount', 'currency', 'paymentDate', 'method', 'referenceNumber',
           'notes', 'createdAt', 'updatedAt'
         ])
         && isValidOwner(data)
-        && isValidId(data.invoiceId)
+        && (!('receiptNumber' in data) || (data.receiptNumber is string && data.receiptNumber.size() <= 40))
+        && (!('invoiceId' in data) || data.invoiceId == '' || isValidId(data.invoiceId))
         && (!('invoiceNumber' in data) || (data.invoiceNumber is string && data.invoiceNumber.size() <= 40))
         && isValidId(data.clientId)
         && (!('clientName' in data) || (data.clientName is string && data.clientName.size() <= 160))
@@ -346,7 +351,7 @@ service cloud.firestore {
           'defaultCurrency', 'defaultTemplate', 'theme', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'invoicePrefix', 'nextInvoiceNumber', 'defaultCurrency',
+          'ownerId', 'invoicePrefix', 'nextInvoiceNumber', 'quotePrefix', 'nextQuoteNumber', 'defaultCurrency',
           'defaultTaxEnabled', 'defaultTaxLabel', 'defaultTaxRate', 'taxMode',
           'defaultPaymentTerms', 'defaultNotes', 'defaultPaymentInstructions',
           'bankDetails', 'upiEnabled', 'upiId', 'upiPayeeName', 'upiQrMode',
@@ -356,6 +361,8 @@ service cloud.firestore {
         && isValidOwner(data) && data.ownerId == userId
         && data.invoicePrefix is string && data.invoicePrefix.size() >= 1 && data.invoicePrefix.size() <= 16
         && data.nextInvoiceNumber is number && data.nextInvoiceNumber >= 1
+        && (!('quotePrefix' in data) || (data.quotePrefix is string && data.quotePrefix.size() >= 1 && data.quotePrefix.size() <= 16))
+        && (!('nextQuoteNumber' in data) || (data.nextQuoteNumber is number && data.nextQuoteNumber >= 1))
         && isValidCurrency(data.defaultCurrency)
         && (!('defaultTaxEnabled' in data) || data.defaultTaxEnabled is bool)
         && (!('defaultTaxLabel' in data) || (data.defaultTaxLabel is string && data.defaultTaxLabel.size() <= 40))
@@ -428,7 +435,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'invoicePrefix', 'nextInvoiceNumber', 'defaultCurrency',
+          'invoicePrefix', 'nextInvoiceNumber', 'quotePrefix', 'nextQuoteNumber', 'defaultCurrency',
           'defaultTaxEnabled', 'defaultTaxLabel', 'defaultTaxRate', 'taxMode',
           'defaultPaymentTerms', 'defaultNotes', 'defaultPaymentInstructions',
           'bankDetails', 'upiEnabled', 'upiId', 'upiPayeeName', 'upiQrMode',
@@ -511,7 +518,7 @@ service cloud.firestore {
           ])
           ||
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'clientId', 'projectId', 'invoiceNumber', 'templateId', 'accentColor', 'colorTheme', 'status',
+            'clientId', 'projectId', 'documentType', 'invoiceNumber', 'templateId', 'accentColor', 'colorTheme', 'status',
             'issueDate', 'dueDate', 'currency', 'paymentTerms', 'referenceNumber',
             'taxEnabled', 'taxLabel', 'taxMode', 'discountType', 'discountValue',
             'invoiceTaxRate', 'additionalCharges', 'subtotal', 'totalDiscounts',
@@ -522,7 +529,10 @@ service cloud.firestore {
         );
       allow delete: if isVerified() && isValidId(invoiceId)
         && existing().ownerId == request.auth.uid
-        && existing().status == 'Draft';
+        && (
+          existing().status == 'Draft'
+          || ('documentType' in existing() && existing().documentType == 'quote' && existing().status in ['Declined', 'Expired'])
+        );
 
       match /items/{itemId} {
         allow get: if isSignedIn() && isValidId(invoiceId) && isValidId(itemId)
@@ -561,18 +571,29 @@ service cloud.firestore {
         && isValidPayment(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && exists(/databases/$(database)/documents/invoices/$(incoming().invoiceId))
-        && get(/databases/$(database)/documents/invoices/$(incoming().invoiceId)).data.ownerId == request.auth.uid;
+        && exists(/databases/$(database)/documents/clients/$(incoming().clientId))
+        && get(/databases/$(database)/documents/clients/$(incoming().clientId)).data.ownerId == request.auth.uid
+        && (
+          !('invoiceId' in incoming())
+          || incoming().invoiceId == ''
+          || (
+            exists(/databases/$(database)/documents/invoices/$(incoming().invoiceId))
+            && get(/databases/$(database)/documents/invoices/$(incoming().invoiceId)).data.ownerId == request.auth.uid
+          )
+        );
       allow update: if isVerified() && isValidId(paymentId)
         && existing().ownerId == request.auth.uid
         && isValidPayment(incoming())
         && incoming().ownerId == existing().ownerId
-        && incoming().invoiceId == existing().invoiceId
+        && (
+          (!('invoiceId' in incoming()) && !('invoiceId' in existing()))
+          || ('invoiceId' in incoming() && 'invoiceId' in existing() && incoming().invoiceId == existing().invoiceId)
+        )
         && incoming().clientId == existing().clientId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'amount', 'paymentDate', 'method', 'referenceNumber', 'notes', 'updatedAt'
+          'receiptNumber', 'amount', 'paymentDate', 'method', 'referenceNumber', 'notes', 'updatedAt'
         ]);
       allow delete: if isVerified() && isValidId(paymentId) && existing().ownerId == request.auth.uid;
     }

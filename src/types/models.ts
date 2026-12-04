@@ -18,6 +18,8 @@ export type InvoiceTemplateId =
   | 'modern-card'
   | 'creative-agency';
 
+export type DocumentType = 'invoice' | 'quote';
+
 export type InvoiceStatus =
   | 'Draft'
   | 'Sent'
@@ -25,7 +27,10 @@ export type InvoiceStatus =
   | 'Partially Paid'
   | 'Paid'
   | 'Overdue'
-  | 'Cancelled';
+  | 'Cancelled'
+  | 'Accepted'
+  | 'Declined'
+  | 'Expired';
 
 export type PaymentMethod =
   | 'Bank Transfer'
@@ -158,6 +163,7 @@ export interface Invoice {
   id: string;
   ownerId: string;
   clientId: string;
+  documentType?: DocumentType;
   invoiceNumber: string;
   templateId: InvoiceTemplateId;
   accentColor?: string;
@@ -197,7 +203,8 @@ export interface Invoice {
 export interface Payment {
   id: string;
   ownerId: string;
-  invoiceId: string;
+  receiptNumber?: string;
+  invoiceId?: string;
   invoiceNumber?: string;
   clientId: string;
   clientName?: string;
@@ -255,6 +262,8 @@ export interface ApplicationSettings {
   ownerId: string;
   invoicePrefix: string;
   nextInvoiceNumber: number;
+  quotePrefix?: string;
+  nextQuoteNumber?: number;
   defaultCurrency: CurrencyCode;
   defaultTaxEnabled?: boolean;
   defaultTaxLabel?: string;

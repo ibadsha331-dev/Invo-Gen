@@ -1,8 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { CreditCard, Edit3, Plus, Search } from 'lucide-react';
+import { CreditCard, Download, Edit3, Plus, Receipt, Search } from 'lucide-react';
 import { useAppData } from '../../context/AppDataContext';
-import { formatMoney } from '../../lib/currencies';
-import { getEffectiveInvoiceStatus } from '../../lib/finance';
+import { CURRENCY_LIST, formatMoney } from '../../lib/currencies';
+import {
+  getEffectiveInvoiceStatus,
+  getPaymentReceiptNumber,
+  isQuoteDocument,
+} from '../../lib/finance';
+import { generatePaymentReceiptPdf } from '../../lib/pdfGenerator';
+import { PaymentReceiptModal } from '../invoices/PaymentReceiptModal';
 import { InlineSpinner } from '../ui/MotionPrimitives';
 import { EmptyState, ModalPortal, StatusBadge } from '../ui/SharedUi';
 import type { WorkspaceNavTarget } from './DashboardView';
@@ -33,22 +39,19 @@ export const PaymentsView: React.FC<{
   initialOpenRecord?: boolean;
   onNavigate?: (target: WorkspaceNavTarget) => void;
 }> = ({ initialOpenRecord = false, onNavigate }) => {
-  const { payments, invoices, settings, recordPayment, editPayment } = useAppData();
+  const { businessProfile, clients, payments, invoices, settings, recordPayment, editPayment } =
+    useAppData();
 
   const [search, setSearch] = useState('');
   const [methodFilter, setMethodFilter] = useState('ALL');
   const [modalOpen, setModalOpen] = useState(initialOpenRecord);
-  useEffect(() => {
-    if (initialOpenRecord) {
-      setEditingPay(null);
-      setModalOpen(true);
-    }
-  }, [initialOpenRecord]);
   const [editingPay, setEditingPay] = useState<Payment | null>(null);
+  const [receiptPayment, setReceiptPayment] = useState<Payment | null>(null);
 
   const collectibleInvoices = useMemo(
     () =>
       invoices.filter((inv) => {
+        if (isQuoteDocument(inv)) return false;
         const st = getEffectiveInvoiceStatus(inv);
         return (
           st !== 'Draft' &&
@@ -60,8 +63,22 @@ export const PaymentsView: React.FC<{
     [invoices]
   );
 
+  const activeClients = useMemo(
+    () => clients.filter((c) => !c.archived),
+    [clients]
+  );
+
+  const [receiptMode, setReceiptMode] = useState<'invoice' | 'standalone'>(() =>
+    collectibleInvoices.length > 0 ? 'invoice' : 'standalone'
+  );
   const [selectedInvoiceId, setSelectedInvoiceId] = useState(
     () => collectibleInvoices[0]?.id || ''
+  );
+  const [selectedClientId, setSelectedClientId] = useState(
+    () => activeClients[0]?.id || clients[0]?.id || ''
+  );
+  const [standaloneCurrency, setStandaloneCurrency] = useState<CurrencyCode>(
+    settings.defaultCurrency
   );
   const [amount, setAmount] = useState('');
   const [paymentDate, setPaymentDate] = useState(
@@ -70,28 +87,55 @@ export const PaymentsView: React.FC<{
   const [method, setMethod] = useState<PaymentMethod>('UPI');
   const [referenceNumber, setReferenceNumber] = useState('');
   const [notes, setNotes] = useState('');
+  const [openReceiptAfterSave, setOpenReceiptAfterSave] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  const openNew = () => {
+  useEffect(() => {
+    if (initialOpenRecord) {
+      setEditingPay(null);
+      setReceiptMode(collectibleInvoices.length > 0 ? 'invoice' : 'standalone');
+      setModalOpen(true);
+    }
+  }, [initialOpenRecord, collectibleInvoices.length]);
+
+  const openNew = (mode: 'invoice' | 'standalone' = 'invoice') => {
     setEditingPay(null);
+    const effectiveMode =
+      mode === 'invoice' && collectibleInvoices.length === 0 ? 'standalone' : mode;
+    setReceiptMode(effectiveMode);
     const first = collectibleInvoices[0];
     setSelectedInvoiceId(first?.id || '');
-    setAmount(first ? String(first.outstandingBalance) : '');
+    setSelectedClientId(activeClients[0]?.id || clients[0]?.id || '');
+    setStandaloneCurrency(settings.defaultCurrency);
+    setAmount(effectiveMode === 'invoice' && first ? String(first.outstandingBalance) : '');
     setPaymentDate(new Date().toISOString().slice(0, 10));
-    setMethod(first?.currency === 'INR' ? 'UPI' : 'Bank Transfer');
+    setMethod(
+      effectiveMode === 'invoice'
+        ? first?.currency === 'INR'
+          ? 'UPI'
+          : 'Bank Transfer'
+        : settings.defaultCurrency === 'INR'
+          ? 'UPI'
+          : 'Bank Transfer'
+    );
     setReferenceNumber('');
     setNotes('');
+    setOpenReceiptAfterSave(effectiveMode === 'standalone');
     setModalOpen(true);
   };
 
   const openEdit = (pay: Payment) => {
     setEditingPay(pay);
-    setSelectedInvoiceId(pay.invoiceId);
+    setReceiptMode(pay.invoiceId ? 'invoice' : 'standalone');
+    setSelectedInvoiceId(pay.invoiceId || '');
+    setSelectedClientId(pay.clientId);
+    setStandaloneCurrency(pay.currency);
     setAmount(String(pay.amount));
     setPaymentDate(pay.paymentDate);
     setMethod(pay.method);
     setReferenceNumber(pay.referenceNumber || '');
     setNotes(pay.notes || '');
+    setOpenReceiptAfterSave(false);
     setModalOpen(true);
   };
 
@@ -107,10 +151,11 @@ export const PaymentsView: React.FC<{
           referenceNumber,
           notes,
         });
-      } else {
+        setModalOpen(false);
+      } else if (receiptMode === 'invoice') {
         const inv = invoices.find((i) => i.id === selectedInvoiceId);
         if (!inv) return;
-        await recordPayment({
+        const created = await recordPayment({
           invoiceId: inv.id,
           invoiceNumber: inv.invoiceNumber,
           clientId: inv.clientId,
@@ -122,8 +167,30 @@ export const PaymentsView: React.FC<{
           referenceNumber,
           notes,
         });
+        setModalOpen(false);
+        if (openReceiptAfterSave) {
+          setReceiptPayment(created);
+        }
+      } else {
+        const cli = clients.find((c) => c.id === selectedClientId);
+        if (!cli) return;
+        const created = await recordPayment({
+          invoiceId: '',
+          invoiceNumber: '',
+          clientId: cli.id,
+          clientName: cli.company || cli.name,
+          amount: Number(amount),
+          currency: standaloneCurrency,
+          paymentDate,
+          method,
+          referenceNumber,
+          notes,
+        });
+        setModalOpen(false);
+        if (openReceiptAfterSave) {
+          setReceiptPayment(created);
+        }
       }
-      setModalOpen(false);
     } catch {
       // Toast notifies error
     } finally {
@@ -138,6 +205,7 @@ export const PaymentsView: React.FC<{
         if (!search.trim()) return true;
         const q = search.toLowerCase();
         return (
+          getPaymentReceiptNumber(p).toLowerCase().includes(q) ||
           (p.invoiceNumber || '').toLowerCase().includes(q) ||
           (p.clientName || '').toLowerCase().includes(q) ||
           (p.referenceNumber || '').toLowerCase().includes(q)
@@ -197,21 +265,31 @@ export const PaymentsView: React.FC<{
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-[24px] font-semibold tracking-tight text-[#111827] dark:text-[#F3F6FA] leading-tight">
-            Payments
+            Payments & Receipts
           </h1>
           <p className="text-[13px] text-[#64748B] dark:text-[#94A3B8] mt-1">
-            Money received against invoices
+            Track received payments and issue A4 payment receipts
           </p>
         </div>
 
-        <button
-          type="button"
-          disabled={collectibleInvoices.length === 0}
-          onClick={openNew}
-          className="px-4 py-2 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors shadow-xs"
-        >
-          <Plus className="w-4 h-4" /> Record payment
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            disabled={clients.length === 0}
+            onClick={() => openNew('standalone')}
+            className="px-3.5 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors"
+          >
+            <Receipt className="w-3.5 h-3.5 text-[#2B82C9] dark:text-[#6FB7EE]" /> Create receipt
+          </button>
+          <button
+            type="button"
+            disabled={collectibleInvoices.length === 0 && clients.length === 0}
+            onClick={() => openNew('invoice')}
+            className="px-4 py-2 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors shadow-xs"
+          >
+            <Plus className="w-4 h-4" /> Record payment
+          </button>
+        </div>
       </div>
 
       {/* 2 KPI Summary Cards */}
@@ -250,7 +328,7 @@ export const PaymentsView: React.FC<{
             aria-label="Search payments"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search invoice, client, or reference..."
+            placeholder="Search receipt, invoice, client, or reference..."
             className="w-full pl-9 pr-3 py-2 text-xs font-normal rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] focus:outline-none focus:border-[#2B82C9] dark:focus:border-[#3B96DF]"
           />
         </div>
@@ -272,9 +350,9 @@ export const PaymentsView: React.FC<{
       {filtered.length === 0 ? (
         <EmptyState
           title="No payments recorded"
-          description="Record full or partial payments against issued invoices to automatically reconcile balances."
-          actionLabel={collectibleInvoices.length > 0 ? 'Record payment' : undefined}
-          onAction={collectibleInvoices.length > 0 ? openNew : undefined}
+          description="Record payments against issued invoices or create standalone client payment receipts."
+          actionLabel={clients.length > 0 ? 'Create receipt' : undefined}
+          onAction={clients.length > 0 ? () => openNew('standalone') : undefined}
           icon={<CreditCard className="w-8 h-8" />}
         />
       ) : (
@@ -283,6 +361,7 @@ export const PaymentsView: React.FC<{
             <table className="w-full text-left border-collapse text-sm font-sans">
               <thead>
                 <tr className="border-b border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F4F7FA] dark:bg-[#16202C] text-[12px] font-medium text-[#64748B] dark:text-[#94A3B8]">
+                  <th className="py-3 px-4">Receipt #</th>
                   <th className="py-3 px-4">Date</th>
                   <th className="py-3 px-4">Amount</th>
                   <th className="py-3 px-4">Method</th>
@@ -293,11 +372,27 @@ export const PaymentsView: React.FC<{
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E5EAF0] dark:divide-[#1F2A37]">
-                {filtered.map((pay) => (
+                {filtered.map((pay) => {
+                  const rcptNum = getPaymentReceiptNumber(pay);
+                  const linkedInv = pay.invoiceId
+                    ? invoices.find((i) => i.id === pay.invoiceId)
+                    : undefined;
+                  const linkedCli = clients.find((c) => c.id === pay.clientId);
+
+                  return (
                   <tr
                     key={pay.id}
                     className="hover:bg-[#F8FAFC] dark:hover:bg-[#16202C]/60 transition-colors"
                   >
+                    <td className="py-3.5 px-4 font-inter-num text-[13px] font-semibold whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => setReceiptPayment(pay)}
+                        className="text-[#111827] dark:text-[#F3F6FA] hover:text-[#2B82C9] dark:hover:text-[#6FB7EE]"
+                      >
+                        {rcptNum}
+                      </button>
+                    </td>
                     <td className="py-3.5 px-4 font-inter-num text-[13px] text-[#64748B] dark:text-[#94A3B8] whitespace-nowrap">
                       {formatDisplayDate(pay.paymentDate)}
                     </td>
@@ -313,17 +408,23 @@ export const PaymentsView: React.FC<{
                       )}
                     </td>
                     <td className="py-3.5 px-4 font-inter-num text-[13px] whitespace-nowrap">
-                      {onNavigate ? (
-                        <button
-                          type="button"
-                          onClick={() => onNavigate({ page: 'invoices', invoiceId: pay.invoiceId })}
-                          className="font-medium text-[#2B82C9] dark:text-[#60A5FA] hover:underline"
-                        >
-                          {pay.invoiceNumber || pay.invoiceId}
-                        </button>
+                      {pay.invoiceId ? (
+                        onNavigate ? (
+                          <button
+                            type="button"
+                            onClick={() => onNavigate({ page: 'invoices', invoiceId: pay.invoiceId })}
+                            className="font-medium text-[#2B82C9] dark:text-[#60A5FA] hover:underline"
+                          >
+                            {pay.invoiceNumber || pay.invoiceId}
+                          </button>
+                        ) : (
+                          <span className="font-medium text-[#2B82C9] dark:text-[#60A5FA]">
+                            {pay.invoiceNumber || pay.invoiceId}
+                          </span>
+                        )
                       ) : (
-                        <span className="font-medium text-[#2B82C9] dark:text-[#60A5FA]">
-                          {pay.invoiceNumber || pay.invoiceId}
+                        <span className="text-xs font-sans text-[#64748B] dark:text-[#94A3B8]">
+                          Standalone Receipt
                         </span>
                       )}
                     </td>
@@ -333,18 +434,48 @@ export const PaymentsView: React.FC<{
                     <td className="py-3.5 px-4">
                       <StatusBadge status="Received" />
                     </td>
-                    <td className="py-3.5 px-4 text-right">
-                      <button
-                        type="button"
-                        aria-label={`Edit payment ${pay.id}`}
-                        onClick={() => openEdit(pay)}
-                        className="p-1.5 rounded-lg text-[#64748B] dark:text-[#94A3B8] hover:text-[#2B82C9] dark:hover:text-[#60A5FA] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C]"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                      </button>
+                    <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-0.5">
+                        <button
+                          type="button"
+                          title="View Receipt"
+                          aria-label={`View receipt ${rcptNum}`}
+                          onClick={() => setReceiptPayment(pay)}
+                          className="p-1.5 rounded-lg text-[#1D8A4E] dark:text-emerald-400 hover:bg-[#F4F7FA] dark:hover:bg-[#16202C]"
+                        >
+                          <Receipt className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          title="Download Receipt PDF"
+                          aria-label={`Download receipt PDF ${rcptNum}`}
+                          onClick={() =>
+                            generatePaymentReceiptPdf({
+                              payment: pay,
+                              businessProfile,
+                              invoice: linkedInv,
+                              client: linkedCli,
+                              colorTheme: settings.defaultColorTheme,
+                            })
+                          }
+                          className="p-1.5 rounded-lg text-[#64748B] dark:text-[#94A3B8] hover:text-[#2B82C9] dark:hover:text-[#60A5FA] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C]"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          title="Edit Payment"
+                          aria-label={`Edit payment ${pay.id}`}
+                          onClick={() => openEdit(pay)}
+                          className="p-1.5 rounded-lg text-[#64748B] dark:text-[#94A3B8] hover:text-[#2B82C9] dark:hover:text-[#60A5FA] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C]"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -364,10 +495,53 @@ export const PaymentsView: React.FC<{
               className="my-auto w-full max-w-md bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-6 shadow-xl space-y-4 text-[#111827] dark:text-[#F3F6FA]"
             >
             <h2 id="payment-modal-title" className="text-base font-semibold">
-              {editingPay ? 'Edit Payment' : 'Record Payment'}
+              {editingPay
+                ? 'Edit Payment'
+                : receiptMode === 'standalone'
+                  ? 'Create Payment Receipt'
+                  : 'Record Payment'}
             </h2>
 
             {!editingPay && (
+              <div
+                className="grid grid-cols-2 p-1 rounded-lg bg-[#F1F5F9] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37]"
+                role="group"
+                aria-label="Payment receipt mode"
+              >
+                <button
+                  type="button"
+                  disabled={collectibleInvoices.length === 0}
+                  onClick={() => {
+                    setReceiptMode('invoice');
+                    const inv = invoices.find((i) => i.id === selectedInvoiceId) || collectibleInvoices[0];
+                    if (inv) {
+                      setSelectedInvoiceId(inv.id);
+                      setAmount(String(inv.outstandingBalance));
+                    }
+                  }}
+                  className={`py-1.5 text-xs font-medium rounded-md transition-colors disabled:opacity-45 ${
+                    receiptMode === 'invoice'
+                      ? 'bg-white dark:bg-[#16202C] text-[#111827] dark:text-[#F3F6FA] shadow-2xs'
+                      : 'text-[#64748B] dark:text-[#94A3B8]'
+                  }`}
+                >
+                  Against Invoice
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReceiptMode('standalone')}
+                  className={`py-1.5 text-xs font-medium rounded-md transition-colors ${
+                    receiptMode === 'standalone'
+                      ? 'bg-white dark:bg-[#16202C] text-[#111827] dark:text-[#F3F6FA] shadow-2xs'
+                      : 'text-[#64748B] dark:text-[#94A3B8]'
+                  }`}
+                >
+                  Standalone Receipt
+                </button>
+              </div>
+            )}
+
+            {!editingPay && receiptMode === 'invoice' && (
               <div>
                 <label htmlFor="p-inv" className={labelCls}>
                   Invoice *
@@ -394,7 +568,47 @@ export const PaymentsView: React.FC<{
               </div>
             )}
 
-            {activeTargetInv && !editingPay && (
+            {!editingPay && receiptMode === 'standalone' && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2">
+                  <label htmlFor="p-cli" className={labelCls}>
+                    Received From Client *
+                  </label>
+                  <select
+                    id="p-cli"
+                    required
+                    value={selectedClientId}
+                    onChange={(e) => setSelectedClientId(e.target.value)}
+                    className={inputCls}
+                  >
+                    {clients.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.company ? `${c.company} (${c.name})` : c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="p-cur" className={labelCls}>
+                    Currency
+                  </label>
+                  <select
+                    id="p-cur"
+                    value={standaloneCurrency}
+                    onChange={(e) => setStandaloneCurrency(e.target.value as CurrencyCode)}
+                    className={inputCls}
+                  >
+                    {CURRENCY_LIST.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.code}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            )}
+
+            {activeTargetInv && !editingPay && receiptMode === 'invoice' && (
               <p className="text-xs font-medium text-[#2B82C9] dark:text-[#60A5FA] font-inter-num">
                 Balance due:{' '}
                 <span className="font-semibold">
@@ -481,6 +695,18 @@ export const PaymentsView: React.FC<{
               />
             </div>
 
+            {!editingPay && (
+              <label className="inline-flex items-center gap-2 text-xs text-[#475569] dark:text-[#CBD5E1] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={openReceiptAfterSave}
+                  onChange={(e) => setOpenReceiptAfterSave(e.target.checked)}
+                  className="rounded accent-[#2B82C9]"
+                />
+                Open payment receipt preview after saving
+              </label>
+            )}
+
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
@@ -496,13 +722,36 @@ export const PaymentsView: React.FC<{
                 className="px-4 py-2 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center gap-1.5 disabled:opacity-60"
               >
                 {busy && <InlineSpinner />}
-                {busy ? 'Saving...' : editingPay ? 'Save Changes' : 'Confirm Payment'}
+                {busy
+                  ? 'Saving...'
+                  : editingPay
+                    ? 'Save Changes'
+                    : receiptMode === 'standalone'
+                      ? 'Issue Receipt'
+                      : 'Confirm Payment'}
               </button>
             </div>
             </form>
           </div>
         </ModalPortal>
       )}
+
+      <PaymentReceiptModal
+        payment={receiptPayment}
+        businessProfile={businessProfile}
+        invoice={
+          receiptPayment?.invoiceId
+            ? invoices.find((i) => i.id === receiptPayment.invoiceId)
+            : undefined
+        }
+        client={
+          receiptPayment
+            ? clients.find((c) => c.id === receiptPayment.clientId)
+            : undefined
+        }
+        colorTheme={settings.defaultColorTheme}
+        onClose={() => setReceiptPayment(null)}
+      />
     </div>
   );
 };

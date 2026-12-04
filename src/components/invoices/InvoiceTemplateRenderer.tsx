@@ -1,6 +1,6 @@
 import React from 'react';
 import { formatMoney } from '../../lib/currencies';
-import { calculateLineItem, getEffectiveInvoiceStatus, isInvoiceTaxEnabled } from '../../lib/finance';
+import { calculateLineItem, getEffectiveInvoiceStatus, isInvoiceTaxEnabled, isQuoteDocument } from '../../lib/finance';
 import {
   getContrastTextHex,
   mixWithWhite,
@@ -59,6 +59,7 @@ export const InvoiceTemplateRenderer: React.FC<Props> = ({ invoice, itemsOverrid
   const cli = invoice.clientSnapshot;
   const currency = invoice.currency;
   const status = getEffectiveInvoiceStatus(invoice);
+  const isQuote = isQuoteDocument(invoice);
   const tpl = invoice.templateId;
   const taxEnabled = isInvoiceTaxEnabled(invoice);
   const taxLabel = invoice.taxLabel?.trim() || 'Tax';
@@ -121,7 +122,7 @@ export const InvoiceTemplateRenderer: React.FC<Props> = ({ invoice, itemsOverrid
           className="mt-2 px-3.5 py-2.5 flex items-center justify-between"
           style={{ backgroundColor: theme.totalHighlight, color: totalHighlightText }}
         >
-          <span className="text-[11px] font-bold tracking-wider">GRAND TOTAL</span>
+          <span className="text-[11px] font-bold tracking-wider">{isQuote ? 'QUOTED TOTAL' : 'GRAND TOTAL'}</span>
           <span className="font-inter-num text-sm font-bold" style={{ color: totalHighlightAmountColor }}>
             {formatMoney(invoice.grandTotal, currency)}
           </span>
@@ -131,7 +132,7 @@ export const InvoiceTemplateRenderer: React.FC<Props> = ({ invoice, itemsOverrid
           className="mt-2 rounded-md px-3.5 py-2.5 flex items-center justify-between"
           style={{ backgroundColor: theme.totalHighlight, color: totalHighlightText }}
         >
-          <span className="text-[11px] font-bold tracking-wider">TOTAL DUE</span>
+          <span className="text-[11px] font-bold tracking-wider">{isQuote ? 'ESTIMATED TOTAL' : 'TOTAL DUE'}</span>
           <span className="font-inter-num text-sm font-bold">{formatMoney(invoice.grandTotal, currency)}</span>
         </div>
       ) : variant === 'agency' ? (
@@ -143,7 +144,7 @@ export const InvoiceTemplateRenderer: React.FC<Props> = ({ invoice, itemsOverrid
             color: getContrastTextHex(theme.lightBg),
           }}
         >
-          <span>Grand Total</span>
+          <span>{isQuote ? 'Quoted Total' : 'Grand Total'}</span>
           <span className="font-inter-num">{formatMoney(invoice.grandTotal, currency)}</span>
         </div>
       ) : (
@@ -151,29 +152,31 @@ export const InvoiceTemplateRenderer: React.FC<Props> = ({ invoice, itemsOverrid
           className="pt-2 border-t flex justify-between font-bold text-slate-900 text-sm"
           style={{ borderColor: theme.primary }}
         >
-          <span>Grand Total</span>
+          <span>{isQuote ? 'Quoted Total' : 'Grand Total'}</span>
           <span className="font-inter-num">{formatMoney(invoice.grandTotal, currency)}</span>
         </div>
       )}
 
-      {invoice.amountPaid > 0 && (
+      {!isQuote && invoice.amountPaid > 0 && (
         <div className="flex justify-between pt-1 text-emerald-700">
           <span>Amount Paid</span>
           <span className="font-inter-num">-{formatMoney(invoice.amountPaid, currency)}</span>
         </div>
       )}
-      <div
-        className="flex justify-between pt-1 border-t font-bold text-slate-900 text-[13px]"
-        style={{ borderColor: theme.border }}
-      >
-        <span>Balance Due</span>
-        <span className="font-inter-num">{formatMoney(invoice.outstandingBalance, currency)}</span>
-      </div>
+      {!isQuote && (
+        <div
+          className="flex justify-between pt-1 border-t font-bold text-slate-900 text-[13px]"
+          style={{ borderColor: theme.border }}
+        >
+          <span>Balance Due</span>
+          <span className="font-inter-num">{formatMoney(invoice.outstandingBalance, currency)}</span>
+        </div>
+      )}
     </div>
   );
 
   const renderUpiSection = () => {
-    if (upiResolution.state === 'hidden') return null;
+    if (isQuote || upiResolution.state === 'hidden') return null;
 
     if (upiResolution.state === 'paid') {
       return (
@@ -410,7 +413,7 @@ export const InvoiceTemplateRenderer: React.FC<Props> = ({ invoice, itemsOverrid
             </div>
             <div className="text-right">
               <div className="text-3xl font-extrabold tracking-tight" style={{ color: headerContrastText }}>
-                INVOICE
+                {isQuote ? 'QUOTE' : 'INVOICE'}
               </div>
               <div className="font-inter-num text-sm font-semibold mt-1" style={{ color: headerAccentText }}>
                 {invoice.invoiceNumber}
@@ -426,7 +429,7 @@ export const InvoiceTemplateRenderer: React.FC<Props> = ({ invoice, itemsOverrid
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
             <div>
               <p className="text-[10px] font-bold tracking-wider mb-1.5" style={{ color: theme.secondary }}>
-                BILLED TO
+                {isQuote ? 'PREPARED FOR' : 'BILLED TO'}
               </p>
               <p className="text-sm font-bold text-slate-900">{cli.company || cli.name}</p>
               {cli.company && cli.name && <p className="text-xs text-slate-600">Attn: {cli.name}</p>}
@@ -442,7 +445,7 @@ export const InvoiceTemplateRenderer: React.FC<Props> = ({ invoice, itemsOverrid
                 <span className="font-inter-num font-semibold text-slate-900 w-24 text-right">{invoice.issueDate}</span>
               </div>
               <div className="flex sm:justify-end gap-4">
-                <span className="text-slate-500">Due Date</span>
+                <span className="text-slate-500">{isQuote ? 'Valid Until' : 'Due Date'}</span>
                 <span className="font-inter-num font-semibold text-slate-900 w-24 text-right">{invoice.dueDate}</span>
               </div>
               <div className="flex sm:justify-end gap-4">
@@ -484,7 +487,7 @@ export const InvoiceTemplateRenderer: React.FC<Props> = ({ invoice, itemsOverrid
               className="text-4xl font-semibold tracking-tight"
               style={{ fontFamily: 'var(--font-editorial)', color: theme.primary }}
             >
-              Invoice
+              {isQuote ? 'Quote' : 'Invoice'}
             </h2>
             <p className="font-inter-num text-xs text-slate-500 mt-1.5 tracking-widest">
               NO. {invoice.invoiceNumber} · {status.toUpperCase()}
@@ -504,7 +507,7 @@ export const InvoiceTemplateRenderer: React.FC<Props> = ({ invoice, itemsOverrid
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 py-7">
           <div>
             <p className="text-[10px] tracking-[0.18em] mb-2" style={{ color: theme.secondary }}>
-              BILLED TO
+              {isQuote ? 'PREPARED FOR' : 'BILLED TO'}
             </p>
             <p className="text-lg font-semibold text-slate-900">
               {cli.company || cli.name}
@@ -516,7 +519,7 @@ export const InvoiceTemplateRenderer: React.FC<Props> = ({ invoice, itemsOverrid
           <div className="grid grid-cols-2 gap-y-2 gap-x-4 text-xs self-start sm:max-w-[260px] sm:ml-auto">
             <span className="text-slate-400">Issued</span>
             <span className="font-inter-num text-right text-slate-800">{invoice.issueDate}</span>
-            <span className="text-slate-400">Due</span>
+            <span className="text-slate-400">{isQuote ? 'Valid until' : 'Due'}</span>
             <span className="font-inter-num text-right text-slate-800">{invoice.dueDate}</span>
             <span className="text-slate-400">Terms</span>
             <span className="text-right text-slate-800">{invoice.paymentTerms || 'Net 15'}</span>
@@ -561,7 +564,7 @@ export const InvoiceTemplateRenderer: React.FC<Props> = ({ invoice, itemsOverrid
               style={{ backgroundColor: theme.lightBg, borderColor: theme.border }}
             >
               <p className="text-[10px] font-bold tracking-wider" style={{ color: theme.primary }}>
-                INVOICE
+                {isQuote ? 'QUOTE' : 'INVOICE'}
               </p>
               <p className="font-inter-num text-base font-bold text-slate-900">{invoice.invoiceNumber}</p>
             </div>
@@ -573,7 +576,7 @@ export const InvoiceTemplateRenderer: React.FC<Props> = ({ invoice, itemsOverrid
               style={{ backgroundColor: theme.surface, borderColor: theme.border }}
             >
               <p className="text-[10px] font-bold tracking-wider mb-1.5" style={{ color: theme.secondary }}>
-                BILLED TO
+                {isQuote ? 'PREPARED FOR' : 'BILLED TO'}
               </p>
               <p className="text-sm font-bold text-slate-900">{cli.company || cli.name}</p>
               {cli.company && cli.name && <p className="text-xs text-slate-600">Attn: {cli.name}</p>}
@@ -589,7 +592,7 @@ export const InvoiceTemplateRenderer: React.FC<Props> = ({ invoice, itemsOverrid
             >
               <span className="text-slate-500">Issue Date</span>
               <span className="font-inter-num text-right font-medium text-slate-900">{invoice.issueDate}</span>
-              <span className="text-slate-500">Due Date</span>
+              <span className="text-slate-500">{isQuote ? 'Valid Until' : 'Due Date'}</span>
               <span className="font-inter-num text-right font-medium text-slate-900">{invoice.dueDate}</span>
               <span className="text-slate-500">Payment Terms</span>
               <span className="text-right font-medium text-slate-900">{invoice.paymentTerms || 'Net 15'}</span>
@@ -633,7 +636,7 @@ export const InvoiceTemplateRenderer: React.FC<Props> = ({ invoice, itemsOverrid
           </div>
           <div className="text-right">
             <span className="text-2xl font-black tracking-tight" style={{ color: theme.primary }}>
-              INVOICE
+              {isQuote ? 'QUOTE' : 'INVOICE'}
             </span>
             <p className="font-inter-num text-sm font-bold text-slate-900 mt-0.5">#{invoice.invoiceNumber}</p>
             <p className="text-[11px] font-medium text-slate-500 mt-0.5">{status}</p>
@@ -643,7 +646,7 @@ export const InvoiceTemplateRenderer: React.FC<Props> = ({ invoice, itemsOverrid
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
           <div>
             <p className="text-[10px] font-bold tracking-wider mb-1" style={{ color: theme.primary }}>
-              CLIENT
+              {isQuote ? 'PREPARED FOR' : 'CLIENT'}
             </p>
             <p className="text-sm font-bold text-slate-900">{cli.company || cli.name}</p>
             {cli.company && cli.name && <p className="text-xs text-slate-600">{cli.name}</p>}
@@ -661,7 +664,7 @@ export const InvoiceTemplateRenderer: React.FC<Props> = ({ invoice, itemsOverrid
               <span className="font-inter-num font-medium text-slate-900">{invoice.issueDate}</span>
             </p>
             <p>
-              <span className="text-slate-500">Due: </span>
+              <span className="text-slate-500">{isQuote ? 'Valid until: ' : 'Due: '}</span>
               <span className="font-inter-num font-medium text-slate-900">{invoice.dueDate}</span>
             </p>
             {invoice.referenceNumber && (

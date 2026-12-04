@@ -22,7 +22,9 @@ import {
   calculateInvoiceTotals,
   calculateLineItem,
   computeNextInvoiceNumber,
+  computeNextQuoteNumber,
   isInvoiceTaxEnabled,
+  isQuoteDocument,
 } from '../../lib/finance';
 import {
   INVOICE_THEME_PRESETS,
@@ -43,6 +45,7 @@ import type {
   Client,
   CurrencyCode,
   DiscountType,
+  DocumentType,
   Invoice,
   InvoiceColorTheme,
   InvoiceCustomField,
@@ -56,6 +59,7 @@ import type {
 interface Props {
   open: boolean;
   editingInvoice?: Invoice | null;
+  initialDocumentType?: DocumentType;
   prefillClientId?: string;
   onClose: () => void;
   onSaved?: (inv: Invoice) => void;
@@ -64,6 +68,7 @@ interface Props {
 export const InvoiceEditorModal: React.FC<Props> = ({
   open,
   editingInvoice,
+  initialDocumentType = 'invoice',
   prefillClientId,
   onClose,
   onSaved,
@@ -87,10 +92,19 @@ export const InvoiceEditorModal: React.FC<Props> = ({
     return clients.find((c) => c.id === cid);
   }, [editingInvoice, prefillClientId, clients]);
 
+  const [documentType, setDocumentType] = useState<DocumentType>(() =>
+    editingInvoice ? (isQuoteDocument(editingInvoice) ? 'quote' : 'invoice') : initialDocumentType
+  );
+  const isQuote = documentType === 'quote';
+  const [numberTouched, setNumberTouched] = useState(Boolean(editingInvoice));
+
+  const getDefaultNumber = (docType: DocumentType) =>
+    docType === 'quote'
+      ? computeNextQuoteNumber(settings.quotePrefix || 'QT', settings.nextQuoteNumber ?? 1001)
+      : computeNextInvoiceNumber(settings.invoicePrefix, settings.nextInvoiceNumber);
+
   const [invoiceNumber, setInvoiceNumber] = useState(
-    () =>
-      editingInvoice?.invoiceNumber ||
-      computeNextInvoiceNumber(settings.invoicePrefix, settings.nextInvoiceNumber)
+    () => editingInvoice?.invoiceNumber || getDefaultNumber(documentType)
   );
   const [templateId, setTemplateId] = useState<InvoiceTemplateId>(
     editingInvoice?.templateId || settings.defaultTemplate
@@ -269,7 +283,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
         discountValue: Number(discountValue) || 0,
         invoiceTaxRate: effectiveTaxRate,
         additionalCharges: Number(additionalCharges) || 0,
-        amountPaid: editingInvoice?.amountPaid ?? 0,
+        amountPaid: isQuote ? 0 : (editingInvoice?.amountPaid ?? 0),
       }),
     [
       items,
@@ -281,6 +295,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
       effectiveTaxRate,
       additionalCharges,
       editingInvoice,
+      isQuote,
     ]
   );
 
@@ -324,7 +339,8 @@ export const InvoiceEditorModal: React.FC<Props> = ({
       id: editingInvoice?.id || 'preview',
       ownerId: 'preview',
       clientId: clientId || 'preview_client',
-      invoiceNumber: invoiceNumber || 'INV-0001',
+      documentType,
+      invoiceNumber: invoiceNumber || (isQuote ? 'QT-1001' : 'INV-0001'),
       templateId,
       accentColor: colorTheme.primary,
       colorTheme,
@@ -345,14 +361,14 @@ export const InvoiceEditorModal: React.FC<Props> = ({
       totalDiscounts: liveTotals.totalDiscounts,
       totalTaxes: liveTotals.totalTaxes,
       grandTotal: liveTotals.grandTotal,
-      amountPaid: liveTotals.amountPaid,
-      outstandingBalance: liveTotals.outstandingBalance,
+      amountPaid: isQuote ? 0 : liveTotals.amountPaid,
+      outstandingBalance: isQuote ? liveTotals.grandTotal : liveTotals.outstandingBalance,
       paymentInstructions,
       notes,
       terms,
       signatureName,
       customFields: customFields.filter((cf) => cf.label.trim() || cf.value.trim()),
-      upiSnapshot: resolvedUpiSnapshot,
+      upiSnapshot: isQuote ? undefined : resolvedUpiSnapshot,
       businessSnapshot: {
         businessName: bizName || businessProfile.businessName,
         logoDataUrl:
@@ -396,6 +412,8 @@ export const InvoiceEditorModal: React.FC<Props> = ({
   }, [
     editingInvoice,
     clientId,
+    documentType,
+    isQuote,
     invoiceNumber,
     templateId,
     colorTheme,
@@ -605,6 +623,13 @@ export const InvoiceEditorModal: React.FC<Props> = ({
     }
   };
 
+  const handleDocumentTypeSwitch = (nextType: DocumentType) => {
+    setDocumentType(nextType);
+    if (!editingInvoice && !numberTouched) {
+      setInvoiceNumber(getDefaultNumber(nextType));
+    }
+  };
+
   const handlePersist = async (targetStatus: InvoiceStatus) => {
     setError('');
     if (!clientId) {
@@ -612,7 +637,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
       return;
     }
     if (!invoiceNumber.trim()) {
-      setError('Invoice number is required.');
+      setError(isQuote ? 'Quote number is required.' : 'Invoice number is required.');
       return;
     }
     if (items.some((it) => !it.description.trim())) {
@@ -625,6 +650,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
         {
           ...previewInvoice,
           id: editingInvoice?.id,
+          documentType,
           status: targetStatus,
         },
         previewInvoice.items ?? []
@@ -632,7 +658,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
       onSaved?.(saved);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save invoice.');
+      setError(err instanceof Error ? err.message : `Failed to save ${isQuote ? 'quote' : 'invoice'}.`);
     } finally {
       setSaving(false);
     }
@@ -649,14 +675,14 @@ export const InvoiceEditorModal: React.FC<Props> = ({
         className="fixed inset-0 z-50 bg-[#F8FAFC] dark:bg-[#0A0F16] text-[#111827] dark:text-[#F3F6FA] flex flex-col overflow-hidden"
         role="dialog"
         aria-modal="true"
-        aria-label="Invoice Editor"
+        aria-label={isQuote ? 'Quote Editor' : 'Invoice Editor'}
       >
       {/* Top Bar */}
       <div className="no-print px-5 sm:px-6 py-3.5 bg-white dark:bg-[#111923] border-b border-[#E5EAF0] dark:border-[#1F2A37] flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-3">
           <button
             type="button"
-            aria-label="Close invoice editor"
+            aria-label="Close document editor"
             onClick={onClose}
             className="p-1.5 rounded-lg text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] transition-colors"
           >
@@ -664,12 +690,47 @@ export const InvoiceEditorModal: React.FC<Props> = ({
           </button>
           <div>
             <h2 className="text-base font-bold tracking-tight text-[#111827] dark:text-[#F3F6FA]">
-              {editingInvoice ? `Edit ${editingInvoice.invoiceNumber}` : 'New invoice'}
+              {editingInvoice
+                ? `Edit ${editingInvoice.invoiceNumber}`
+                : isQuote
+                  ? 'New quote'
+                  : 'New invoice'}
             </h2>
             <p className="text-xs text-[#64748B] dark:text-[#94A3B8] font-inter-num">
-              {invoiceNumber || 'INV-0001'} · {status}
+              {invoiceNumber || (isQuote ? 'QT-1001' : 'INV-0001')} · {status}
             </p>
           </div>
+
+          {!editingInvoice && (
+            <div
+              className="hidden sm:inline-flex items-center p-0.5 rounded-lg bg-[#F1F5F9] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37] ml-2"
+              role="group"
+              aria-label="Document type"
+            >
+              <button
+                type="button"
+                onClick={() => handleDocumentTypeSwitch('invoice')}
+                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
+                  !isQuote
+                    ? 'bg-white dark:bg-[#16202C] text-[#111827] dark:text-[#F3F6FA] shadow-2xs'
+                    : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA]'
+                }`}
+              >
+                Invoice
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDocumentTypeSwitch('quote')}
+                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
+                  isQuote
+                    ? 'bg-white dark:bg-[#16202C] text-[#111827] dark:text-[#F3F6FA] shadow-2xs'
+                    : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA]'
+                }`}
+              >
+                Quote
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -708,7 +769,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
             className="px-4 py-1.5 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center gap-1.5 disabled:opacity-60 transition-colors"
           >
             {saving ? <InlineSpinner className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5" />}
-            {saving ? 'Saving...' : editingInvoice ? 'Save changes' : 'Send'}
+            {saving ? 'Saving...' : editingInvoice ? 'Save changes' : isQuote ? 'Send quote' : 'Send'}
           </button>
         </div>
       </div>
@@ -729,7 +790,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <label htmlFor="inv-client" className="text-xs font-medium text-[#64748B] dark:text-[#94A3B8]">
-                    Bill to *
+                    {isQuote ? 'Prepared for *' : 'Bill to *'}
                   </label>
                   <button
                     type="button"
@@ -844,7 +905,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
               </div>
               <div>
                 <label htmlFor="inv-due" className={labelCls}>
-                  Due date
+                  {isQuote ? 'Valid until' : 'Due date'}
                 </label>
                 <input
                   id="inv-due"
@@ -857,12 +918,15 @@ export const InvoiceEditorModal: React.FC<Props> = ({
 
               <div className="sm:col-span-2">
                 <label htmlFor="inv-number" className={labelCls}>
-                  Invoice number *
+                  {isQuote ? 'Quote number *' : 'Invoice number *'}
                 </label>
                 <input
                   id="inv-number"
                   value={invoiceNumber}
-                  onChange={(e) => setInvoiceNumber(e.target.value)}
+                  onChange={(e) => {
+                    setNumberTouched(true);
+                    setInvoiceNumber(e.target.value);
+                  }}
                   className={`${inputCls} font-inter-num`}
                 />
               </div>
@@ -1218,43 +1282,45 @@ export const InvoiceEditorModal: React.FC<Props> = ({
             </div>
           </div>
 
-          {/* UPI QR Card matching Page 9 */}
-          <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-4 sm:p-5 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold text-[#111827] dark:text-[#F3F6FA]">UPI QR</h3>
-              <span className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
-                {includeUpiQr && hasUpiConfigured ? 'Active on sheet' : 'Optional'}
-              </span>
-            </div>
+          {/* UPI QR Card (Invoices only) */}
+          {!isQuote && (
+            <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-4 sm:p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-[#111827] dark:text-[#F3F6FA]">UPI QR</h3>
+                <span className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
+                  {includeUpiQr && hasUpiConfigured ? 'Active on sheet' : 'Optional'}
+                </span>
+              </div>
 
-            <label
-              className={`block w-full rounded-xl border border-dashed p-4 text-center transition-colors ${
-                hasUpiConfigured ? 'cursor-pointer' : 'cursor-not-allowed opacity-70'
-              } ${
-                includeUpiQr && hasUpiConfigured
-                  ? 'border-[#2B82C9] dark:border-[#60A5FA] bg-[#E5F1FA]/60 dark:bg-[#17304A]/60'
-                  : 'border-[#7FB6E3] dark:border-[#244E74] bg-[#F3F8FD] dark:bg-[#0D1926] hover:bg-[#EAF3FB] dark:hover:bg-[#112131]'
-              }`}
-            >
-              <input
-                type="checkbox"
-                aria-label="Include UPI payment QR code"
-                disabled={!hasUpiConfigured}
-                checked={includeUpiQr}
-                onChange={(e) => setIncludeUpiQr(e.target.checked)}
-                className="sr-only"
-              />
-              <span className="block text-xs font-medium text-[#1E6BA8] dark:text-[#7CC4F8]">
-                {hasUpiConfigured
-                  ? includeUpiQr
-                    ? `UPI QR included · ${resolvedUpiSnapshot?.upiId || settings.upiId} (${
-                        resolvedUpiSnapshot?.qrMode === 'static' ? 'Static QR' : 'bottom-right balance QR'
-                      }) — Click to disable`
-                    : `Include UPI QR · bottom-right (${resolvedUpiSnapshot?.upiId || settings.upiId})`
-                  : 'Configure UPI ID or static QR in Settings → UPI QR code'}
-              </span>
-            </label>
-          </div>
+              <label
+                className={`block w-full rounded-xl border border-dashed p-4 text-center transition-colors ${
+                  hasUpiConfigured ? 'cursor-pointer' : 'cursor-not-allowed opacity-70'
+                } ${
+                  includeUpiQr && hasUpiConfigured
+                    ? 'border-[#2B82C9] dark:border-[#60A5FA] bg-[#E5F1FA]/60 dark:bg-[#17304A]/60'
+                    : 'border-[#7FB6E3] dark:border-[#244E74] bg-[#F3F8FD] dark:bg-[#0D1926] hover:bg-[#EAF3FB] dark:hover:bg-[#112131]'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  aria-label="Include UPI payment QR code"
+                  disabled={!hasUpiConfigured}
+                  checked={includeUpiQr}
+                  onChange={(e) => setIncludeUpiQr(e.target.checked)}
+                  className="sr-only"
+                />
+                <span className="block text-xs font-medium text-[#1E6BA8] dark:text-[#7CC4F8]">
+                  {hasUpiConfigured
+                    ? includeUpiQr
+                      ? `UPI QR included · ${resolvedUpiSnapshot?.upiId || settings.upiId} (${
+                          resolvedUpiSnapshot?.qrMode === 'static' ? 'Static QR' : 'bottom-right balance QR'
+                        }) — Click to disable`
+                      : `Include UPI QR · bottom-right (${resolvedUpiSnapshot?.upiId || settings.upiId})`
+                    : 'Configure UPI ID or static QR in Settings → UPI QR code'}
+                </span>
+              </label>
+            </div>
+          )}
 
           {/* Template & Multi-Token Color Theme */}
           <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-4 sm:p-5 space-y-4">

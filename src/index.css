@@ -79,6 +79,20 @@ html.dark {
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+
+  .brand-logo-mark {
+    display: inline-block;
+    flex-shrink: 0;
+    background-color: var(--accent-primary);
+    -webkit-mask-image: url('/assets/aistudio/paper-note_a248144a.png');
+    mask-image: url('/assets/aistudio/paper-note_a248144a.png');
+    -webkit-mask-repeat: no-repeat;
+    mask-repeat: no-repeat;
+    -webkit-mask-position: center;
+    mask-position: center;
+    -webkit-mask-size: contain;
+    mask-size: contain;
+  }
 }
 
 @keyframes viewEnter {
@@ -251,6 +265,10 @@ html.dark .ig-landing {
   gap: 8px;
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+.ig-landing .brand-logo-mark {
+  background-color: var(--ig-pri);
 }
 
 .ig-landing .ig-nl {

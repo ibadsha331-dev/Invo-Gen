@@ -12,13 +12,19 @@ import {
   RotateCcw,
   Search,
   Trash2,
+  Upload,
   Users,
 } from 'lucide-react';
 import { useAppData } from '../../context/AppDataContext';
 import { computeClientFinancialSummary } from '../../lib/analytics';
 import { formatMoney } from '../../lib/currencies';
 import { buildCsv, downloadCsv } from '../../lib/csv';
-import { getEffectiveInvoiceStatus } from '../../lib/finance';
+import {
+  getEffectiveInvoiceStatus,
+  getPaymentReceiptNumber,
+  isQuoteDocument,
+} from '../../lib/finance';
+import { CsvImportModal } from '../modals/CsvImportModal';
 import { InlineSpinner } from '../ui/MotionPrimitives';
 import { ConfirmDialog, EmptyState, ModalPortal, StatusBadge } from '../ui/SharedUi';
 import type { Client } from '../../types/models';
@@ -55,6 +61,7 @@ export const ClientsView: React.FC<{
   const [showArchived, setShowArchived] = useState(false);
   const [sortBy, setSortBy] = useState<'name' | 'billed' | 'outstanding'>('name');
   const [modalOpen, setModalOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [editingClient, setEditingClient] = useState<Client | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
@@ -318,10 +325,10 @@ export const ClientsView: React.FC<{
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div className={`${cardCls} p-5 space-y-3`}>
             <h3 className="text-sm font-semibold text-[#111827] dark:text-[#F3F6FA]">
-              Invoices ({clientInvoices.length})
+              Invoices &amp; Quotes ({clientInvoices.length})
             </h3>
             {clientInvoices.length === 0 ? (
-              <p className="text-xs text-[#475569] dark:text-[#CBD5E1]">No invoices yet.</p>
+              <p className="text-xs text-[#475569] dark:text-[#CBD5E1]">No invoices or quotes yet.</p>
             ) : (
               <div className="divide-y divide-[#E5EAF0] dark:divide-[#1F2A37]">
                 {clientInvoices.map((inv) => (
@@ -332,9 +339,16 @@ export const ClientsView: React.FC<{
                     className="w-full py-2.5 flex items-center justify-between text-left hover:opacity-80"
                   >
                     <div>
-                      <p className="text-xs font-inter-num font-semibold">{inv.invoiceNumber}</p>
+                      <p className="text-xs font-inter-num font-semibold">
+                        {inv.invoiceNumber}
+                        {isQuoteDocument(inv) && (
+                          <span className="ml-1.5 text-[10px] font-sans font-medium text-[#2B82C9] dark:text-[#6FB7EE]">
+                            · Quote
+                          </span>
+                        )}
+                      </p>
                       <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
-                        Due {inv.dueDate}
+                        {isQuoteDocument(inv) ? 'Valid until' : 'Due'} {inv.dueDate}
                       </p>
                     </div>
                     <div className="text-right space-y-1">
@@ -360,7 +374,11 @@ export const ClientsView: React.FC<{
                 {clientPayments.map((pay) => (
                   <div key={pay.id} className="py-2.5 flex items-center justify-between gap-2">
                     <div>
-                      <p className="text-xs font-medium">Payment · {pay.invoiceNumber}</p>
+                      <p className="text-xs font-medium">
+                        {pay.invoiceNumber
+                          ? `Payment · ${pay.invoiceNumber}`
+                          : `Receipt · ${getPaymentReceiptNumber(pay)}`}
+                      </p>
                       <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
                         {pay.paymentDate} · {pay.method}
                       </p>
@@ -392,6 +410,13 @@ export const ClientsView: React.FC<{
         </div>
 
         <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setImportOpen(true)}
+            className="px-3.5 py-2 text-[13px] font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F2F5F8] dark:hover:bg-[#16202C] inline-flex items-center gap-1.5 transition-colors"
+          >
+            <Upload className="w-3.5 h-3.5" /> Import CSV
+          </button>
           <button
             type="button"
             onClick={handleExportCsv}
@@ -698,6 +723,12 @@ export const ClientsView: React.FC<{
           }
           setConfirmDeleteId(null);
         }}
+      />
+
+      <CsvImportModal
+        open={importOpen}
+        mode="clients"
+        onClose={() => setImportOpen(false)}
       />
     </div>
   );
