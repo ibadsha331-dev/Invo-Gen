@@ -152,12 +152,12 @@ export const ReportsView: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto">
           <select
             aria-label="Report period"
             value={preset}
             onChange={(e) => setPreset(e.target.value as DatePreset)}
-            className="px-3 py-1.5 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923] text-[#111827] dark:text-[#F3F6FA] focus:outline-none focus:border-[#2B82C9] dark:focus:border-[#3B96DF]"
+            className="col-span-2 sm:col-span-1 px-3 py-2 sm:py-1.5 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923] text-[#111827] dark:text-[#F3F6FA] focus:outline-none focus:border-[#2B82C9] dark:focus:border-[#3B96DF]"
           >
             <option value="all">All Time</option>
             <option value="this_week">This Week</option>
@@ -169,13 +169,13 @@ export const ReportsView: React.FC = () => {
           </select>
 
           {availableCurrencies.length > 1 && (
-            <div className="inline-flex items-center p-0.5 rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37]">
+            <div className="col-span-2 sm:col-span-1 inline-flex items-center p-0.5 rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] overflow-x-auto">
               {availableCurrencies.map((code) => (
                 <button
                   key={code}
                   type="button"
                   onClick={() => setSelectedCurrency(code)}
-                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
+                  className={`flex-1 sm:flex-initial px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
                     selectedCurrency === code
                       ? 'bg-[#2B82C9] text-white'
                       : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA]'
@@ -190,7 +190,7 @@ export const ReportsView: React.FC = () => {
           <button
             type="button"
             onClick={handleExportCsv}
-            className="px-3 py-1.5 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-1.5"
+            className="justify-center min-h-[36px] sm:min-h-0 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-1.5 whitespace-nowrap"
           >
             <FileSpreadsheet className="w-3.5 h-3.5" /> Export CSV
           </button>
@@ -198,7 +198,7 @@ export const ReportsView: React.FC = () => {
             type="button"
             disabled={pdfBusy}
             onClick={() => void handleExportPdf()}
-            className="px-3.5 py-1.5 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center gap-1.5 disabled:opacity-60 shadow-xs"
+            className="justify-center min-h-[36px] sm:min-h-0 px-3.5 py-1.5 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center gap-1.5 disabled:opacity-60 shadow-xs whitespace-nowrap"
           >
             {pdfBusy ? <InlineSpinner className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5" />}
             {pdfBusy ? 'Generating...' : 'Export PDF'}
@@ -207,33 +207,33 @@ export const ReportsView: React.FC = () => {
       </div>
 
       {preset === 'custom' && (
-        <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl px-4 py-3 flex flex-wrap items-center gap-3 text-xs">
-          <span className="text-[#64748B] dark:text-[#94A3B8] font-medium">Custom range:</span>
+        <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl px-4 py-3 grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2.5 sm:gap-3 text-xs">
+          <span className="col-span-2 text-[#64748B] dark:text-[#94A3B8] font-medium">Custom range:</span>
           <input
             type="date"
             aria-label="Report start date"
             value={customStart}
             onChange={(e) => setCustomStart(e.target.value)}
-            className="px-2.5 py-1 text-xs rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37]"
+            className="w-full sm:w-auto px-2.5 py-1.5 sm:py-1 text-xs rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37]"
           />
-          <span className="text-[#64748B]">to</span>
+          <span className="hidden sm:inline text-[#64748B]">to</span>
           <input
             type="date"
             aria-label="Report end date"
             value={customEnd}
             onChange={(e) => setCustomEnd(e.target.value)}
-            className="px-2.5 py-1 text-xs rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37]"
+            className="w-full sm:w-auto px-2.5 py-1.5 sm:py-1 text-xs rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37]"
           />
         </div>
       )}
 
       {/* 3 KPI Summary Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-white dark:bg-[#111923] border border-[#BFDDF4] dark:border-[#244E74] rounded-xl px-5 py-4">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+        <div className="bg-white dark:bg-[#111923] border border-[#BFDDF4] dark:border-[#244E74] rounded-xl p-4 sm:px-5 sm:py-4 min-w-0">
           <p className="text-[12px] font-medium text-[#64748B] dark:text-[#94A3B8]">
             Invoiced ({selectedCurrency})
           </p>
-          <p className="mt-2 font-inter-num text-[26px] font-semibold tracking-tight text-[#111827] dark:text-[#F3F6FA] leading-none">
+          <p className="mt-2 font-inter-num text-[22px] sm:text-[26px] font-semibold tracking-tight text-[#111827] dark:text-[#F3F6FA] leading-none break-words">
             {formatMoney(metrics.primaryTotals.totalBilled, selectedCurrency)}
           </p>
           <p className="mt-2 text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8] font-inter-num">
@@ -241,11 +241,11 @@ export const ReportsView: React.FC = () => {
           </p>
         </div>
 
-        <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl px-5 py-4">
+        <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-4 sm:px-5 sm:py-4 min-w-0">
           <p className="text-[12px] font-medium text-[#64748B] dark:text-[#94A3B8]">
             Collected
           </p>
-          <p className="mt-2 font-inter-num text-[26px] font-semibold tracking-tight text-[#111827] dark:text-[#F3F6FA] leading-none">
+          <p className="mt-2 font-inter-num text-[22px] sm:text-[26px] font-semibold tracking-tight text-[#111827] dark:text-[#F3F6FA] leading-none break-words">
             {formatMoney(metrics.primaryTotals.totalReceived, selectedCurrency)}
           </p>
           <p className="mt-2 text-[11px] font-medium text-[#1D8A4E] dark:text-emerald-400 font-inter-num">
@@ -253,11 +253,11 @@ export const ReportsView: React.FC = () => {
           </p>
         </div>
 
-        <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl px-5 py-4">
+        <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-4 sm:px-5 sm:py-4 min-w-0">
           <p className="text-[12px] font-medium text-[#64748B] dark:text-[#94A3B8]">
             Outstanding
           </p>
-          <p className="mt-2 font-inter-num text-[26px] font-semibold tracking-tight text-[#111827] dark:text-[#F3F6FA] leading-none">
+          <p className="mt-2 font-inter-num text-[22px] sm:text-[26px] font-semibold tracking-tight text-[#111827] dark:text-[#F3F6FA] leading-none break-words">
             {formatMoney(metrics.primaryTotals.pendingAmount, selectedCurrency)}
           </p>
           <p className="mt-2 text-[11px] font-medium text-[#C56B19] dark:text-amber-400 font-inter-num">
@@ -310,44 +310,59 @@ export const ReportsView: React.FC = () => {
               No {selectedCurrency} activity in the selected period.
             </div>
           ) : (
-            <div className="relative h-56 flex items-end gap-4 pt-6 pb-8 px-2 border-b border-[#E5EAF0] dark:border-[#1F2A37]">
-              {timeSeries.map((pt, idx) => {
-                const billedH = Math.max(6, Math.round((pt.billed / maxChartVal) * 155));
-                const collectedH = Math.max(6, Math.round((pt.collected / maxChartVal) * 155));
-                return (
-                  <div
-                    key={pt.key}
-                    onMouseEnter={() => setHoveredIdx(idx)}
-                    onMouseLeave={() => setHoveredIdx(null)}
-                    className="flex-1 min-w-[40px] flex flex-col items-center justify-end h-full relative"
-                  >
-                    {hoveredIdx === idx && (
-                      <div className="absolute -top-2 z-10 bg-white dark:bg-[#16202C] text-[#111827] dark:text-[#F3F6FA] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-lg px-2.5 py-1.5 text-[11px] shadow-md whitespace-nowrap pointer-events-none">
-                        <p className="font-medium">{pt.label}</p>
-                        <p className="font-inter-num text-[#64748B] dark:text-[#94A3B8]">
-                          Billed: {formatMoney(pt.billed, selectedCurrency)}
-                        </p>
-                        <p className="font-inter-num text-[#2B82C9] dark:text-[#60A5FA]">
-                          Collected: {formatMoney(pt.collected, selectedCurrency)}
-                        </p>
+            <div className="overflow-x-auto pb-1 -mx-1 px-1">
+              <div
+                className={`relative h-56 flex items-end gap-3 sm:gap-4 pt-6 pb-8 px-2 border-b border-[#E5EAF0] dark:border-[#1F2A37] ${
+                  timeSeries.length > 5 ? 'min-w-[460px] sm:min-w-0' : ''
+                }`}
+              >
+                {timeSeries.map((pt, idx) => {
+                  const billedH = Math.max(6, Math.round((pt.billed / maxChartVal) * 155));
+                  const collectedH = Math.max(6, Math.round((pt.collected / maxChartVal) * 155));
+                  const tooltipAlign =
+                    idx === 0
+                      ? 'left-0'
+                      : idx === timeSeries.length - 1
+                        ? 'right-0'
+                        : 'left-1/2 -translate-x-1/2';
+                  return (
+                    <div
+                      key={pt.key}
+                      onMouseEnter={() => setHoveredIdx(idx)}
+                      onMouseLeave={() => setHoveredIdx(null)}
+                      onClick={() => setHoveredIdx((prev) => (prev === idx ? null : idx))}
+                      className="flex-1 min-w-[44px] flex flex-col items-center justify-end h-full relative cursor-pointer"
+                    >
+                      {hoveredIdx === idx && (
+                        <div
+                          className={`absolute -top-2 z-10 ${tooltipAlign} bg-white dark:bg-[#16202C] text-[#111827] dark:text-[#F3F6FA] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-lg px-2.5 py-1.5 text-[11px] shadow-md whitespace-nowrap pointer-events-none`}
+                        >
+                          <p className="font-medium">{pt.label}</p>
+                          <p className="font-inter-num text-[#64748B] dark:text-[#94A3B8]">
+                            Billed: {formatMoney(pt.billed, selectedCurrency)}
+                          </p>
+                          <p className="font-inter-num text-[#2B82C9] dark:text-[#60A5FA]">
+                            Collected: {formatMoney(pt.collected, selectedCurrency)}
+                          </p>
+                        </div>
+                      )}
+                      <div className="flex items-end gap-1.5">
+                        <div
+                          style={{ height: `${billedH}px` }}
+                          className="w-5 sm:w-6 rounded-t-md bg-[#BFE0F5] dark:bg-[#244E74] transition-all"
+                        />
+                        <div
+                          style={{ height: `${collectedH}px` }}
+                          className="w-5 sm:w-6 rounded-t-md bg-[#3B96DF] transition-all"
+                        />
                       </div>
-                    )}
-                    <div className="flex items-end gap-1.5">
-                      <div
-                        style={{ height: `${billedH}px` }}
-                        className="w-5 sm:w-6 rounded-t-md bg-[#BFE0F5] dark:bg-[#244E74] transition-all"
-                      />
-                      <div
-                        style={{ height: `${collectedH}px` }}
-                        className="w-5 sm:w-6 rounded-t-md bg-[#3B96DF] transition-all"
-                      />
+                      <span className="absolute -bottom-6 text-[11px] font-inter-num text-[#64748B] dark:text-[#94A3B8] whitespace-nowrap">
+                        {pt.label}
+                      </span>
                     </div>
-                    <span className="absolute -bottom-6 text-[11px] font-inter-num text-[#64748B] dark:text-[#94A3B8] whitespace-nowrap">
-                      {pt.label}
-                    </span>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>
@@ -402,7 +417,53 @@ export const ReportsView: React.FC = () => {
             Currencies are tracked separately without unverified conversion. Drafts and cancelled invoices are excluded.
           </p>
         </div>
-        <div className="overflow-x-auto">
+        {/* Mobile Currency Cards */}
+        <div className="md:hidden divide-y divide-[#E5EAF0] dark:divide-[#1F2A37]">
+          {metrics.currencyBreakdown.map((row) => (
+            <div key={row.currency} className="p-4 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="font-inter-num text-xs font-semibold text-[#2B82C9] dark:text-[#60A5FA]">
+                  {row.currency}
+                </span>
+                <span className="font-inter-num text-xs font-semibold text-[#111827] dark:text-[#F3F6FA]">
+                  Net {formatMoney(row.netCollected, row.currency)}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2 text-[11px]">
+                <div className="flex justify-between gap-2 p-2 rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C]">
+                  <span className="text-[#64748B] dark:text-[#94A3B8]">Billed</span>
+                  <span className="font-inter-num font-medium">{formatMoney(row.totalBilled, row.currency)}</span>
+                </div>
+                <div className="flex justify-between gap-2 p-2 rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C]">
+                  <span className="text-[#64748B] dark:text-[#94A3B8]">Received</span>
+                  <span className="font-inter-num font-medium text-[#1D8A4E] dark:text-emerald-400">
+                    {formatMoney(row.totalReceived, row.currency)}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2 p-2 rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C]">
+                  <span className="text-[#64748B] dark:text-[#94A3B8]">Refunds</span>
+                  <span className="font-inter-num font-medium text-[#C83A3A] dark:text-rose-400">
+                    {formatMoney(row.refundsTotal, row.currency)}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2 p-2 rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C]">
+                  <span className="text-[#64748B] dark:text-[#94A3B8]">Outstanding</span>
+                  <span className="font-inter-num font-medium text-[#C56B19] dark:text-amber-400">
+                    {formatMoney(row.pendingAmount, row.currency)}
+                  </span>
+                </div>
+                <div className="col-span-2 flex justify-between gap-2 p-2 rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C]">
+                  <span className="text-[#64748B] dark:text-[#94A3B8]">Overdue</span>
+                  <span className="font-inter-num font-semibold text-[#C83A3A] dark:text-rose-400">
+                    {formatMoney(row.overdueAmount, row.currency)}
+                  </span>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left border-collapse text-sm">
             <thead>
               <tr className="bg-[#F4F7FA] dark:bg-[#16202C] border-b border-[#E5EAF0] dark:border-[#1F2A37] text-[12px] font-medium text-[#64748B] dark:text-[#94A3B8]">
@@ -448,11 +509,11 @@ export const ReportsView: React.FC = () => {
 
       {/* Invoice & Collection Reports */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-5 space-y-4">
+        <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-4 sm:p-5 space-y-4">
           <h2 className="text-[15px] font-semibold text-[#111827] dark:text-[#F3F6FA]">
             Invoice status breakdown
           </h2>
-          <div className="grid grid-cols-2 gap-2.5 text-xs">
+          <div className="grid grid-cols-2 gap-2 sm:gap-2.5 text-xs">
             {[
               ['Total Invoices', metrics.totalInvoices],
               ['Paid', metrics.paidInvoices],
@@ -464,20 +525,24 @@ export const ReportsView: React.FC = () => {
             ].map(([label, val]) => (
               <div
                 key={String(label)}
-                className="flex items-center justify-between p-3 rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37]"
+                className="flex items-center justify-between gap-2 p-2.5 sm:p-3 rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37] min-w-0"
               >
-                <span className="text-[#64748B] dark:text-[#94A3B8]">{label}</span>
-                <span className="font-inter-num font-semibold text-sm text-[#111827] dark:text-[#F3F6FA]">{val}</span>
+                <span className="text-[11px] sm:text-xs text-[#64748B] dark:text-[#94A3B8] leading-tight">
+                  {label}
+                </span>
+                <span className="font-inter-num font-semibold text-sm text-[#111827] dark:text-[#F3F6FA] shrink-0">
+                  {val}
+                </span>
               </div>
             ))}
           </div>
         </div>
 
-        <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-5 space-y-4">
+        <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-4 sm:p-5 space-y-4">
           <h2 className="text-[15px] font-semibold text-[#111827] dark:text-[#F3F6FA]">
             Client & collection summary
           </h2>
-          <div className="grid grid-cols-2 gap-2.5 text-xs">
+          <div className="grid grid-cols-2 gap-2 sm:gap-2.5 text-xs">
             {[
               ['Total Clients', metrics.totalClients],
               ['Active Clients', clients.filter((c) => !c.archived).length],
@@ -488,10 +553,14 @@ export const ReportsView: React.FC = () => {
             ].map(([label, val]) => (
               <div
                 key={String(label)}
-                className="flex items-center justify-between p-3 rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37]"
+                className="flex items-center justify-between gap-2 p-2.5 sm:p-3 rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37] min-w-0"
               >
-                <span className="text-[#64748B] dark:text-[#94A3B8]">{label}</span>
-                <span className="font-inter-num font-semibold text-sm text-[#111827] dark:text-[#F3F6FA]">{val}</span>
+                <span className="text-[11px] sm:text-xs text-[#64748B] dark:text-[#94A3B8] leading-tight">
+                  {label}
+                </span>
+                <span className="font-inter-num font-semibold text-sm text-[#111827] dark:text-[#F3F6FA] shrink-0">
+                  {val}
+                </span>
               </div>
             ))}
           </div>

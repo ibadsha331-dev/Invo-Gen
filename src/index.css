@@ -370,6 +370,59 @@ html.dark .ig-landing {
   transform: translateY(-1px);
 }
 
+.ig-landing .ctl button.mobile-menu-btn {
+  display: none;
+}
+
+.ig-landing .mobile-drawer {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  right: 0;
+  background: color-mix(in srgb, var(--card) 96%, transparent);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 10px;
+  box-shadow: var(--sh);
+  display: grid;
+  gap: 4px;
+  z-index: 45;
+}
+
+.ig-landing .mobile-drawer a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 10px;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--mute);
+  transition: background-color 0.18s ease, color 0.18s ease;
+}
+
+.ig-landing .mobile-drawer a.act,
+.ig-landing .mobile-drawer a:hover {
+  background: var(--c2);
+  color: var(--ink);
+}
+
+.ig-landing .mobile-drawer-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.ig-landing .mobile-drawer-actions .btn {
+  min-height: 42px;
+  width: 100%;
+}
+
 /* Buttons */
 .ig-landing .btn {
   display: inline-flex;
@@ -1828,11 +1881,18 @@ html.dark .ig-landing .pill.od {
   .ig-landing .ctl {
     margin-left: auto;
   }
+  .ig-landing .ctl button.mobile-menu-btn {
+    display: inline-grid;
+  }
+  .ig-landing .ctl button.theme-btn {
+    width: 40px;
+    height: 40px;
+  }
   .ig-landing .hero {
-    padding: 124px 0 64px;
+    padding: 112px 0 56px;
   }
   .ig-landing .blk {
-    padding: 72px 0;
+    padding: 64px 0;
   }
   .ig-landing .sp {
     grid-template-columns: 1fr;
@@ -1843,7 +1903,7 @@ html.dark .ig-landing .pill.od {
   }
   .ig-landing .steps {
     grid-template-columns: 1fr 1fr;
-    gap: 28px 20px;
+    gap: 24px 20px;
   }
   .ig-landing .steps::before,
   .ig-landing .pg {
@@ -1874,18 +1934,103 @@ html.dark .ig-landing .pill.od {
     top: 480px;
   }
   .ig-landing .fin {
-    padding: 112px 0 96px;
+    padding: 96px 0 84px;
   }
 }
 
 @media (max-width: 600px) {
   .ig-landing .w,
   .ig-landing .dw {
-    padding: 0 18px;
+    padding: 0 16px;
   }
   .ig-landing nav.ig-nav {
-    padding: 7px 8px 7px 14px;
+    top: calc(10px + env(safe-area-inset-top, 0px));
+    width: calc(100% - 20px);
+    padding: 6px 8px 6px 14px;
     gap: 10px;
+  }
+  .ig-landing .hero {
+    padding: 100px 0 48px;
+  }
+  .ig-landing h1 {
+    font-size: clamp(32px, 8.8vw, 42px);
+    line-height: 1.08;
+  }
+  .ig-landing h2 {
+    font-size: clamp(26px, 7.2vw, 34px);
+  }
+  .ig-landing .lead {
+    font-size: 15.5px;
+    line-height: 1.55;
+  }
+  .ig-landing .cta {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    margin-top: 24px;
+  }
+  .ig-landing .cta .btn {
+    width: 100%;
+    min-height: 46px;
+    justify-content: center;
+  }
+  .ig-landing .signin-link {
+    min-height: 44px;
+    padding: 8px 12px;
+    margin-top: 10px;
+  }
+  .ig-landing .dw {
+    margin-top: 42px;
+  }
+  .ig-landing .main {
+    padding: 14px;
+    gap: 12px;
+  }
+  .ig-landing .kp {
+    gap: 8px;
+  }
+  .ig-landing .kp div,
+  .ig-landing .pn {
+    padding: 10px 12px;
+  }
+  .ig-landing .kp b {
+    font-size: 17px;
+  }
+  .ig-landing .tip {
+    left: auto;
+    right: 12px;
+  }
+  .ig-landing .blk {
+    padding: 52px 0;
+  }
+  .ig-landing .panel {
+    padding: 16px;
+    border-radius: 16px;
+  }
+  .ig-landing .tags {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 4px;
+  }
+  .ig-landing .tags::-webkit-scrollbar {
+    display: none;
+  }
+  .ig-landing .tag {
+    min-height: 36px;
+    display: inline-flex;
+    align-items: center;
+    padding: 6px 13px;
+    flex-shrink: 0;
+  }
+  .ig-landing .show {
+    margin-top: 12px;
+    padding: 16px;
+    min-height: 156px;
+  }
+  .ig-landing .show b {
+    font-size: 18px;
   }
   .ig-landing .btn.sm {
     padding: 8px 12px;
@@ -1893,19 +2038,95 @@ html.dark .ig-landing .pill.od {
   }
   .ig-landing .bento {
     grid-template-columns: 1fr;
+    gap: 12px;
+    margin-top: 32px;
   }
   .ig-landing .bc,
   .ig-landing .bc.s {
-    min-height: 290px;
+    min-height: 270px;
+    padding: 22px;
+  }
+  .ig-landing .bg2 {
+    margin-top: 32px;
+    gap: 14px;
   }
   .ig-landing .steps {
     grid-template-columns: 1fr;
+    gap: 18px;
+    margin-top: 34px;
+    position: relative;
+  }
+  .ig-landing .steps::before {
+    display: block;
+    left: 21px;
+    right: auto;
+    top: 22px;
+    bottom: 22px;
+    width: 2px;
+    height: auto;
+  }
+  .ig-landing .st {
+    display: grid;
+    grid-template-columns: 44px 1fr;
+    column-gap: 14px;
+    align-items: start;
+  }
+  .ig-landing .st .n {
+    width: 44px;
+    height: 44px;
+    grid-row: 1 / span 2;
+  }
+  .ig-landing .st h3 {
+    margin: 2px 0 3px;
+    font-size: 18px;
+  }
+  .ig-landing .st p {
+    grid-column: 2;
+    margin: 0;
+  }
+  .ig-landing .inv {
+    padding: 20px;
+    border-radius: 16px;
+  }
+  .ig-landing .ty {
+    font-size: 16px;
+  }
+  .ig-landing .ir {
+    font-size: 14px;
+    padding: 11px 0;
+  }
+  .ig-landing .it b {
+    font-size: clamp(28px, 7.5vw, 36px);
   }
   .ig-landing .mini {
     grid-template-columns: 1fr;
   }
   .ig-landing .bx {
-    padding: 26px;
+    padding: 22px;
+  }
+  .ig-landing .bx h3 {
+    font-size: 23px;
+    margin: 10px 0 18px;
+  }
+  .ig-landing .fin {
+    padding: 76px 0 68px;
+  }
+  .ig-landing footer.ig-footer .w {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 14px;
+  }
+  .ig-landing .fk {
+    gap: 8px 16px;
+  }
+  .ig-landing .fk a,
+  .ig-landing .fk button {
+    min-height: 36px;
+    display: inline-flex;
+    align-items: center;
+  }
+  .ig-landing .big {
+    margin-top: 18px;
   }
 }
 

@@ -9,6 +9,7 @@ import {
   Edit3,
   Eye,
   FileText,
+  Palette,
   Plus,
   Printer,
   Receipt,
@@ -293,6 +294,7 @@ export const InvoicesView: React.FC<{
   };
 
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [viewerColorsOpen, setViewerColorsOpen] = useState(false);
 
   const statusCounts = useMemo(() => {
     const counts: Record<string, number> = { ALL: docsOfActiveType.length };
@@ -356,9 +358,9 @@ export const InvoicesView: React.FC<{
       </div>
 
       {/* Document Type Switcher + Inline Creation Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div
-          className="inline-flex items-center p-1 rounded-xl bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37]"
+          className="grid grid-cols-2 sm:inline-flex items-center p-1 rounded-xl bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37]"
           role="tablist"
           aria-label="Document type"
         >
@@ -371,7 +373,7 @@ export const InvoicesView: React.FC<{
               setStatusFilter('ALL');
               setPage(1);
             }}
-            className={`px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors ${
+            className={`px-3.5 py-2 sm:py-1.5 text-xs font-medium rounded-lg transition-colors text-center ${
               docFilter === 'invoice'
                 ? 'bg-[#E5F1FA] dark:bg-[#17304A] text-[#1E6091] dark:text-[#6FB7EE]'
                 : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA]'
@@ -388,7 +390,7 @@ export const InvoicesView: React.FC<{
               setStatusFilter('ALL');
               setPage(1);
             }}
-            className={`px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors ${
+            className={`px-3.5 py-2 sm:py-1.5 text-xs font-medium rounded-lg transition-colors text-center ${
               docFilter === 'quote'
                 ? 'bg-[#E5F1FA] dark:bg-[#17304A] text-[#1E6091] dark:text-[#6FB7EE]'
                 : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA]'
@@ -402,7 +404,7 @@ export const InvoicesView: React.FC<{
           <button
             type="button"
             onClick={() => setImportOpen(true)}
-            className="px-3.5 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+            className="flex-1 sm:flex-initial justify-center min-h-[38px] sm:min-h-0 px-3 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
           >
             <Upload className="w-3.5 h-3.5 text-[#64748B] dark:text-[#94A3B8]" /> Import CSV
           </button>
@@ -413,7 +415,7 @@ export const InvoicesView: React.FC<{
               setEditorDocType('quote');
               setEditorOpen(true);
             }}
-            className="px-3.5 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+            className="flex-1 sm:flex-initial justify-center min-h-[38px] sm:min-h-0 px-3 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
           >
             <Plus className="w-3.5 h-3.5 text-[#2B82C9] dark:text-[#6FB7EE]" /> New quote
           </button>
@@ -424,7 +426,7 @@ export const InvoicesView: React.FC<{
               setEditorDocType('invoice');
               setEditorOpen(true);
             }}
-            className="px-3.5 py-2 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#216CAD] text-white inline-flex items-center gap-1.5 shadow-xs transition-colors whitespace-nowrap"
+            className="flex-1 sm:flex-initial justify-center min-h-[38px] sm:min-h-0 px-3.5 py-2 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#216CAD] text-white inline-flex items-center gap-1.5 shadow-xs transition-colors whitespace-nowrap"
           >
             <Plus className="w-3.5 h-3.5" /> New invoice
           </button>
@@ -433,8 +435,8 @@ export const InvoicesView: React.FC<{
 
       {/* Status Filter Pills + Search */}
       <div className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter invoices by status">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-3">
+          <div className="flex flex-nowrap overflow-x-auto sm:flex-wrap items-center gap-2 pb-1 sm:pb-0 -mx-1 px-1 sm:mx-0 sm:px-0" role="group" aria-label="Filter invoices by status">
             {statusTabs.map((tab) => {
               const active = statusFilter === tab.value;
               const count = statusCounts[tab.value] || 0;
@@ -446,7 +448,7 @@ export const InvoicesView: React.FC<{
                     setStatusFilter(tab.value);
                     setPage(1);
                   }}
-                  className={`px-3.5 py-1.5 text-xs font-medium rounded-full border transition-colors whitespace-nowrap ${
+                  className={`shrink-0 px-3.5 py-1.5 text-xs font-medium rounded-full border transition-colors whitespace-nowrap ${
                     active
                       ? 'bg-[#E5F1FA] dark:bg-[#17304A] border-[#7FB6E3] dark:border-[#3B96DF] text-[#1E6091] dark:text-[#6FB7EE]'
                       : 'bg-white dark:bg-[#111923] border-[#E5EAF0] dark:border-[#1F2A37] text-[#475569] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA]'
@@ -459,7 +461,7 @@ export const InvoicesView: React.FC<{
             <button
               type="button"
               onClick={() => setFiltersOpen((o) => !o)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-full border transition-colors ${
+              className={`shrink-0 px-3 py-1.5 text-xs font-medium rounded-full border transition-colors whitespace-nowrap ${
                 filtersOpen || hasAdvancedFilters
                   ? 'bg-[#E5F1FA] dark:bg-[#17304A] border-[#7FB6E3] dark:border-[#3B96DF] text-[#1E6091] dark:text-[#6FB7EE]'
                   : 'bg-white dark:bg-[#111923] border-[#E5EAF0] dark:border-[#1F2A37] text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA]'
@@ -486,7 +488,7 @@ export const InvoicesView: React.FC<{
         </div>
 
         {filtersOpen && (
-          <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-3.5 flex flex-wrap items-center gap-2.5 text-xs">
+          <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-3.5 grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2.5 text-xs">
             <select
               aria-label="Filter by client"
               value={clientFilter}
@@ -494,7 +496,7 @@ export const InvoicesView: React.FC<{
                 setClientFilter(e.target.value);
                 setPage(1);
               }}
-              className={controlCls}
+              className={`col-span-2 sm:col-span-1 w-full sm:w-auto ${controlCls}`}
             >
               <option value="ALL">All Clients</option>
               {clients.map((c) => (
@@ -509,14 +511,14 @@ export const InvoicesView: React.FC<{
               aria-label="Filter issue date from"
               value={dateFrom}
               onChange={(e) => setDateFrom(e.target.value)}
-              className={controlCls}
+              className={`w-full sm:w-auto ${controlCls}`}
             />
             <input
               type="date"
               aria-label="Filter issue date to"
               value={dateTo}
               onChange={(e) => setDateTo(e.target.value)}
-              className={controlCls}
+              className={`w-full sm:w-auto ${controlCls}`}
             />
             <input
               type="number"
@@ -524,7 +526,7 @@ export const InvoicesView: React.FC<{
               placeholder="Min amt"
               value={minAmount}
               onChange={(e) => setMinAmount(e.target.value)}
-              className={`w-24 ${controlCls}`}
+              className={`w-full sm:w-24 ${controlCls}`}
             />
             <input
               type="number"
@@ -532,7 +534,7 @@ export const InvoicesView: React.FC<{
               placeholder="Max amt"
               value={maxAmount}
               onChange={(e) => setMaxAmount(e.target.value)}
-              className={`w-24 ${controlCls}`}
+              className={`w-full sm:w-24 ${controlCls}`}
             />
             <select
               aria-label="Sort invoices"
@@ -542,7 +544,7 @@ export const InvoicesView: React.FC<{
                 setSortField(f as typeof sortField);
                 setSortDir(d as 'asc' | 'desc');
               }}
-              className={`${controlCls} ml-auto`}
+              className={`col-span-2 sm:col-span-1 w-full sm:w-auto ${controlCls} sm:ml-auto`}
             >
               <option value="issueDate:desc">Newest Issue Date</option>
               <option value="dueDate:asc">Earliest Due Date</option>
@@ -572,7 +574,176 @@ export const InvoicesView: React.FC<{
         />
       ) : (
         <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl shadow-[0_1px_2px_rgba(15,23,42,0.03)] overflow-hidden">
-          <div className="overflow-x-auto">
+          {/* Mobile Document Cards */}
+          <div className="md:hidden divide-y divide-[#E5EAF0] dark:divide-[#1F2A37]">
+            {paged.map(({ inv, effectiveStatus }) => {
+              const rowIsQuote = isQuoteDocument(inv);
+              const latestPay = !rowIsQuote ? latestPaymentByInvoice.get(inv.id) : undefined;
+              const canDeleteRow =
+                effectiveStatus === 'Draft' ||
+                (rowIsQuote && (effectiveStatus === 'Declined' || effectiveStatus === 'Expired'));
+
+              return (
+                <div key={inv.id} className="p-4 space-y-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setViewingInvoiceId(inv.id)}
+                      className="text-left min-w-0"
+                    >
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-inter-num text-sm font-semibold text-[#111827] dark:text-[#F3F6FA]">
+                          {inv.invoiceNumber}
+                        </span>
+                        <StatusBadge status={effectiveStatus} />
+                      </div>
+                      <p className="text-xs text-[#475569] dark:text-[#CBD5E1] truncate mt-1">
+                        {inv.clientSnapshot.company || inv.clientSnapshot.name}
+                      </p>
+                    </button>
+                    <div className="text-right shrink-0">
+                      <p className="font-inter-num text-sm font-semibold text-[#111827] dark:text-[#F3F6FA]">
+                        {formatMoney(inv.grandTotal, inv.currency)}
+                      </p>
+                      {!rowIsQuote && inv.outstandingBalance > 0 && inv.amountPaid > 0 && (
+                        <p className="font-inter-num text-[11px] text-[#64748B] dark:text-[#94A3B8]">
+                          Bal: {formatMoney(inv.outstandingBalance, inv.currency)}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-[#64748B] dark:text-[#94A3B8] font-inter-num">
+                    <span>Issued: {effectiveStatus === 'Draft' ? '—' : formatDisplayDate(inv.issueDate)}</span>
+                    <span>
+                      {rowIsQuote ? 'Valid:' : 'Due:'}{' '}
+                      {effectiveStatus === 'Draft' ? '—' : formatDisplayDate(inv.dueDate)}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[#E5EAF0]/70 dark:border-[#1F2A37]">
+                    <button
+                      type="button"
+                      onClick={() => setViewingInvoiceId(inv.id)}
+                      className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F8FAFC] dark:bg-[#0D131C] text-[#111827] dark:text-[#F3F6FA] inline-flex items-center gap-1"
+                    >
+                      <Eye className="w-3.5 h-3.5 text-[#2B82C9] dark:text-[#6FB7EE]" /> Preview
+                    </button>
+                    <button
+                      type="button"
+                      disabled={pdfBusyId === inv.id}
+                      onClick={() => void handleDownloadPdf(inv)}
+                      className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F8FAFC] dark:bg-[#0D131C] text-[#111827] dark:text-[#F3F6FA] inline-flex items-center gap-1 disabled:opacity-40"
+                    >
+                      {pdfBusyId === inv.id ? <InlineSpinner className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5 text-[#2B82C9] dark:text-[#6FB7EE]" />}
+                      PDF
+                    </button>
+                    {effectiveStatus !== 'Cancelled' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingInvoice(inv);
+                          setEditorDocType(rowIsQuote ? 'quote' : 'invoice');
+                          setEditorOpen(true);
+                        }}
+                        className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F8FAFC] dark:bg-[#0D131C] text-[#111827] dark:text-[#F3F6FA] inline-flex items-center gap-1"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" /> Edit
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void duplicateInvoice(inv.id)}
+                      className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F8FAFC] dark:bg-[#0D131C] text-[#475569] dark:text-[#CBD5E1] inline-flex items-center gap-1"
+                    >
+                      <Copy className="w-3.5 h-3.5" /> Copy
+                    </button>
+                    {effectiveStatus === 'Draft' && (
+                      <button
+                        type="button"
+                        onClick={() => void updateInvoiceStatus(inv.id, 'Sent')}
+                        className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg bg-[#E5F1FA] dark:bg-[#17304A] text-[#1E6091] dark:text-[#6FB7EE] inline-flex items-center gap-1"
+                      >
+                        <Send className="w-3.5 h-3.5" /> Mark Sent
+                      </button>
+                    )}
+                    {rowIsQuote && (effectiveStatus === 'Sent' || effectiveStatus === 'Viewed') && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void updateInvoiceStatus(inv.id, 'Accepted')}
+                          className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-[#1D8A4E] dark:text-emerald-400 inline-flex items-center gap-1"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" /> Accept
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void updateInvoiceStatus(inv.id, 'Declined')}
+                          className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg bg-rose-50 dark:bg-rose-500/15 text-[#C83A3A] dark:text-rose-400 inline-flex items-center gap-1"
+                        >
+                          <XCircle className="w-3.5 h-3.5" /> Decline
+                        </button>
+                      </>
+                    )}
+                    {rowIsQuote && effectiveStatus !== 'Cancelled' && (
+                      <button
+                        type="button"
+                        disabled={convertingId === inv.id}
+                        onClick={() => void handleConvertToInvoice(inv.id)}
+                        className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg bg-[#E5F1FA] dark:bg-[#17304A] text-[#1E6091] dark:text-[#6FB7EE] inline-flex items-center gap-1 disabled:opacity-40"
+                      >
+                        <ArrowRightLeft className="w-3.5 h-3.5" /> To Invoice
+                      </button>
+                    )}
+                    {!rowIsQuote &&
+                      effectiveStatus !== 'Draft' &&
+                      effectiveStatus !== 'Paid' &&
+                      effectiveStatus !== 'Cancelled' && (
+                        <button
+                          type="button"
+                          onClick={() => openPaymentModal(inv)}
+                          className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-[#1D8A4E] dark:text-emerald-400 inline-flex items-center gap-1"
+                        >
+                          <CreditCard className="w-3.5 h-3.5" /> Pay
+                        </button>
+                      )}
+                    {latestPay && (
+                      <button
+                        type="button"
+                        onClick={() => setReceiptPayment(latestPay)}
+                        className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-[#1D8A4E] dark:text-emerald-400 inline-flex items-center gap-1"
+                      >
+                        <Receipt className="w-3.5 h-3.5" /> Receipt
+                      </button>
+                    )}
+                    {canDeleteRow ? (
+                      <button
+                        type="button"
+                        aria-label={`Delete ${inv.invoiceNumber}`}
+                        onClick={() => setDeleteConfirmId(inv.id)}
+                        className="ml-auto p-1.5 rounded-lg text-[#64748B] hover:text-rose-600 hover:bg-[#EEF2F6] dark:hover:bg-[#16202C]"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    ) : (
+                      effectiveStatus !== 'Cancelled' && (
+                        <button
+                          type="button"
+                          aria-label={`Cancel ${inv.invoiceNumber}`}
+                          onClick={() => setCancelConfirmId(inv.id)}
+                          className="ml-auto p-1.5 rounded-lg text-[#64748B] hover:text-rose-600 hover:bg-[#EEF2F6] dark:hover:bg-[#16202C]"
+                        >
+                          <Ban className="w-3.5 h-3.5" />
+                        </button>
+                      )
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left border-collapse text-sm">
               <thead>
                 <tr className="border-b border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F4F7FA] dark:bg-[#16202C] text-xs font-medium text-[#64748B] dark:text-[#94A3B8]">
@@ -834,8 +1005,8 @@ export const InvoicesView: React.FC<{
             aria-modal="true"
             aria-label={`Preview ${viewingInvoice.invoiceNumber}`}
           >
-          <div className="no-print px-6 py-3.5 bg-white dark:bg-[#111923] border-b border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
+          <div className="no-print px-3.5 py-2.5 sm:px-6 sm:py-3.5 bg-white dark:bg-[#111923] border-b border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
+            <div className="flex items-center gap-2.5 sm:gap-3">
               <button
                 type="button"
                 aria-label="Close invoice preview"
@@ -850,9 +1021,29 @@ export const InvoicesView: React.FC<{
               <StatusBadge status={getEffectiveInvoiceStatus(viewingInvoice)} />
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 w-full sm:w-auto">
+              {/* Mobile Color Theme Toggle */}
+              <button
+                type="button"
+                onClick={() => setViewerColorsOpen((v) => !v)}
+                aria-expanded={viewerColorsOpen}
+                aria-label="Toggle color themes"
+                className={`md:hidden px-2.5 py-1.5 text-xs font-medium rounded-lg border inline-flex items-center gap-1.5 ${
+                  viewerColorsOpen
+                    ? 'bg-[#E5F1FA] dark:bg-[#17304A] border-[#7FB6E3] dark:border-[#3B96DF] text-[#1E6091] dark:text-[#6FB7EE]'
+                    : 'bg-[#F8FAFC] dark:bg-[#0D131C] border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA]'
+                }`}
+              >
+                <Palette className="w-3.5 h-3.5" />
+                <span>Color</span>
+              </button>
+
               {/* Inline Multi-Token Color Theme Picker */}
-              <div className="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37]">
+              <div
+                className={`${
+                  viewerColorsOpen ? 'flex w-full order-last' : 'hidden'
+                } md:flex md:w-auto md:order-none items-center gap-1.5 px-2.5 py-1.5 md:py-1 rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37] overflow-x-auto`}
+              >
                 {INVOICE_THEME_PRESETS.slice(0, 7).map((preset) => {
                   const active =
                     activeViewerTheme.presetId === preset.presetId ||
@@ -869,7 +1060,7 @@ export const InvoicesView: React.FC<{
                           colorTheme: preset,
                         })
                       }
-                      className={`w-4 h-4 rounded-full border ${
+                      className={`w-5 h-5 md:w-4 md:h-4 shrink-0 rounded-full border ${
                         active
                           ? 'ring-2 ring-offset-1 ring-[#2B82C9] dark:ring-[#3B96DF] border-white'
                           : 'border-black/15'
@@ -893,7 +1084,7 @@ export const InvoicesView: React.FC<{
                           colorTheme: saved.theme,
                         })
                       }
-                      className={`w-4 h-4 rounded-xs border ${
+                      className={`w-5 h-5 md:w-4 md:h-4 shrink-0 rounded-xs border ${
                         active
                           ? 'ring-2 ring-offset-1 ring-[#2B82C9] border-white'
                           : 'border-black/20'
@@ -914,7 +1105,7 @@ export const InvoicesView: React.FC<{
                       ),
                     })
                   }
-                  className="w-5 h-5 p-0 border-0 rounded cursor-pointer bg-transparent"
+                  className="w-6 h-6 md:w-5 md:h-5 p-0 border-0 rounded cursor-pointer bg-transparent shrink-0"
                 />
                 {!isDefaultViewerTheme && (
                   <button
@@ -925,9 +1116,9 @@ export const InvoicesView: React.FC<{
                         colorTheme: TEMPLATE_DEFAULT_THEMES[viewingInvoice.templateId],
                       })
                     }
-                    className="text-[11px] text-[#2B82C9] dark:text-[#60A5FA] hover:underline ml-0.5"
+                    className="text-[11px] text-[#2B82C9] dark:text-[#60A5FA] hover:underline ml-0.5 shrink-0"
                   >
-                    <RotateCcw className="w-3 h-3" />
+                    <RotateCcw className="w-3.5 h-3.5 md:w-3 md:h-3" />
                   </button>
                 )}
               </div>
@@ -941,7 +1132,7 @@ export const InvoicesView: React.FC<{
                     e.target.value as InvoiceTemplateId
                   )
                 }
-                className="px-3 py-1.5 text-xs rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA]"
+                className="flex-1 sm:flex-initial min-w-[130px] px-2.5 sm:px-3 py-1.5 text-xs rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA]"
               >
                 {TEMPLATE_CATALOG.map((t) => (
                   <option key={t.id} value={t.id}>
@@ -954,7 +1145,7 @@ export const InvoicesView: React.FC<{
                 type="button"
                 disabled={pdfBusyId === viewingInvoice.id}
                 onClick={() => void handleDownloadPdf(viewingInvoice)}
-                className="px-3.5 py-1.5 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center gap-1.5 disabled:opacity-60"
+                className="px-3 sm:px-3.5 py-1.5 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center gap-1.5 disabled:opacity-60"
               >
                 {pdfBusyId === viewingInvoice.id ? <InlineSpinner className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5" />}
                 {pdfBusyId === viewingInvoice.id ? 'Exporting...' : 'Download PDF'}
@@ -1007,7 +1198,7 @@ export const InvoicesView: React.FC<{
             </div>
           </div>
 
-            <div className="flex-1 min-h-0 overflow-y-auto p-6 sm:p-10 bg-[#F1F5F9] dark:bg-[#0A0F16]">
+            <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-10 bg-[#F1F5F9] dark:bg-[#0A0F16]">
               <div className="max-w-[800px] mx-auto">
                 <InvoiceTemplateRenderer invoice={viewingInvoice} />
               </div>
@@ -1043,7 +1234,7 @@ export const InvoicesView: React.FC<{
           >
             <form
               onSubmit={handleRecordPayment}
-              className="my-auto w-full max-w-md bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-6 shadow-xl space-y-4 text-[#111827] dark:text-[#F3F6FA]"
+              className="my-auto w-full max-w-md bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-5 sm:p-6 shadow-xl space-y-4 text-[#111827] dark:text-[#F3F6FA]"
             >
             <h2 id="record-pay-title" className="text-base font-semibold font-inter-num">
               Record Payment · {payingInvoice.invoiceNumber}
@@ -1054,7 +1245,7 @@ export const InvoicesView: React.FC<{
                 {formatMoney(payingInvoice.outstandingBalance, payingInvoice.currency)}
               </span>
             </p>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label
                   htmlFor="pay-amt"
@@ -1091,7 +1282,7 @@ export const InvoicesView: React.FC<{
                 />
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label
                   htmlFor="pay-method"

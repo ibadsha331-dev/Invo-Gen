@@ -159,23 +159,23 @@ export const CsvImportModal: React.FC<{
   return (
     <ModalPortal>
       <div
-        className="fixed inset-0 z-50 overflow-y-auto bg-black/50 backdrop-blur-xs p-4 flex items-center justify-center"
+        className="fixed inset-0 z-50 overflow-y-auto bg-black/50 backdrop-blur-xs p-3 sm:p-4 flex items-center justify-center"
         role="dialog"
         aria-modal="true"
         aria-labelledby="csv-import-title"
       >
         <div className="my-auto w-full max-w-2xl bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl shadow-xl overflow-hidden text-[#111827] dark:text-[#F3F6FA]">
           {/* Header */}
-          <div className="px-6 py-4 border-b border-[#E5EAF0] dark:border-[#1F2A37] flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-[#E5F1FA] dark:bg-[#17304A] text-[#2B82C9] dark:text-[#6FB7EE] flex items-center justify-center">
+          <div className="px-4 py-3.5 sm:px-6 sm:py-4 border-b border-[#E5EAF0] dark:border-[#1F2A37] flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-[#E5F1FA] dark:bg-[#17304A] text-[#2B82C9] dark:text-[#6FB7EE] flex items-center justify-center shrink-0">
                 <FileSpreadsheet className="w-4 h-4" />
               </div>
-              <div>
-                <h2 id="csv-import-title" className="text-base font-semibold leading-tight">
+              <div className="min-w-0">
+                <h2 id="csv-import-title" className="text-sm sm:text-base font-semibold leading-tight">
                   {mode === 'clients' ? 'Import Clients from CSV' : 'Import Invoices & Quotes from CSV'}
                 </h2>
-                <p className="text-xs text-[#64748B] dark:text-[#94A3B8]">
+                <p className="text-[11px] sm:text-xs text-[#64748B] dark:text-[#94A3B8] mt-0.5">
                   {mode === 'clients'
                     ? 'Bulk add contacts from a spreadsheet or exported CSV file'
                     : 'Bulk import invoices or quotes (rows sharing an invoice number become line items)'}
@@ -186,13 +186,13 @@ export const CsvImportModal: React.FC<{
               type="button"
               aria-label="Close CSV import modal"
               onClick={resetAndClose}
-              className="p-1.5 rounded-lg text-[#64748B] hover:text-[#111827] dark:hover:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C]"
+              className="p-2 sm:p-1.5 rounded-lg text-[#64748B] hover:text-[#111827] dark:hover:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] shrink-0"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
 
-          <div className="p-6 space-y-4 max-h-[76vh] overflow-y-auto">
+          <div className="p-4 sm:p-6 space-y-4 max-h-[76vh] overflow-y-auto">
             {/* Sample CSV + Paste Toggle */}
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <button
@@ -234,7 +234,7 @@ export const CsvImportModal: React.FC<{
                   };
                   reader.readAsText(file);
                 }}
-                className="border-2 border-dashed border-[#D3DCE6] dark:border-[#243242] hover:border-[#2B82C9] dark:hover:border-[#3B96DF] rounded-xl p-6 text-center cursor-pointer bg-[#F8FAFC] dark:bg-[#0D131C]/60 transition-colors"
+                className="border-2 border-dashed border-[#D3DCE6] dark:border-[#243242] hover:border-[#2B82C9] dark:hover:border-[#3B96DF] rounded-xl p-4 sm:p-6 text-center cursor-pointer bg-[#F8FAFC] dark:bg-[#0D131C]/60 transition-colors"
               >
                 <input
                   ref={fileInputRef}
@@ -283,8 +283,8 @@ export const CsvImportModal: React.FC<{
             {activePreview && (
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg bg-[#F4F7FA] dark:bg-[#16202C] border border-[#E5EAF0] dark:border-[#1F2A37] text-xs">
-                  <div className="flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-[#1D8A4E] dark:text-emerald-400" />
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <CheckCircle2 className="w-4 h-4 text-[#1D8A4E] dark:text-emerald-400 shrink-0" />
                     <span className="font-medium">
                       <span className="font-inter-num">{readyCount}</span> ready to import
                     </span>
@@ -443,12 +443,12 @@ export const CsvImportModal: React.FC<{
           </div>
 
           {/* Footer */}
-          <div className="px-6 py-4 border-t border-[#E5EAF0] dark:border-[#1F2A37] flex items-center justify-end gap-2.5 bg-[#F8FAFC] dark:bg-[#0D131C]/60">
+          <div className="px-4 py-3.5 sm:px-6 sm:py-4 border-t border-[#E5EAF0] dark:border-[#1F2A37] flex items-center justify-end gap-2.5 bg-[#F8FAFC] dark:bg-[#0D131C]/60">
             <button
               type="button"
               disabled={importing}
               onClick={resetAndClose}
-              className="px-4 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C]"
+              className="min-h-[40px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C]"
             >
               Cancel
             </button>
@@ -456,7 +456,7 @@ export const CsvImportModal: React.FC<{
               type="button"
               disabled={importing || readyCount === 0}
               onClick={() => void handleImport()}
-              className="px-4 py-2 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#216CAD] text-white inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors"
+              className="min-h-[40px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#216CAD] text-white inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors"
             >
               {importing && <InlineSpinner />}
               {importing

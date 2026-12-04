@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Lenis from 'lenis';
-import { Moon, Sun } from 'lucide-react';
+import { Menu, Moon, Sun, X } from 'lucide-react';
 import { useAppData } from '../context/AppDataContext';
 import { AuthModal } from './AuthModal';
 
@@ -274,6 +274,7 @@ export const LandingPage: React.FC = () => {
   const [panelHovered, setPanelHovered] = useState(false);
   const [activeNavSection, setActiveNavSection] = useState<string>('');
   const [navHidden, setNavHidden] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const progRef = useRef<HTMLDivElement>(null);
@@ -341,6 +342,7 @@ export const LandingPage: React.FC = () => {
         const target = document.querySelector(href);
         if (target) {
           e.preventDefault();
+          setMobileMenuOpen(false);
           lenis.scrollTo(href, { offset: -80 });
         }
       }
@@ -455,7 +457,9 @@ export const LandingPage: React.FC = () => {
       }
 
       if (Math.abs(y - lastY) > 6) {
-        setNavHidden(y > lastY && y > 200);
+        const hide = y > lastY && y > 200;
+        setNavHidden(hide);
+        if (hide) setMobileMenuOpen(false);
         lastY = y;
       }
 
@@ -599,7 +603,65 @@ export const LandingPage: React.FC = () => {
           >
             {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
+          <button
+            type="button"
+            className="theme-btn mobile-menu-btn"
+            onClick={() => setMobileMenuOpen((o) => !o)}
+            aria-expanded={mobileMenuOpen}
+            aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+          >
+            {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
+          </button>
         </div>
+
+        {mobileMenuOpen && (
+          <div className="mobile-drawer" role="menu" aria-label="Mobile sections">
+            <a
+              href="#product"
+              className={activeNavSection === 'product' ? 'act' : undefined}
+              onClick={() => setMobileMenuOpen(false)}
+            >
+              Product
+            </a>
+            <a
+              href="#features"
+              className={activeNavSection === 'features' ? 'act' : undefined}
+              onClick={() => setMobileMenuOpen(false)}
+            >
+              Features
+            </a>
+            <a
+              href="#how"
+              className={activeNavSection === 'how' ? 'act' : undefined}
+              onClick={() => setMobileMenuOpen(false)}
+            >
+              How it works
+            </a>
+            <div className="mobile-drawer-actions">
+              <button
+                type="button"
+                className="btn sm"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  openAuth('login');
+                }}
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                className="btn p sm"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  void handleOpenWorkspace();
+                }}
+              >
+                {busy ? 'Opening...' : 'Create Invoice'}
+              </button>
+            </div>
+          </div>
+        )}
       </nav>
 
       <main id="top">

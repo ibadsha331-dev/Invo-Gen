@@ -76,25 +76,25 @@ export const PaymentReceiptModal: React.FC<Props> = ({
         aria-label={`Payment Receipt ${receiptNumber}`}
       >
         {/* Top Action Bar */}
-        <div className="no-print px-6 py-3.5 bg-white dark:bg-[#111923] border-b border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+        <div className="no-print px-3.5 py-2.5 sm:px-6 sm:py-3.5 bg-white dark:bg-[#111923] border-b border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
               aria-label="Close payment receipt preview"
               onClick={onClose}
-              className="p-1.5 rounded-lg text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C]"
+              className="p-2 sm:p-1.5 rounded-lg text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] shrink-0"
             >
               <X className="w-5 h-5" />
             </button>
-            <span className="font-inter-num text-sm font-semibold">{receiptNumber}</span>
+            <span className="font-inter-num text-sm font-semibold truncate">{receiptNumber}</span>
             <StatusBadge status="Received" />
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 w-full sm:w-auto justify-end">
             <button
               type="button"
               onClick={handleDownload}
-              className="px-3.5 py-1.5 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center gap-1.5"
+              className="flex-1 sm:flex-initial justify-center min-h-[36px] sm:min-h-0 px-3.5 py-1.5 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center gap-1.5"
             >
               <Download className="w-3.5 h-3.5" />
               Download PDF
@@ -102,7 +102,7 @@ export const PaymentReceiptModal: React.FC<Props> = ({
             <button
               type="button"
               onClick={() => window.print()}
-              className="px-3 py-1.5 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#16202C] hover:bg-[#F4F7FA] dark:hover:bg-[#1C2836] inline-flex items-center gap-1.5"
+              className="min-h-[36px] sm:min-h-0 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#16202C] hover:bg-[#F4F7FA] dark:hover:bg-[#1C2836] inline-flex items-center gap-1.5"
             >
               <Printer className="w-3.5 h-3.5" /> Print
             </button>
@@ -110,12 +110,12 @@ export const PaymentReceiptModal: React.FC<Props> = ({
         </div>
 
         {/* White-Paper A4 Receipt Canvas */}
-        <div className="flex-1 min-h-0 overflow-y-auto p-6 sm:p-10 bg-[#F1F5F9] dark:bg-[#0A0F16]">
+        <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-10 bg-[#F1F5F9] dark:bg-[#0A0F16]">
           <div className="max-w-[780px] mx-auto">
             <div className="font-sans bg-white text-slate-900 shadow-sm border border-slate-200 print-only-sheet overflow-hidden">
               {/* Banner */}
               <div
-                className="px-8 py-7 border-b-4"
+                className="px-5 py-5 sm:px-8 sm:py-7 border-b-4"
                 style={{
                   backgroundColor: theme.darkPrimary,
                   color: headerContrastText,
@@ -152,8 +152,8 @@ export const PaymentReceiptModal: React.FC<Props> = ({
                       )}
                     </div>
                   </div>
-                  <div className="text-right">
-                    <div className="text-2xl font-extrabold tracking-tight" style={{ color: headerContrastText }}>
+                  <div className="text-left sm:text-right">
+                    <div className="text-xl sm:text-2xl font-extrabold tracking-tight" style={{ color: headerContrastText }}>
                       PAYMENT RECEIPT
                     </div>
                     <div className="font-inter-num text-sm font-semibold mt-1" style={{ color: headerAccentText }}>
@@ -167,10 +167,10 @@ export const PaymentReceiptModal: React.FC<Props> = ({
               </div>
 
               {/* Body */}
-              <div className="p-8 space-y-6">
+              <div className="p-5 sm:p-8 space-y-5 sm:space-y-6">
                 {/* Amount Highlight Card */}
                 <div
-                  className="border rounded-lg p-5 flex flex-wrap items-center justify-between gap-4"
+                  className="border rounded-lg p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 sm:gap-4"
                   style={{ backgroundColor: theme.lightBg, borderColor: theme.border }}
                 >
                   <div>
@@ -181,14 +181,14 @@ export const PaymentReceiptModal: React.FC<Props> = ({
                       {formatMoney(payment.amount, payment.currency)}
                     </p>
                   </div>
-                  <div className="inline-flex items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-bold tracking-wider text-emerald-700">
+                  <div className="inline-flex items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-3 sm:px-3.5 py-1.5 sm:py-2 text-xs font-bold tracking-wider text-emerald-700">
                     <CheckCircle2 className="w-4 h-4" />
                     PAYMENT RECEIVED
                   </div>
                 </div>
 
                 {/* Received From + Receipt Details */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 sm:gap-6">
                   <div>
                     <p className="text-[10px] font-bold tracking-wider mb-1.5" style={{ color: theme.secondary }}>
                       RECEIVED FROM
@@ -200,7 +200,7 @@ export const PaymentReceiptModal: React.FC<Props> = ({
                     {clientAddress && (
                       <p className="text-xs text-slate-600 whitespace-pre-line mt-1">{clientAddress}</p>
                     )}
-                    {clientEmail && <p className="text-xs text-slate-600 mt-1">{clientEmail}</p>}
+                    {clientEmail && <p className="text-xs text-slate-600 mt-1 break-all">{clientEmail}</p>}
                     {clientTax && <p className="text-[11px] text-slate-500 mt-1">Tax ID: {clientTax}</p>}
                   </div>
 
@@ -208,34 +208,34 @@ export const PaymentReceiptModal: React.FC<Props> = ({
                     <p className="text-[10px] font-bold tracking-wider mb-1.5" style={{ color: theme.secondary }}>
                       RECEIPT DETAILS
                     </p>
-                    <div className="flex sm:justify-end gap-4">
+                    <div className="flex justify-between sm:justify-end gap-4">
                       <span className="text-slate-500">Receipt Number</span>
-                      <span className="font-inter-num font-semibold text-slate-900 w-32 text-right">
+                      <span className="font-inter-num font-semibold text-slate-900 sm:w-32 text-right">
                         {receiptNumber}
                       </span>
                     </div>
-                    <div className="flex sm:justify-end gap-4">
+                    <div className="flex justify-between sm:justify-end gap-4">
                       <span className="text-slate-500">Payment Date</span>
-                      <span className="font-inter-num font-semibold text-slate-900 w-32 text-right">
+                      <span className="font-inter-num font-semibold text-slate-900 sm:w-32 text-right">
                         {payment.paymentDate}
                       </span>
                     </div>
-                    <div className="flex sm:justify-end gap-4">
+                    <div className="flex justify-between sm:justify-end gap-4">
                       <span className="text-slate-500">Method</span>
-                      <span className="font-medium text-slate-900 w-32 text-right">{payment.method}</span>
+                      <span className="font-medium text-slate-900 sm:w-32 text-right">{payment.method}</span>
                     </div>
                     {payment.referenceNumber && (
-                      <div className="flex sm:justify-end gap-4">
+                      <div className="flex justify-between sm:justify-end gap-4">
                         <span className="text-slate-500">Reference #</span>
-                        <span className="font-inter-num font-medium text-slate-900 w-32 text-right">
+                        <span className="font-inter-num font-medium text-slate-900 sm:w-32 text-right">
                           {payment.referenceNumber}
                         </span>
                       </div>
                     )}
                     {payment.invoiceNumber && (
-                      <div className="flex sm:justify-end gap-4">
+                      <div className="flex justify-between sm:justify-end gap-4">
                         <span className="text-slate-500">Applied to Invoice</span>
-                        <span className="font-inter-num font-semibold text-slate-900 w-32 text-right">
+                        <span className="font-inter-num font-semibold text-slate-900 sm:w-32 text-right">
                           {payment.invoiceNumber}
                         </span>
                       </div>

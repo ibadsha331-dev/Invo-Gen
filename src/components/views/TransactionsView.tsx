@@ -155,18 +155,18 @@ export const TransactionsView: React.FC = () => {
             Every movement of money in one ledger
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
           <button
             type="button"
             onClick={handleExportCsv}
-            className="px-3.5 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-1.5 transition-colors"
+            className="flex-1 sm:flex-initial justify-center min-h-[38px] sm:min-h-0 px-3.5 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
           >
             <Download className="w-3.5 h-3.5" /> Export CSV
           </button>
           <button
             type="button"
             onClick={() => setModalOpen(true)}
-            className="px-4 py-2 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center gap-1.5 transition-colors shadow-xs"
+            className="flex-1 sm:flex-initial justify-center min-h-[38px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center gap-1.5 transition-colors shadow-xs whitespace-nowrap"
           >
             <Plus className="w-4 h-4" /> Add entry
           </button>
@@ -175,7 +175,7 @@ export const TransactionsView: React.FC = () => {
 
       {/* Filter Pills + Search & Date Range */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter transactions by type">
+        <div className="w-full sm:w-auto flex flex-nowrap sm:flex-wrap items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 -mx-1 px-1 sm:mx-0 sm:px-0" role="group" aria-label="Filter transactions by type">
           {typeTabs.map((tab) => {
             const active = typeFilter === tab.value;
             const count = typeCounts[tab.value] || 0;
@@ -184,7 +184,7 @@ export const TransactionsView: React.FC = () => {
                 key={tab.value}
                 type="button"
                 onClick={() => setTypeFilter(tab.value)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-full border transition-colors ${
+                className={`shrink-0 whitespace-nowrap px-3 py-1.5 text-xs font-medium rounded-full border transition-colors ${
                   active
                     ? 'bg-[#E5F1FA] dark:bg-[#17304A] border-[#7FB6E3] dark:border-[#3B96DF] text-[#1E6091] dark:text-[#6FB7EE]'
                     : 'bg-white dark:bg-[#111923] border-[#E5EAF0] dark:border-[#1F2A37] text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA]'
@@ -197,8 +197,8 @@ export const TransactionsView: React.FC = () => {
           })}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative min-w-[200px] sm:w-56">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto">
+          <div className="relative col-span-2 sm:w-56">
             <Search className="w-3.5 h-3.5 text-[#64748B] dark:text-[#94A3B8] absolute left-3 top-2.5" />
             <input
               type="search"
@@ -206,7 +206,7 @@ export const TransactionsView: React.FC = () => {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search"
-              className="w-full pl-8 pr-3 py-1.5 text-xs font-normal rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] focus:outline-none focus:border-[#2B82C9] dark:focus:border-[#3B96DF]"
+              className="w-full pl-8 pr-3 py-2 sm:py-1.5 text-xs font-normal rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] focus:outline-none focus:border-[#2B82C9] dark:focus:border-[#3B96DF]"
             />
           </div>
           <input
@@ -214,14 +214,14 @@ export const TransactionsView: React.FC = () => {
             aria-label="Transaction date from"
             value={dateFrom}
             onChange={(e) => setDateFrom(e.target.value)}
-            className={`${controlCls} font-inter-num font-normal`}
+            className={`${controlCls} w-full sm:w-auto font-inter-num font-normal`}
           />
           <input
             type="date"
             aria-label="Transaction date to"
             value={dateTo}
             onChange={(e) => setDateTo(e.target.value)}
-            className={`${controlCls} font-inter-num font-normal`}
+            className={`${controlCls} w-full sm:w-auto font-inter-num font-normal`}
           />
         </div>
       </div>
@@ -236,7 +236,56 @@ export const TransactionsView: React.FC = () => {
         />
       ) : (
         <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl overflow-hidden">
-          <div className="overflow-x-auto">
+          {/* Mobile Transactions Cards */}
+          <div className="md:hidden divide-y divide-[#E5EAF0] dark:divide-[#1F2A37]">
+            {filtered.map((tx) => {
+              const isNegative = tx.type === 'Refund' || tx.amount < 0;
+              const refText = [tx.invoiceNumber, tx.clientName].filter(Boolean).join(' · ') || '—';
+              return (
+                <div key={tx.id} className="p-4 space-y-2">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[13px] font-medium text-[#111827] dark:text-[#F3F6FA]">
+                        {tx.description}
+                      </p>
+                      <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8] mt-0.5">
+                        {tx.type} · {formatDisplayDate(tx.date)}
+                      </p>
+                    </div>
+                    <p
+                      className={`font-inter-num text-[13px] font-semibold whitespace-nowrap shrink-0 ${
+                        isNegative
+                          ? 'text-[#C83A3A] dark:text-rose-400'
+                          : 'text-[#1D8A4E] dark:text-emerald-400'
+                      }`}
+                    >
+                      {isNegative ? '-' : '+'}
+                      {formatMoney(Math.abs(tx.amount), tx.currency)}
+                    </p>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <div className="min-w-0 truncate text-[#64748B] dark:text-[#94A3B8]">
+                      <span className="font-inter-num text-[#2B82C9] dark:text-[#60A5FA]">{refText}</span>
+                      {' · '}
+                      <span>{tx.method}</span>
+                    </div>
+                    {!tx.paymentId && (
+                      <button
+                        type="button"
+                        aria-label={`Delete transaction ${tx.description}`}
+                        onClick={() => setDeleteId(tx.id)}
+                        className="p-1.5 rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] text-[#64748B] dark:text-[#94A3B8] hover:text-rose-600 shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left border-collapse text-sm font-sans">
               <thead>
                 <tr className="border-b border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F4F7FA] dark:bg-[#16202C] text-[12px] font-medium text-[#64748B] dark:text-[#94A3B8]">
@@ -308,14 +357,14 @@ export const TransactionsView: React.FC = () => {
       {modalOpen && (
         <ModalPortal>
           <div
-            className="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center bg-black/45 backdrop-blur-xs p-4 font-sans"
+            className="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center bg-black/45 backdrop-blur-xs p-3 sm:p-4 font-sans"
             role="dialog"
             aria-modal="true"
             aria-labelledby="tx-modal-title"
           >
             <form
               onSubmit={handleAdd}
-              className="my-auto w-full max-w-md bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-6 shadow-xl space-y-4 text-[#111827] dark:text-[#F3F6FA]"
+              className="my-auto w-full max-w-md bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-5 sm:p-6 shadow-xl space-y-4 text-[#111827] dark:text-[#F3F6FA]"
             >
             <h2 id="tx-modal-title" className="text-base font-semibold">
               Add Ledger Transaction
@@ -332,7 +381,7 @@ export const TransactionsView: React.FC = () => {
                 className={inputCls}
               />
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label htmlFor="tx-type" className={labelCls}>
                   Type
@@ -448,14 +497,14 @@ export const TransactionsView: React.FC = () => {
                 type="button"
                 disabled={saving}
                 onClick={() => setModalOpen(false)}
-                className="px-4 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C]"
+                className="min-h-[40px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C]"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={saving}
-                className="px-4 py-2 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center gap-1.5 disabled:opacity-60"
+                className="min-h-[40px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center gap-1.5 disabled:opacity-60"
               >
                 {saving && <InlineSpinner />}
                 {saving ? 'Saving...' : 'Save Entry'}

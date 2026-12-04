@@ -256,6 +256,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
   const [saving, setSaving] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [error, setError] = useState('');
+  const [mobileTab, setMobileTab] = useState<'edit' | 'preview'>('edit');
 
   const selectableClients = useMemo(() => {
     const active = clients.filter((c) => !c.archived || c.id === clientId);
@@ -678,32 +679,32 @@ export const InvoiceEditorModal: React.FC<Props> = ({
         aria-label={isQuote ? 'Quote Editor' : 'Invoice Editor'}
       >
       {/* Top Bar */}
-      <div className="no-print px-5 sm:px-6 py-3.5 bg-white dark:bg-[#111923] border-b border-[#E5EAF0] dark:border-[#1F2A37] flex flex-wrap items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center gap-3">
+      <div className="no-print px-3.5 sm:px-6 py-2.5 sm:py-3.5 bg-white dark:bg-[#111923] border-b border-[#E5EAF0] dark:border-[#1F2A37] flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 shrink-0">
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1 sm:flex-initial">
           <button
             type="button"
             aria-label="Close document editor"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] transition-colors"
+            className="p-1.5 rounded-lg text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] transition-colors shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
-          <div>
-            <h2 className="text-base font-bold tracking-tight text-[#111827] dark:text-[#F3F6FA]">
+          <div className="min-w-0">
+            <h2 className="text-sm sm:text-base font-bold tracking-tight text-[#111827] dark:text-[#F3F6FA] truncate">
               {editingInvoice
                 ? `Edit ${editingInvoice.invoiceNumber}`
                 : isQuote
                   ? 'New quote'
                   : 'New invoice'}
             </h2>
-            <p className="text-xs text-[#64748B] dark:text-[#94A3B8] font-inter-num">
+            <p className="text-[11px] sm:text-xs text-[#64748B] dark:text-[#94A3B8] font-inter-num truncate">
               {invoiceNumber || (isQuote ? 'QT-1001' : 'INV-0001')} · {status}
             </p>
           </div>
 
           {!editingInvoice && (
             <div
-              className="hidden sm:inline-flex items-center p-0.5 rounded-lg bg-[#F1F5F9] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37] ml-2"
+              className="inline-flex items-center p-0.5 rounded-lg bg-[#F1F5F9] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37] ml-auto sm:ml-2 shrink-0"
               role="group"
               aria-label="Document type"
             >
@@ -733,12 +734,12 @@ export const InvoiceEditorModal: React.FC<Props> = ({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 w-full sm:w-auto">
           <button
             type="button"
             disabled={pdfBusy}
             onClick={() => void handleDownloadPdf()}
-            className="px-3 py-1.5 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#16202C] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#1F2A37] inline-flex items-center gap-1.5 disabled:opacity-60 transition-colors"
+            className="min-h-[36px] sm:min-h-0 px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#16202C] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#1F2A37] inline-flex items-center justify-center gap-1.5 disabled:opacity-60 transition-colors"
           >
             {pdfBusy ? (
               <InlineSpinner className="w-3.5 h-3.5 text-[#2B82C9] dark:text-[#60A5FA]" />
@@ -750,7 +751,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
           <button
             type="button"
             onClick={() => window.print()}
-            className="px-3 py-1.5 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#16202C] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#1F2A37] inline-flex items-center gap-1.5 transition-colors"
+            className="min-h-[36px] sm:min-h-0 px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#16202C] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#1F2A37] inline-flex items-center justify-center gap-1.5 transition-colors"
           >
             <Printer className="w-3.5 h-3.5 text-[#64748B] dark:text-[#94A3B8]" /> Print
           </button>
@@ -758,7 +759,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
             type="button"
             disabled={saving}
             onClick={() => void handlePersist('Draft')}
-            className="px-3.5 py-1.5 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#16202C] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#1F2A37] disabled:opacity-60 transition-colors"
+            className="flex-1 sm:flex-initial min-h-[36px] sm:min-h-0 px-3 sm:px-3.5 py-1.5 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#16202C] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#1F2A37] disabled:opacity-60 transition-colors whitespace-nowrap"
           >
             Save draft
           </button>
@@ -766,7 +767,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
             type="button"
             disabled={saving}
             onClick={() => void handlePersist(status === 'Draft' ? 'Sent' : status)}
-            className="px-4 py-1.5 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center gap-1.5 disabled:opacity-60 transition-colors"
+            className="flex-1 sm:flex-initial min-h-[36px] sm:min-h-0 px-3.5 sm:px-4 py-1.5 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center justify-center gap-1.5 disabled:opacity-60 transition-colors whitespace-nowrap"
           >
             {saving ? <InlineSpinner className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5" />}
             {saving ? 'Saving...' : editingInvoice ? 'Save changes' : isQuote ? 'Send quote' : 'Send'}
@@ -774,10 +775,50 @@ export const InvoiceEditorModal: React.FC<Props> = ({
         </div>
       </div>
 
+      {/* Mobile / Tablet Details vs Live Preview Switcher */}
+      <div className="no-print xl:hidden px-3.5 py-2 bg-white dark:bg-[#111923] border-b border-[#E5EAF0] dark:border-[#1F2A37] shrink-0">
+        <div
+          className="grid grid-cols-2 p-1 rounded-xl bg-[#F1F5F9] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37]"
+          role="tablist"
+          aria-label="Editor view"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mobileTab === 'edit'}
+            onClick={() => setMobileTab('edit')}
+            className={`py-1.5 px-2 text-xs font-medium rounded-lg transition-colors ${
+              mobileTab === 'edit'
+                ? 'bg-white dark:bg-[#16202C] text-[#111827] dark:text-[#F3F6FA] shadow-2xs'
+                : 'text-[#64748B] dark:text-[#94A3B8]'
+            }`}
+          >
+            Edit Details
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mobileTab === 'preview'}
+            onClick={() => setMobileTab('preview')}
+            className={`py-1.5 px-2 text-xs font-medium rounded-lg transition-colors font-inter-num truncate ${
+              mobileTab === 'preview'
+                ? 'bg-white dark:bg-[#16202C] text-[#111827] dark:text-[#F3F6FA] shadow-2xs'
+                : 'text-[#64748B] dark:text-[#94A3B8]'
+            }`}
+          >
+            Preview · {formatMoney(liveTotals.grandTotal, currency)}
+          </button>
+        </div>
+      </div>
+
       {/* Split Editor + Live Preview */}
-      <div className="flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-12 overflow-y-auto xl:overflow-hidden">
+      <div className="flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-12 overflow-hidden">
         {/* Left Form Controls */}
-        <div className="no-print xl:col-span-6 xl:h-full min-h-0 xl:overflow-y-auto p-4 sm:p-6 space-y-4 border-b xl:border-b-0 xl:border-r border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F8FAFC] dark:bg-[#0A0F16]">
+        <div
+          className={`no-print xl:col-span-6 h-full min-h-0 overflow-y-auto p-3.5 sm:p-6 space-y-4 border-b xl:border-b-0 xl:border-r border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F8FAFC] dark:bg-[#0A0F16] ${
+            mobileTab === 'edit' ? 'block' : 'hidden xl:block'
+          }`}
+        >
           {error && (
             <div className="text-xs bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-300 rounded-xl p-3">
               {error}
@@ -986,12 +1027,12 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                       <span className="text-[11px] font-inter-num text-[#64748B] dark:text-[#94A3B8]">
                         Item #{idx + 1} · {formatMoney(lineCalc.lineTotal, currency)}
                       </span>
-                      <div className="flex items-center gap-1">
+                      <div className="flex items-center gap-0.5 sm:gap-1">
                         <button
                           type="button"
                           aria-label={`Move item ${idx + 1} up`}
                           onClick={() => moveItem(idx, -1)}
-                          className="p-1 text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA]"
+                          className="p-2 sm:p-1 text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA]"
                         >
                           <ArrowUp className="w-3.5 h-3.5" />
                         </button>
@@ -999,7 +1040,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                           type="button"
                           aria-label={`Move item ${idx + 1} down`}
                           onClick={() => moveItem(idx, 1)}
-                          className="p-1 text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA]"
+                          className="p-2 sm:p-1 text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA]"
                         >
                           <ArrowDown className="w-3.5 h-3.5" />
                         </button>
@@ -1008,7 +1049,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                           aria-label={`Remove item ${idx + 1}`}
                           onClick={() => removeItem(idx)}
                           disabled={items.length <= 1}
-                          className="p-1 text-[#64748B] dark:text-[#94A3B8] hover:text-rose-500 disabled:opacity-30"
+                          className="p-2 sm:p-1 text-[#64748B] dark:text-[#94A3B8] hover:text-rose-500 disabled:opacity-30"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -1788,7 +1829,11 @@ export const InvoiceEditorModal: React.FC<Props> = ({
         </div>
 
         {/* Right Live A4 White-Paper Preview */}
-        <div className="xl:col-span-6 xl:h-full min-h-0 xl:overflow-y-auto p-4 sm:p-6 bg-[#F1F5F9] dark:bg-[#0A0F16]">
+        <div
+          className={`xl:col-span-6 h-full min-h-0 overflow-y-auto p-3 sm:p-6 bg-[#F1F5F9] dark:bg-[#0A0F16] ${
+            mobileTab === 'preview' ? 'block' : 'hidden xl:block'
+          }`}
+        >
           <div className="max-w-[780px] mx-auto">
             <InvoiceTemplateRenderer
               invoice={previewInvoice}

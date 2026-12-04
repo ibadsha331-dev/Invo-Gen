@@ -218,7 +218,7 @@ export const WorkspaceShell: React.FC = () => {
               key={item.id}
               type="button"
               onClick={() => navigate({ page: item.id })}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-[13.5px] transition-colors ${
+              className={`w-full flex items-center gap-3 px-3 py-2.5 min-h-[44px] lg:min-h-0 rounded-lg text-[13.5px] transition-colors ${
                 active
                   ? 'bg-[#E1EFFA] dark:bg-[#17304A] text-[#111827] dark:text-[#F3F6FA] font-medium'
                   : 'text-[#475569] dark:text-[#94A3B8] hover:bg-[#E8EEF4] dark:hover:bg-[#16202C] hover:text-[#111827] dark:hover:text-[#F3F6FA]'
@@ -312,8 +312,8 @@ export const WorkspaceShell: React.FC = () => {
       {/* Mobile Drawer Sidebar */}
       {mobileNavOpen && (
         <div className="no-print fixed inset-0 z-50 lg:hidden flex">
-          <div className="fixed inset-0 bg-black/50" onClick={() => setMobileNavOpen(false)} />
-          <aside className="relative w-60 max-w-[80vw] bg-[#F2F5F8] dark:bg-[#0D131C] border-r border-[#E5EAF0] dark:border-[#1F2A37] z-10">
+          <div className="fixed inset-0 bg-black/50 backdrop-blur-[1px]" onClick={() => setMobileNavOpen(false)} />
+          <aside className="relative w-68 max-w-[82vw] bg-[#F2F5F8] dark:bg-[#0D131C] border-r border-[#E5EAF0] dark:border-[#1F2A37] z-10 pb-[env(safe-area-inset-bottom,0px)]">
             {renderSidebarContent()}
           </aside>
         </div>
@@ -322,24 +322,24 @@ export const WorkspaceShell: React.FC = () => {
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top Utility Header Bar */}
-        <header className="no-print sticky top-0 z-30 bg-[#F8FAFC]/95 dark:bg-[#0A0F16]/95 backdrop-blur-sm border-b border-[#E5EAF0] dark:border-[#1F2A37] px-4 sm:px-8 lg:px-10 py-2.5">
-          <div className="max-w-[1220px] w-full mx-auto flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 min-w-0 lg:hidden">
+        <header className="no-print sticky top-0 z-30 bg-[#F8FAFC]/95 dark:bg-[#0A0F16]/95 backdrop-blur-sm border-b border-[#E5EAF0] dark:border-[#1F2A37] px-3.5 sm:px-8 lg:px-10 py-2.5">
+          <div className="max-w-[1220px] w-full mx-auto flex items-center justify-between gap-2 sm:gap-3">
+            <div className="flex items-center gap-2 min-w-0 lg:hidden shrink-0">
               <button
                 type="button"
                 aria-label="Open navigation menu"
                 onClick={() => setMobileNavOpen(true)}
-                className="p-1.5 rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923]"
+                className="w-9 h-9 inline-flex items-center justify-center rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923]"
               >
                 <Menu className="w-4 h-4" />
               </button>
-              <div className="flex items-center gap-2 min-w-0">
+              <div className="flex items-center gap-1.5 min-w-0">
                 <span
                   role="img"
                   aria-label="INVO GEN logo"
                   className="brand-logo-mark w-4 h-4"
                 />
-                <span className="font-display text-sm font-bold tracking-tight truncate">INVO GEN</span>
+                <span className="font-display text-sm font-bold tracking-tight truncate hidden xs:inline sm:inline">INVO GEN</span>
               </div>
             </div>
 
@@ -354,9 +354,9 @@ export const WorkspaceShell: React.FC = () => {
               </div>
             )}
 
-            <div className="flex items-center gap-2 ml-auto">
-              <div className="relative w-36 sm:w-64">
-                <Search className="w-3.5 h-3.5 text-[#94A3B8] absolute left-2.5 top-2.5 pointer-events-none" />
+            <div className="flex items-center gap-1.5 sm:gap-2 ml-auto min-w-0 flex-1 sm:flex-initial justify-end">
+              <div className="relative flex-1 max-w-[175px] sm:flex-initial sm:w-64 sm:max-w-none">
+                <Search className="w-3.5 h-3.5 text-[#94A3B8] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="search"
                   aria-label="Global workspace search"
@@ -365,16 +365,16 @@ export const WorkspaceShell: React.FC = () => {
                   onBlur={() => setTimeout(() => setSearchFocused(false), 180)}
                   onChange={(e) => setGlobalSearch(e.target.value)}
                   placeholder="Search..."
-                  className="w-full pl-8 pr-2.5 py-1.5 text-xs rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] placeholder-[#94A3B8] focus:outline-none focus:border-[#2B82C9] dark:focus:border-[#3B96DF]"
+                  className="w-full h-9 sm:h-auto pl-8 pr-2.5 py-1.5 text-xs rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] placeholder-[#94A3B8] focus:outline-none focus:border-[#2B82C9] dark:focus:border-[#3B96DF]"
                 />
                 {searchFocused && searchResults.length > 0 && (
-                  <div className="absolute right-0 sm:left-0 sm:right-0 top-full mt-1.5 min-w-[240px] bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl shadow-lg overflow-hidden z-50">
+                  <div className="fixed sm:absolute left-4 right-4 sm:left-0 sm:right-0 top-[56px] sm:top-full sm:mt-1.5 sm:min-w-[240px] bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl shadow-lg overflow-hidden z-50">
                     {searchResults.map((res, idx) => (
                       <button
                         key={idx}
                         type="button"
                         onMouseDown={res.onSelect}
-                        className="w-full px-3 py-2 text-left hover:bg-[#F2F5F8] dark:hover:bg-[#16202C] flex items-center justify-between gap-2 border-b last:border-b-0 border-[#E5EAF0] dark:border-[#1F2A37]"
+                        className="w-full px-3 py-2.5 text-left hover:bg-[#F2F5F8] dark:hover:bg-[#16202C] flex items-center justify-between gap-2 border-b last:border-b-0 border-[#E5EAF0] dark:border-[#1F2A37]"
                       >
                         <div className="min-w-0">
                           <p className="text-xs font-medium truncate">{res.label}</p>
@@ -394,19 +394,19 @@ export const WorkspaceShell: React.FC = () => {
                 aria-label="Toggle dark or light theme"
                 title={settings.theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
                 onClick={() => void updateSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' })}
-                className="inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923] text-xs text-[#475569] dark:text-[#CBD5E1] hover:text-[#111827] dark:hover:text-[#F3F6FA] transition-colors shrink-0"
+                className="inline-flex items-center justify-center gap-1.5 w-9 h-9 sm:w-auto sm:h-auto sm:py-1.5 sm:px-2.5 rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923] text-xs text-[#475569] dark:text-[#CBD5E1] hover:text-[#111827] dark:hover:text-[#F3F6FA] transition-colors shrink-0"
               >
                 {settings.theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
                 <span className="hidden sm:inline">{settings.theme === 'dark' ? 'Light' : 'Dark'}</span>
               </button>
 
-              <div className="relative">
+              <div className="relative shrink-0">
                 <button
                   type="button"
                   aria-label="Notifications"
                   title="Notifications"
                   onClick={() => setNotifOpen((o) => !o)}
-                  className="relative p-1.5 rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923] text-[#475569] dark:text-[#CBD5E1] hover:text-[#111827] dark:hover:text-[#F3F6FA] transition-colors"
+                  className="relative w-9 h-9 sm:w-auto sm:h-auto sm:p-1.5 inline-flex items-center justify-center rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923] text-[#475569] dark:text-[#CBD5E1] hover:text-[#111827] dark:hover:text-[#F3F6FA] transition-colors"
                 >
                   <Bell className="w-3.5 h-3.5" />
                   {unreadCount > 0 && (
@@ -417,7 +417,7 @@ export const WorkspaceShell: React.FC = () => {
                 </button>
 
                 {notifOpen && (
-                  <div className="absolute right-0 top-full mt-2 w-72 bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl shadow-xl p-3 space-y-2 z-50">
+                  <div className="fixed sm:absolute left-4 right-4 sm:left-auto sm:right-0 top-[56px] sm:top-full sm:mt-2 sm:w-72 bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl shadow-xl p-3 space-y-2 z-50">
                     <div className="flex items-center justify-between px-1">
                       <span className="text-xs font-semibold">Notifications</span>
                       {unreadCount > 0 && (
@@ -439,7 +439,7 @@ export const WorkspaceShell: React.FC = () => {
                             key={n.id}
                             type="button"
                             onClick={() => void markNotificationRead(n.id)}
-                            className={`w-full text-left py-2 px-1.5 rounded hover:bg-[#F2F5F8] dark:hover:bg-[#16202C] ${
+                            className={`w-full text-left py-2.5 px-1.5 rounded hover:bg-[#F2F5F8] dark:hover:bg-[#16202C] ${
                               n.read ? 'opacity-60' : ''
                             }`}
                           >
@@ -454,20 +454,26 @@ export const WorkspaceShell: React.FC = () => {
               </div>
             </div>
           </div>
-          {authMode === 'sandbox' && (
-            <div className="md:hidden mt-2 px-3 py-1.5 rounded-lg bg-[#E5F1FA] dark:bg-[#17304A]/70 border border-[#BFDBFE] dark:border-[#24476B] flex items-center justify-between gap-2">
-              <span className="text-[11px] font-medium text-[#1E6091] dark:text-[#6FB7EE] truncate">
-                You are in a demo account now
-              </span>
-              <span className="text-[11px] text-[#475569] dark:text-[#CBD5E1] shrink-0">
-                BEYOND MOTION
-              </span>
-            </div>
-          )}
         </header>
 
         {/* Main Viewport */}
-        <main className="flex-1 px-5 py-6 sm:px-8 sm:py-8 lg:px-10 lg:py-9 max-w-[1220px] w-full mx-auto">
+        <main className="flex-1 px-4 pt-4 pb-24 sm:px-8 sm:py-8 lg:px-10 lg:py-9 max-w-[1220px] w-full mx-auto">
+          {authMode === 'sandbox' && (
+            <div className="no-print md:hidden mb-4 px-3 py-2 rounded-xl bg-[#E5F1FA] dark:bg-[#17304A]/70 border border-[#BFDBFE] dark:border-[#24476B] flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold text-[#1E6091] dark:text-[#6FB7EE] truncate">
+                  Demo account · BEYOND MOTION
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAuthModalOpen(true)}
+                className="px-2.5 py-1 text-[11px] font-medium rounded-md bg-[#2B82C9] text-white shrink-0 whitespace-nowrap"
+              >
+                Sign In
+              </button>
+            </div>
+          )}
           {loadingData ? (
             activePage === 'dashboard' ? <DashboardSkeleton /> : <SkeletonTable rows={6} />
           ) : (
@@ -522,6 +528,46 @@ export const WorkspaceShell: React.FC = () => {
           )}
         </main>
       </div>
+
+      {/* Mobile Bottom Navigation Bar */}
+      <nav
+        aria-label="Mobile workspace navigation"
+        className="no-print lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-[#0D131C]/95 backdrop-blur-md border-t border-[#E5EAF0] dark:border-[#1F2A37] pb-[env(safe-area-inset-bottom,0px)]"
+      >
+        <div className="grid grid-cols-5">
+          {NAV_ITEMS.slice(0, 4).map((item) => {
+            const Icon = item.icon;
+            const active = activePage === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => navigate({ page: item.id })}
+                className={`min-h-[56px] flex flex-col items-center justify-center gap-1 px-1 text-[10.5px] font-medium transition-colors ${
+                  active
+                    ? 'text-[#2B82C9] dark:text-[#6FB7EE]'
+                    : 'text-[#64748B] dark:text-[#94A3B8]'
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="truncate max-w-full">{item.label}</span>
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen(true)}
+            className={`min-h-[56px] flex flex-col items-center justify-center gap-1 px-1 text-[10.5px] font-medium transition-colors ${
+              activePage === 'transactions' || activePage === 'reports' || activePage === 'settings'
+                ? 'text-[#2B82C9] dark:text-[#6FB7EE]'
+                : 'text-[#64748B] dark:text-[#94A3B8]'
+            }`}
+          >
+            <Menu className="w-4 h-4 shrink-0" />
+            <span>More</span>
+          </button>
+        </div>
+      </nav>
 
       <AuthModal open={authModalOpen} onClose={() => setAuthModalOpen(false)} />
     </div>

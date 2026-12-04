@@ -378,7 +378,7 @@ export const InvoiceTemplateRenderer: React.FC<Props> = ({ invoice, itemsOverrid
     return (
       <div className={containerCls} data-template="bold-statement">
         <div
-          className="px-8 py-7 border-b-4"
+          className="px-5 py-5 sm:px-8 sm:py-7 border-b-4"
           style={{
             backgroundColor: theme.darkPrimary,
             color: headerContrastText,
@@ -386,19 +386,19 @@ export const InvoiceTemplateRenderer: React.FC<Props> = ({ invoice, itemsOverrid
           }}
         >
           <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="flex items-start gap-4">
+            <div className="flex items-start gap-3 sm:gap-4 min-w-0">
               {resolvedLogoUrl && (
                 <img
                   src={resolvedLogoUrl}
                   alt={biz.businessName}
-                  className="w-12 h-12 object-contain rounded bg-white/10 p-1"
+                  className="w-10 h-10 sm:w-12 sm:h-12 object-contain rounded bg-white/10 p-1 shrink-0"
                 />
               )}
-              <div>
-                <h2 className="text-lg font-bold tracking-tight" style={{ color: headerContrastText }}>
+              <div className="min-w-0">
+                <h2 className="text-base sm:text-lg font-bold tracking-tight break-words" style={{ color: headerContrastText }}>
                   {biz.businessName}
                 </h2>
-                <p className="text-xs mt-1" style={{ color: headerSubText }}>
+                <p className="text-xs mt-1 break-words" style={{ color: headerSubText }}>
                   {[biz.email, biz.phone, biz.website].filter(Boolean).join(' · ')}
                 </p>
                 {biz.address && (
@@ -413,8 +413,8 @@ export const InvoiceTemplateRenderer: React.FC<Props> = ({ invoice, itemsOverrid
                 )}
               </div>
             </div>
-            <div className="text-right">
-              <div className="text-3xl font-extrabold tracking-tight" style={{ color: headerContrastText }}>
+            <div className="sm:text-right">
+              <div className="text-2xl sm:text-3xl font-extrabold tracking-tight" style={{ color: headerContrastText }}>
                 {isQuote ? 'QUOTE' : 'INVOICE'}
               </div>
               <div className="font-inter-num text-sm font-semibold mt-1" style={{ color: headerAccentText }}>
@@ -427,7 +427,7 @@ export const InvoiceTemplateRenderer: React.FC<Props> = ({ invoice, itemsOverrid
           </div>
         </div>
 
-        <div className="p-8 space-y-6">
+        <div className="p-5 sm:p-8 space-y-5 sm:space-y-6">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
             <div>
               <p className="text-[10px] font-bold tracking-wider mb-1.5" style={{ color: theme.secondary }}>
@@ -442,26 +442,26 @@ export const InvoiceTemplateRenderer: React.FC<Props> = ({ invoice, itemsOverrid
               {cli.taxNumber && <p className="text-[11px] text-slate-500 mt-1">Tax ID: {cli.taxNumber}</p>}
             </div>
             <div className="sm:text-right space-y-1.5 text-xs">
-              <div className="flex sm:justify-end gap-4">
+              <div className="flex justify-between sm:justify-end gap-4">
                 <span className="text-slate-500">Issue Date</span>
-                <span className="font-inter-num font-semibold text-slate-900 w-24 text-right">{invoice.issueDate}</span>
+                <span className="font-inter-num font-semibold text-slate-900 sm:w-24 text-right">{invoice.issueDate}</span>
               </div>
-              <div className="flex sm:justify-end gap-4">
+              <div className="flex justify-between sm:justify-end gap-4">
                 <span className="text-slate-500">{isQuote ? 'Valid Until' : 'Due Date'}</span>
-                <span className="font-inter-num font-semibold text-slate-900 w-24 text-right">{invoice.dueDate}</span>
+                <span className="font-inter-num font-semibold text-slate-900 sm:w-24 text-right">{invoice.dueDate}</span>
               </div>
-              <div className="flex sm:justify-end gap-4">
+              <div className="flex justify-between sm:justify-end gap-4">
                 <span className="text-slate-500">Terms</span>
-                <span className="font-medium text-slate-900 w-24 text-right">{invoice.paymentTerms || 'Net 15'}</span>
+                <span className="font-medium text-slate-900 sm:w-24 text-right">{invoice.paymentTerms || 'Net 15'}</span>
               </div>
-              <div className="flex sm:justify-end gap-4">
+              <div className="flex justify-between sm:justify-end gap-4">
                 <span className="text-slate-500">Currency</span>
-                <span className="font-inter-num font-medium text-slate-900 w-24 text-right">{currency}</span>
+                <span className="font-inter-num font-medium text-slate-900 sm:w-24 text-right">{currency}</span>
               </div>
               {invoice.referenceNumber && (
-                <div className="flex sm:justify-end gap-4">
+                <div className="flex justify-between sm:justify-end gap-4">
                   <span className="text-slate-500">Reference</span>
-                  <span className="font-inter-num font-medium text-slate-900 w-24 text-right">
+                  <span className="font-inter-num font-medium text-slate-900 sm:w-24 text-right">
                     {invoice.referenceNumber}
                   </span>
                 </div>
@@ -479,14 +479,14 @@ export const InvoiceTemplateRenderer: React.FC<Props> = ({ invoice, itemsOverrid
 
   if (tpl === 'minimal-editorial') {
     return (
-      <div className={`${containerCls} p-9 sm:p-11`} data-template="minimal-editorial">
+      <div className={`${containerCls} p-5 sm:p-11`} data-template="minimal-editorial">
         <div
-          className="flex flex-wrap items-start justify-between gap-6 pb-7 border-b"
+          className="flex flex-wrap items-start justify-between gap-4 sm:gap-6 pb-5 sm:pb-7 border-b"
           style={{ borderColor: theme.border }}
         >
           <div>
             <h2
-              className="text-4xl font-semibold tracking-tight"
+              className="text-3xl sm:text-4xl font-semibold tracking-tight"
               style={{ fontFamily: 'var(--font-editorial)', color: theme.primary }}
             >
               {isQuote ? 'Quote' : 'Invoice'}
@@ -495,13 +495,13 @@ export const InvoiceTemplateRenderer: React.FC<Props> = ({ invoice, itemsOverrid
               NO. {invoice.invoiceNumber} · {status.toUpperCase()}
             </p>
           </div>
-          <div className="text-right text-xs text-slate-600 space-y-0.5">
+          <div className="sm:text-right text-xs text-slate-600 space-y-0.5">
             {resolvedLogoUrl && (
-              <img src={resolvedLogoUrl} alt={biz.businessName} className="w-10 h-10 object-contain ml-auto mb-2" />
+              <img src={resolvedLogoUrl} alt={biz.businessName} className="w-10 h-10 object-contain sm:ml-auto mb-2" />
             )}
             <p className="text-sm font-semibold text-slate-900">{biz.businessName}</p>
             {biz.address && <p className="whitespace-pre-line">{biz.address}</p>}
-            <p>{[biz.email, biz.phone].filter(Boolean).join(' · ')}</p>
+            <p className="break-words">{[biz.email, biz.phone].filter(Boolean).join(' · ')}</p>
             {biz.taxNumber && <p className="text-[11px] text-slate-400">Tax ID: {biz.taxNumber}</p>}
           </div>
         </div>
@@ -543,26 +543,26 @@ export const InvoiceTemplateRenderer: React.FC<Props> = ({ invoice, itemsOverrid
     return (
       <div className={containerCls} data-template="modern-card">
         <div className="h-2" style={{ backgroundColor: theme.primary }} />
-        <div className="p-8 space-y-6">
+        <div className="p-5 sm:p-8 space-y-5 sm:space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-3.5">
+            <div className="flex items-center gap-3 min-w-0">
               {resolvedLogoUrl && (
                 <img
                   src={resolvedLogoUrl}
                   alt={biz.businessName}
-                  className="w-11 h-11 object-contain rounded-lg border p-1"
+                  className="w-10 h-10 sm:w-11 sm:h-11 object-contain rounded-lg border p-1 shrink-0"
                   style={{ borderColor: theme.border }}
                 />
               )}
-              <div>
-                <h2 className="text-lg font-bold text-slate-900">{biz.businessName}</h2>
-                <p className="text-xs text-slate-500">
+              <div className="min-w-0">
+                <h2 className="text-base sm:text-lg font-bold text-slate-900 break-words">{biz.businessName}</h2>
+                <p className="text-xs text-slate-500 break-words">
                   {[biz.email, biz.phone, biz.website].filter(Boolean).join(' · ')}
                 </p>
               </div>
             </div>
             <div
-              className="border rounded-lg px-4 py-2.5 text-right"
+              className="border rounded-lg px-3.5 py-2 sm:px-4 sm:py-2.5 sm:text-right"
               style={{ backgroundColor: theme.lightBg, borderColor: theme.border }}
             >
               <p className="text-[10px] font-bold tracking-wider" style={{ color: theme.primary }}>
@@ -616,28 +616,28 @@ export const InvoiceTemplateRenderer: React.FC<Props> = ({ invoice, itemsOverrid
   // Template 04 — Creative / Agency
   return (
     <div className={`${containerCls} flex`} data-template="creative-agency">
-      <div className="w-3 shrink-0" style={{ backgroundColor: theme.primary }} />
-      <div className="flex-1 p-8 space-y-6">
+      <div className="w-2 sm:w-3 shrink-0" style={{ backgroundColor: theme.primary }} />
+      <div className="flex-1 min-w-0 p-5 sm:p-8 space-y-5 sm:space-y-6">
         <div
           className="flex flex-wrap items-start justify-between gap-4 pb-5 border-b"
           style={{ borderColor: theme.border }}
         >
-          <div className="flex items-start gap-3">
+          <div className="flex items-start gap-3 min-w-0">
             {resolvedLogoUrl && (
-              <img src={resolvedLogoUrl} alt={biz.businessName} className="w-11 h-11 object-contain" />
+              <img src={resolvedLogoUrl} alt={biz.businessName} className="w-10 h-10 sm:w-11 sm:h-11 object-contain shrink-0" />
             )}
-            <div>
-              <h2 className="text-lg font-extrabold tracking-tight text-slate-900 uppercase">
+            <div className="min-w-0">
+              <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-slate-900 uppercase break-words">
                 {biz.businessName}
               </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <p className="text-xs text-slate-500 mt-0.5 break-words">
                 {[biz.website, biz.email, biz.phone].filter(Boolean).join('  |  ')}
               </p>
               {biz.address && <p className="text-xs text-slate-400 whitespace-pre-line mt-1">{biz.address}</p>}
             </div>
           </div>
-          <div className="text-right">
-            <span className="text-2xl font-black tracking-tight" style={{ color: theme.primary }}>
+          <div className="sm:text-right">
+            <span className="text-xl sm:text-2xl font-black tracking-tight" style={{ color: theme.primary }}>
               {isQuote ? 'QUOTE' : 'INVOICE'}
             </span>
             <p className="font-inter-num text-sm font-bold text-slate-900 mt-0.5">#{invoice.invoiceNumber}</p>

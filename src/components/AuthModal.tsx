@@ -122,12 +122,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   return (
     <ModalPortal>
       <div
-        className="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center bg-black/55 backdrop-blur-xs p-4"
+        className="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center bg-black/55 backdrop-blur-xs p-3 sm:p-4"
         role="dialog"
         aria-modal="true"
         aria-labelledby="auth-modal-title"
       >
-        <div className="my-auto w-full max-w-md bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-6 shadow-xl space-y-5 text-[#111827] dark:text-[#F3F6FA]">
+        <div className="my-auto w-full max-w-md bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-5 sm:p-6 shadow-xl space-y-5 text-[#111827] dark:text-[#F3F6FA]">
           <div className="flex items-start justify-between gap-4">
             <div>
               <h2 id="auth-modal-title" className="text-lg font-semibold tracking-tight">
@@ -154,7 +154,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 if (mode === 'update-password') clearPasswordRecovery();
                 onClose();
               }}
-              className="text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA] p-1 rounded-lg hover:bg-[#F4F7FA] dark:hover:bg-[#16202C]"
+              className="text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA] p-2 sm:p-1.5 rounded-lg hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] shrink-0"
             >
               <X className="w-4 h-4" />
             </button>
@@ -178,7 +178,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 type="button"
                 disabled={busy}
                 onClick={handleGoogle}
-                className="w-full py-2 px-4 rounded-lg bg-white dark:bg-[#16202C] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] font-medium text-sm hover:bg-[#F4F7FA] dark:hover:bg-[#17304A]/60 transition-colors flex items-center justify-center gap-2.5 disabled:opacity-60"
+                className="w-full min-h-[42px] sm:min-h-0 py-2.5 sm:py-2 px-4 rounded-lg bg-white dark:bg-[#16202C] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] font-medium text-sm hover:bg-[#F4F7FA] dark:hover:bg-[#17304A]/60 transition-colors flex items-center justify-center gap-2.5 disabled:opacity-60"
               >
                 <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
                   <path
@@ -282,7 +282,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             <button
               type="submit"
               disabled={busy}
-              className="w-full py-2 px-4 rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white font-medium text-sm transition-colors flex items-center justify-center gap-2 disabled:opacity-60"
+              className="w-full min-h-[42px] sm:min-h-0 py-2.5 sm:py-2 px-4 rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white font-medium text-sm transition-colors flex items-center justify-center gap-2 disabled:opacity-60"
             >
               {busy
                 ? 'Please wait...'
@@ -345,7 +345,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   type="button"
                   disabled={busy}
                   onClick={handleSandbox}
-                  className="w-full py-2 px-4 rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F8FAFC] dark:bg-[#16202C] hover:bg-[#F4F7FA] dark:hover:bg-[#17304A]/60 text-xs font-medium text-[#111827] dark:text-[#F3F6FA] transition-colors flex items-center justify-center gap-2"
+                  className="w-full min-h-[42px] sm:min-h-0 py-2.5 sm:py-2 px-4 rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F8FAFC] dark:bg-[#16202C] hover:bg-[#F4F7FA] dark:hover:bg-[#17304A]/60 text-xs font-medium text-[#111827] dark:text-[#F3F6FA] transition-colors flex items-center justify-center gap-2"
                 >
                   Explore Demo Account (Beyond Motion)
                 </button>

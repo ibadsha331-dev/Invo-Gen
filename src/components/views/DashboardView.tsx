@@ -195,19 +195,19 @@ export const DashboardView: React.FC<{
         <section
           aria-label="Financial Overview"
           data-testid="overview-summary-strip"
-          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"
+          className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4"
         >
           {kpiCards.map((kpi) => (
             <div
               key={kpi.label}
-              className={`${cardCls} p-5 flex flex-col justify-between gap-2 box-hover ${
+              className={`${cardCls} p-3.5 sm:p-5 flex flex-col justify-between gap-1.5 sm:gap-2 box-hover ${
                 kpi.highlight ? 'border-[#BFDDF4] dark:border-[#244E75]' : ''
               }`}
             >
-              <span className="text-xs font-medium text-[#64748B] dark:text-[#94A3B8]">
+              <span className="text-[11px] sm:text-xs font-medium text-[#64748B] dark:text-[#94A3B8]">
                 {kpi.label}
               </span>
-              <p className="font-display font-inter-num text-[26px] font-bold tracking-tight text-[#111827] dark:text-[#F3F6FA] leading-none">
+              <p className="font-display font-inter-num text-[19px] sm:text-[26px] font-bold tracking-tight text-[#111827] dark:text-[#F3F6FA] leading-tight break-words">
                 {kpi.value}
               </p>
               <span className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
@@ -235,82 +235,97 @@ export const DashboardView: React.FC<{
               </button>
             </div>
 
-            <div className="relative h-36 flex items-end gap-3 sm:gap-4 pt-4">
-              {monthlySeries.map((pt, idx) => {
-                const value = Math.max(pt.collected, pt.billed);
-                const heightPct = value > 0 ? Math.max(14, Math.round((value / maxBarValue) * 100)) : 10;
-                const isLatest = idx === monthlySeries.length - 1;
-                return (
-                  <div
-                    key={pt.key}
-                    onMouseEnter={() => setHoveredBarIdx(idx)}
-                    onMouseLeave={() => setHoveredBarIdx(null)}
-                    className="flex-1 flex flex-col items-center justify-end h-full relative group"
-                  >
-                    {hoveredBarIdx === idx && (
-                      <div className="absolute -top-11 z-20 bg-white dark:bg-[#16202C] text-[#111827] dark:text-[#F3F6FA] border border-[#E5EAF0] dark:border-[#334155] rounded-lg px-2.5 py-1.5 text-[11px] shadow-md whitespace-nowrap pointer-events-none">
-                        <p className="font-semibold">{pt.label}</p>
-                        <p className="font-inter-num text-[#64748B] dark:text-[#94A3B8]">
-                          Billed: {formatMoney(pt.billed, selectedCurrency)}
-                        </p>
-                        <p className="font-inter-num text-[#2B82C9] dark:text-[#6FB7EE]">
-                          Collected: {formatMoney(pt.collected, selectedCurrency)}
-                        </p>
+            <div className="overflow-x-auto pb-1 -mx-1 px-1">
+              <div
+                className={`relative h-48 flex items-end gap-2.5 sm:gap-4 pt-14 ${
+                  chartMonths === 12 ? 'min-w-[460px] sm:min-w-0' : ''
+                }`}
+              >
+                {monthlySeries.map((pt, idx) => {
+                  const value = Math.max(pt.collected, pt.billed);
+                  const heightPct = value > 0 ? Math.max(14, Math.round((value / maxBarValue) * 100)) : 10;
+                  const isLatest = idx === monthlySeries.length - 1;
+                  const tooltipPos =
+                    idx === 0
+                      ? 'left-0'
+                      : idx === monthlySeries.length - 1
+                        ? 'right-0'
+                        : 'left-1/2 -translate-x-1/2';
+                  return (
+                    <div
+                      key={pt.key}
+                      onMouseEnter={() => setHoveredBarIdx(idx)}
+                      onMouseLeave={() => setHoveredBarIdx(null)}
+                      onClick={() => setHoveredBarIdx((prev) => (prev === idx ? null : idx))}
+                      className="flex-1 flex flex-col items-center justify-end h-full relative group cursor-pointer"
+                    >
+                      {hoveredBarIdx === idx && (
+                        <div
+                          className={`absolute top-0 ${tooltipPos} z-20 bg-white dark:bg-[#16202C] text-[#111827] dark:text-[#F3F6FA] border border-[#E5EAF0] dark:border-[#334155] rounded-lg px-2.5 py-1.5 text-[11px] shadow-md whitespace-nowrap pointer-events-none`}
+                        >
+                          <p className="font-semibold">{pt.label}</p>
+                          <p className="font-inter-num text-[#64748B] dark:text-[#94A3B8]">
+                            Billed: {formatMoney(pt.billed, selectedCurrency)}
+                          </p>
+                          <p className="font-inter-num text-[#2B82C9] dark:text-[#6FB7EE]">
+                            Collected: {formatMoney(pt.collected, selectedCurrency)}
+                          </p>
+                        </div>
+                      )}
+                      <div className="w-full flex items-end justify-center h-[108px]">
+                        <div
+                          style={{ height: `${heightPct}%` }}
+                          className={`w-full rounded-t-md transition-all duration-200 ${
+                            isLatest
+                              ? 'bg-[#3B96DF] dark:bg-[#3B96DF]'
+                              : value > 0
+                                ? 'bg-[#BFE0F5] dark:bg-[#1E4366] group-hover:bg-[#93C8EA] dark:group-hover:bg-[#2A5D8C]'
+                                : 'bg-[#EEF2F6] dark:bg-[#16202C]'
+                          }`}
+                        />
                       </div>
-                    )}
-                    <div className="w-full flex items-end justify-center h-[108px]">
-                      <div
-                        style={{ height: `${heightPct}%` }}
-                        className={`w-full rounded-t-md transition-all duration-200 ${
-                          isLatest
-                            ? 'bg-[#3B96DF] dark:bg-[#3B96DF]'
-                            : value > 0
-                              ? 'bg-[#BFE0F5] dark:bg-[#1E4366] group-hover:bg-[#93C8EA] dark:group-hover:bg-[#2A5D8C]'
-                              : 'bg-[#EEF2F6] dark:bg-[#16202C]'
-                        }`}
-                      />
+                      <span className="mt-2.5 text-[11px] text-[#64748B] dark:text-[#94A3B8] whitespace-nowrap">
+                        {pt.label}
+                      </span>
                     </div>
-                    <span className="mt-2.5 text-[11px] text-[#64748B] dark:text-[#94A3B8] whitespace-nowrap">
-                      {pt.label}
-                    </span>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
           </section>
         </Reveal>
 
         <Reveal delayMs={70} className="lg:col-span-4 h-full">
-          <section className={`${cardCls} p-5 sm:p-6 h-full flex flex-col justify-between`}>
-            <h2 className="text-[15px] font-semibold text-[#111827] dark:text-[#F3F6FA] mb-4">
+          <section className={`${cardCls} p-4 sm:p-6 h-full flex flex-col justify-between`}>
+            <h2 className="text-[15px] font-semibold text-[#111827] dark:text-[#F3F6FA] mb-3.5 sm:mb-4">
               Quick actions
             </h2>
-            <div className="space-y-2.5 flex-1 flex flex-col justify-center">
+            <div className="grid grid-cols-2 lg:grid-cols-1 gap-2.5 flex-1 content-center">
               <button
                 type="button"
                 onClick={() => onNavigate({ page: 'invoices', action: 'new' })}
-                className="w-full py-2.5 px-4 text-[13px] font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#16202C]/60 text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F8FAFC] dark:hover:bg-[#16202C] transition-colors text-center"
+                className="w-full min-h-[42px] lg:min-h-0 py-2.5 px-3 sm:px-4 text-[13px] font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#16202C]/60 text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F8FAFC] dark:hover:bg-[#16202C] transition-colors text-center"
               >
                 Create invoice
               </button>
               <button
                 type="button"
                 onClick={() => onNavigate({ page: 'invoices', action: 'new-quote' })}
-                className="w-full py-2.5 px-4 text-[13px] font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#16202C]/60 text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F8FAFC] dark:hover:bg-[#16202C] transition-colors text-center"
+                className="w-full min-h-[42px] lg:min-h-0 py-2.5 px-3 sm:px-4 text-[13px] font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#16202C]/60 text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F8FAFC] dark:hover:bg-[#16202C] transition-colors text-center"
               >
                 Create quote
               </button>
               <button
                 type="button"
                 onClick={() => onNavigate({ page: 'payments', action: 'new' })}
-                className="w-full py-2.5 px-4 text-[13px] font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#16202C]/60 text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F8FAFC] dark:hover:bg-[#16202C] transition-colors text-center"
+                className="w-full min-h-[42px] lg:min-h-0 py-2.5 px-3 sm:px-4 text-[13px] font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#16202C]/60 text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F8FAFC] dark:hover:bg-[#16202C] transition-colors text-center"
               >
                 Record payment
               </button>
               <button
                 type="button"
                 onClick={() => onNavigate({ page: 'clients', action: 'new' })}
-                className="w-full py-2.5 px-4 text-[13px] font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#16202C]/60 text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F8FAFC] dark:hover:bg-[#16202C] transition-colors text-center"
+                className="w-full min-h-[42px] lg:min-h-0 py-2.5 px-3 sm:px-4 text-[13px] font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#16202C]/60 text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F8FAFC] dark:hover:bg-[#16202C] transition-colors text-center"
               >
                 Add client
               </button>
@@ -342,40 +357,70 @@ export const DashboardView: React.FC<{
                   No invoices created yet.
                 </p>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-sm">
-                    <thead>
-                      <tr className="bg-[#F4F7FA] dark:bg-[#16202C] border-b border-[#E5EAF0] dark:border-[#1F2A37] text-xs font-medium text-[#64748B] dark:text-[#94A3B8]">
-                        <th className="py-2.5 px-4 font-medium">Invoice</th>
-                        <th className="py-2.5 px-4 font-medium">Client</th>
-                        <th className="py-2.5 px-4 text-right font-medium">Amount</th>
-                        <th className="py-2.5 px-4 text-right font-medium">Status</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#E5EAF0] dark:divide-[#1F2A37]">
-                      {recentInvoices.map((inv) => (
-                        <tr
-                          key={inv.id}
-                          onClick={() => onNavigate({ page: 'invoices', invoiceId: inv.id })}
-                          className="cursor-pointer hover:bg-[#F8FAFC] dark:hover:bg-[#16202C]/60 transition-colors"
-                        >
-                          <td className="py-3 px-4 font-inter-num text-[13px] font-semibold text-[#111827] dark:text-[#F3F6FA] whitespace-nowrap">
+                <>
+                  {/* Mobile Recent Invoices List */}
+                  <div className="md:hidden divide-y divide-[#E5EAF0] dark:divide-[#1F2A37]">
+                    {recentInvoices.map((inv) => (
+                      <button
+                        key={inv.id}
+                        type="button"
+                        onClick={() => onNavigate({ page: 'invoices', invoiceId: inv.id })}
+                        className="w-full p-3.5 text-left flex items-center justify-between gap-3 hover:bg-[#F8FAFC] dark:hover:bg-[#16202C]/60 transition-colors"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-inter-num text-[13px] font-semibold text-[#111827] dark:text-[#F3F6FA]">
                             {inv.invoiceNumber}
-                          </td>
-                          <td className="py-3 px-4 text-[13px] text-[#334155] dark:text-[#CBD5E1] truncate max-w-[180px]">
+                          </p>
+                          <p className="text-xs text-[#64748B] dark:text-[#94A3B8] truncate mt-0.5">
                             {inv.clientSnapshot.company || inv.clientSnapshot.name}
-                          </td>
-                          <td className="py-3 px-4 text-right font-inter-num text-[13px] font-medium text-[#111827] dark:text-[#F3F6FA] whitespace-nowrap">
+                          </p>
+                        </div>
+                        <div className="text-right shrink-0 space-y-1">
+                          <p className="font-inter-num text-[13px] font-semibold text-[#111827] dark:text-[#F3F6FA]">
                             {formatMoney(inv.grandTotal, inv.currency)}
-                          </td>
-                          <td className="py-3 px-4 text-right">
-                            <StatusBadge status={getEffectiveInvoiceStatus(inv)} />
-                          </td>
+                          </p>
+                          <StatusBadge status={getEffectiveInvoiceStatus(inv)} />
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Desktop Table */}
+                  <div className="hidden md:block overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-sm">
+                      <thead>
+                        <tr className="bg-[#F4F7FA] dark:bg-[#16202C] border-b border-[#E5EAF0] dark:border-[#1F2A37] text-xs font-medium text-[#64748B] dark:text-[#94A3B8]">
+                          <th className="py-2.5 px-4 font-medium">Invoice</th>
+                          <th className="py-2.5 px-4 font-medium">Client</th>
+                          <th className="py-2.5 px-4 text-right font-medium">Amount</th>
+                          <th className="py-2.5 px-4 text-right font-medium">Status</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody className="divide-y divide-[#E5EAF0] dark:divide-[#1F2A37]">
+                        {recentInvoices.map((inv) => (
+                          <tr
+                            key={inv.id}
+                            onClick={() => onNavigate({ page: 'invoices', invoiceId: inv.id })}
+                            className="cursor-pointer hover:bg-[#F8FAFC] dark:hover:bg-[#16202C]/60 transition-colors"
+                          >
+                            <td className="py-3 px-4 font-inter-num text-[13px] font-semibold text-[#111827] dark:text-[#F3F6FA] whitespace-nowrap">
+                              {inv.invoiceNumber}
+                            </td>
+                            <td className="py-3 px-4 text-[13px] text-[#334155] dark:text-[#CBD5E1] truncate max-w-[180px]">
+                              {inv.clientSnapshot.company || inv.clientSnapshot.name}
+                            </td>
+                            <td className="py-3 px-4 text-right font-inter-num text-[13px] font-medium text-[#111827] dark:text-[#F3F6FA] whitespace-nowrap">
+                              {formatMoney(inv.grandTotal, inv.currency)}
+                            </td>
+                            <td className="py-3 px-4 text-right">
+                              <StatusBadge status={getEffectiveInvoiceStatus(inv)} />
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
               )}
             </div>
           </section>

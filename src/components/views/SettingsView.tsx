@@ -457,7 +457,7 @@ export const SettingsView: React.FC = () => {
           type="button"
           disabled={savingAll}
           onClick={() => void handleSaveAll()}
-          className="px-4 py-2 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center gap-1.5 disabled:opacity-60 transition-colors shadow-xs"
+          className="w-full sm:w-auto justify-center min-h-[38px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center gap-1.5 disabled:opacity-60 transition-colors shadow-xs"
         >
           {savingAll ? <InlineSpinner className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5" />}
           {savingAll ? 'Saving...' : 'Save changes'}
@@ -481,7 +481,7 @@ export const SettingsView: React.FC = () => {
       )}
 
       {/* Section Switcher Pills */}
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex flex-nowrap sm:flex-wrap items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 -mx-1 px-1 sm:mx-0 sm:px-0">
         {(
           [
             ['overview', 'General & Defaults'],
@@ -493,7 +493,7 @@ export const SettingsView: React.FC = () => {
             key={id}
             type="button"
             onClick={() => setSectionView(id)}
-            className={`px-3.5 py-1.5 text-xs font-medium rounded-full border transition-colors ${
+            className={`shrink-0 whitespace-nowrap px-3.5 py-1.5 text-xs font-medium rounded-full border transition-colors ${
               sectionView === id
                 ? 'bg-[#E5F1FA] dark:bg-[#17304A] border-[#7FB6E3] dark:border-[#3B96DF] text-[#1E6091] dark:text-[#6FB7EE]'
                 : 'bg-white dark:bg-[#111923] border-[#E5EAF0] dark:border-[#1F2A37] text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA]'
@@ -752,7 +752,7 @@ export const SettingsView: React.FC = () => {
                 </button>
               </div>
               {defaultTaxEnabled && (
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <input
                     aria-label="Default Tax Label"
                     value={defaultTaxLabel}
@@ -877,7 +877,7 @@ export const SettingsView: React.FC = () => {
             </div>
 
             {/* Dashed sky-blue QR box matching PDF Page 8 */}
-            <div className="p-4 rounded-xl border border-dashed border-[#7FB6E3] dark:border-[#244E74] bg-[#F3F8FD] dark:bg-[#0D1926] flex items-center gap-4">
+            <div className="p-4 rounded-xl border border-dashed border-[#7FB6E3] dark:border-[#244E74] bg-[#F3F8FD] dark:bg-[#0D1926] flex flex-col sm:flex-row items-start sm:items-center gap-3.5 sm:gap-4">
               <div className="w-16 h-16 rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white flex items-center justify-center overflow-hidden shrink-0">
                 {uploadingQr ? (
                   <InlineSpinner className="w-5 h-5 text-[#2B82C9]" />
@@ -895,7 +895,7 @@ export const SettingsView: React.FC = () => {
                   <QrCode className="w-7 h-7 text-[#2B82C9]" />
                 )}
               </div>
-              <div className="space-y-1.5 min-w-0">
+              <div className="space-y-1.5 min-w-0 w-full">
                 <p className="text-xs font-medium text-[#111827] dark:text-[#F3F6FA]">
                   {upiQrMode === 'static' ? 'Static UPI QR image' : 'Auto-generated dynamic QR'}
                 </p>
@@ -906,8 +906,8 @@ export const SettingsView: React.FC = () => {
                       : 'Upload QR from GPay, PhonePe, or Paytm'
                     : sampleUpiUri || 'Enter UPI ID above to preview QR'}
                 </p>
-                <div className="flex items-center gap-3">
-                  <label className="text-xs font-medium text-[#2B82C9] dark:text-[#60A5FA] hover:underline cursor-pointer">
+                <div className="flex items-center gap-4 pt-0.5">
+                  <label className="text-xs font-medium text-[#2B82C9] dark:text-[#60A5FA] hover:underline cursor-pointer py-1">
                     {upiStaticQrDataUrl ? 'Replace QR' : 'Upload QR'}
                     <input
                       type="file"
@@ -920,7 +920,7 @@ export const SettingsView: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setUpiStaticQrDataUrl('')}
-                      className="text-xs text-rose-500 hover:underline"
+                      className="text-xs text-rose-500 hover:underline py-1"
                     >
                       Remove
                     </button>
@@ -1224,16 +1224,16 @@ export const SettingsView: React.FC = () => {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
                 <div className="space-y-2">
                   <label className={labelCls}>Display Name</label>
-                  <div className="flex gap-2">
+                  <div className="flex flex-col sm:flex-row gap-2">
                     <input
                       value={displayName}
                       onChange={(e) => setDisplayName(e.target.value)}
-                      className={inputCls}
+                      className={`${inputCls} min-w-0 flex-1`}
                     />
                     <button
                       type="button"
                       onClick={() => void updateUserDisplayName(displayName)}
-                      className="px-3.5 py-2 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white"
+                      className="min-h-[38px] sm:min-h-0 px-3.5 py-2 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white shrink-0"
                     >
                       Save
                     </button>
@@ -1241,14 +1241,14 @@ export const SettingsView: React.FC = () => {
                 </div>
                 <div className="space-y-2">
                   <label className={labelCls}>New Password</label>
-                  <div className="flex gap-2">
+                  <div className="flex flex-col sm:flex-row gap-2">
                     <input
                       type="password"
                       minLength={6}
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
                       placeholder="Min 6 characters"
-                      className={inputCls}
+                      className={`${inputCls} min-w-0 flex-1`}
                     />
                     <button
                       type="button"
@@ -1267,7 +1267,7 @@ export const SettingsView: React.FC = () => {
                           });
                         }
                       }}
-                      className="px-3.5 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C]"
+                      className="min-h-[38px] sm:min-h-0 px-3.5 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] shrink-0"
                     >
                       Update
                     </button>
@@ -1281,18 +1281,18 @@ export const SettingsView: React.FC = () => {
             <h2 className="text-[15px] font-semibold text-[#111827] dark:text-[#F3F6FA]">
               Data Backup & Workspace Actions
             </h2>
-            <div className="flex flex-wrap gap-3">
+            <div className="grid grid-cols-1 sm:flex sm:flex-wrap gap-2.5 sm:gap-3">
               <button
                 type="button"
                 onClick={handleBackupJson}
-                className="px-4 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-2"
+                className="justify-center sm:justify-start min-h-[40px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-2"
               >
                 <Download className="w-3.5 h-3.5 text-[#2B82C9] dark:text-[#60A5FA]" />{' '}
                 Download JSON Backup
               </button>
               {authMode === 'cloud' ? (
                 <>
-                  <label className="px-4 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-2 cursor-pointer">
+                  <label className="justify-center sm:justify-start min-h-[40px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-2 cursor-pointer">
                     {importingBackup ? (
                       <InlineSpinner className="w-3.5 h-3.5 text-[#2B82C9]" />
                     ) : (
@@ -1311,7 +1311,7 @@ export const SettingsView: React.FC = () => {
                     type="button"
                     disabled={migratingFirebase}
                     onClick={() => void handleMigrateFromFirebase()}
-                    className="px-4 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-2 disabled:opacity-60"
+                    className="justify-center sm:justify-start min-h-[40px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-2 disabled:opacity-60"
                   >
                     {migratingFirebase ? (
                       <InlineSpinner className="w-3.5 h-3.5 text-[#2B82C9]" />
@@ -1323,7 +1323,7 @@ export const SettingsView: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => void loadSampleDataIntoCloud()}
-                    className="px-4 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-2"
+                    className="justify-center sm:justify-start min-h-[40px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-2"
                   >
                     <Database className="w-3.5 h-3.5 text-[#2B82C9] dark:text-[#60A5FA]" />{' '}
                     Load Starter Studio Data
@@ -1333,7 +1333,7 @@ export const SettingsView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => void resetSandboxData()}
-                  className="px-4 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-2"
+                  className="justify-center sm:justify-start min-h-[40px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-2"
                 >
                   <Database className="w-3.5 h-3.5 text-[#2B82C9] dark:text-[#60A5FA]" />{' '}
                   Reset Demo Data
@@ -1342,19 +1342,33 @@ export const SettingsView: React.FC = () => {
               <button
                 type="button"
                 onClick={() => void logout()}
-                className="px-4 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-2"
+                className="justify-center sm:justify-start min-h-[40px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-2"
               >
                 <LogOut className="w-3.5 h-3.5" /> Sign Out
               </button>
               <button
                 type="button"
                 onClick={() => setConfirmDeleteAcc(true)}
-                className="px-4 py-2 text-xs font-medium rounded-lg border border-rose-500/40 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 inline-flex items-center gap-2"
+                className="justify-center sm:justify-start min-h-[40px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-lg border border-rose-500/40 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 inline-flex items-center gap-2"
               >
                 <Trash2 className="w-3.5 h-3.5" /> Delete Account
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {(sectionView === 'overview' || sectionView === 'extended') && (
+        <div className="sm:hidden pt-1">
+          <button
+            type="button"
+            disabled={savingAll}
+            onClick={() => void handleSaveAll()}
+            className="w-full justify-center min-h-[42px] px-4 py-2.5 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center gap-1.5 disabled:opacity-60 transition-colors shadow-xs"
+          >
+            {savingAll ? <InlineSpinner className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5" />}
+            {savingAll ? 'Saving...' : 'Save changes'}
+          </button>
         </div>
       )}
 

@@ -77,7 +77,7 @@ export const ConfirmDialog: React.FC<{
         aria-modal="true"
         aria-labelledby="confirm-dialog-title"
       >
-        <div className="my-auto w-full max-w-md bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-6 shadow-xl space-y-4">
+        <div className="my-auto w-full max-w-md bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-5 sm:p-6 shadow-xl space-y-4">
           <div className="flex items-start gap-3">
             <div
               className={`p-2 rounded-lg shrink-0 ${
@@ -88,7 +88,7 @@ export const ConfirmDialog: React.FC<{
             >
               <AlertTriangle className="w-5 h-5" />
             </div>
-            <div className="space-y-1">
+            <div className="space-y-1 min-w-0">
               <h2 id="confirm-dialog-title" className="text-base font-semibold text-[#111827] dark:text-[#F3F6FA]">
                 {title}
               </h2>
@@ -100,7 +100,7 @@ export const ConfirmDialog: React.FC<{
               type="button"
               disabled={busy}
               onClick={onCancel}
-              className="px-4 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F2F5F8] dark:hover:bg-[#16202C] transition-colors"
+              className="px-4 py-2 min-h-[40px] sm:min-h-0 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F2F5F8] dark:hover:bg-[#16202C] transition-colors"
             >
               {cancelLabel}
             </button>
@@ -108,7 +108,7 @@ export const ConfirmDialog: React.FC<{
               type="button"
               disabled={busy}
               onClick={onConfirm}
-              className={`px-4 py-2 text-xs font-medium rounded-lg transition-colors disabled:opacity-60 ${
+              className={`px-4 py-2 min-h-[40px] sm:min-h-0 text-xs font-medium rounded-lg transition-colors disabled:opacity-60 ${
                 destructive
                   ? 'bg-rose-600 hover:bg-rose-500 text-white'
                   : 'bg-[#2B82C9] hover:bg-[#216CAD] text-white'
@@ -129,7 +129,7 @@ export const ToastContainer: React.FC<{
 }> = ({ toasts, onDismiss }) => {
   if (toasts.length === 0) return null;
   return (
-    <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none">
+    <div className="fixed bottom-20 lg:bottom-4 left-4 right-4 sm:left-auto z-50 flex flex-col gap-2 sm:max-w-sm sm:w-full pointer-events-none">
       {toasts.map((t) => {
         const icon =
           t.variant === 'success' ? (
@@ -152,7 +152,7 @@ export const ToastContainer: React.FC<{
             <div className="flex-1 min-w-0 font-sans">
               <p className="text-sm font-semibold text-[#111827] dark:text-[#F3F6FA] font-inter-num">{t.title}</p>
               {t.description && (
-                <p className="text-xs font-normal text-[#475569] dark:text-[#CBD5E1] mt-0.5 truncate font-inter-num">{t.description}</p>
+                <p className="text-xs font-normal text-[#475569] dark:text-[#CBD5E1] mt-0.5 line-clamp-2 sm:truncate font-inter-num">{t.description}</p>
               )}
             </div>
             <button

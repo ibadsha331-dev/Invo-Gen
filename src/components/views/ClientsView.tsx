@@ -233,22 +233,22 @@ export const ClientsView: React.FC<{
         </div>
 
         {/* Client Header & Financials */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className={`lg:col-span-5 ${cardCls} p-6 space-y-4`}>
-            <div>
-              <h2 className="text-xl font-semibold text-[#111827] dark:text-[#F3F6FA]">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6">
+          <div className={`lg:col-span-5 ${cardCls} p-4 sm:p-6 space-y-4 min-w-0`}>
+            <div className="min-w-0">
+              <h2 className="text-lg sm:text-xl font-semibold text-[#111827] dark:text-[#F3F6FA] break-words">
                 {profileClient.company || profileClient.name}
               </h2>
               {profileClient.company && (
-                <p className="text-sm text-[#475569] dark:text-[#CBD5E1]">
+                <p className="text-sm text-[#475569] dark:text-[#CBD5E1] break-words">
                   Primary Contact: {profileClient.name}
                 </p>
               )}
             </div>
             <div className="space-y-2 text-xs text-[#475569] dark:text-[#CBD5E1]">
               {profileClient.email && (
-                <p className="flex items-center gap-2">
-                  <Mail className="w-3.5 h-3.5 text-[#2B82C9] dark:text-[#6FB7EE]" />{' '}
+                <p className="flex items-center gap-2 min-w-0 break-all">
+                  <Mail className="w-3.5 h-3.5 text-[#2B82C9] dark:text-[#6FB7EE] shrink-0" />{' '}
                   {profileClient.email}
                 </p>
               )}
@@ -278,7 +278,7 @@ export const ClientsView: React.FC<{
             )}
           </div>
 
-          <div className={`lg:col-span-7 ${cardCls} p-6 space-y-4`}>
+          <div className={`lg:col-span-7 ${cardCls} p-4 sm:p-6 space-y-4 min-w-0`}>
             <h3 className="text-sm font-semibold text-[#111827] dark:text-[#F3F6FA]">
               Financial Standing by Currency
             </h3>
@@ -409,25 +409,25 @@ export const ClientsView: React.FC<{
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
           <button
             type="button"
             onClick={() => setImportOpen(true)}
-            className="px-3.5 py-2 text-[13px] font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F2F5F8] dark:hover:bg-[#16202C] inline-flex items-center gap-1.5 transition-colors"
+            className="flex-1 sm:flex-initial justify-center min-h-[38px] sm:min-h-0 px-3 sm:px-3.5 py-2 text-[13px] font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F2F5F8] dark:hover:bg-[#16202C] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
           >
             <Upload className="w-3.5 h-3.5" /> Import CSV
           </button>
           <button
             type="button"
             onClick={handleExportCsv}
-            className="px-3.5 py-2 text-[13px] font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F2F5F8] dark:hover:bg-[#16202C] inline-flex items-center gap-1.5 transition-colors"
+            className="flex-1 sm:flex-initial justify-center min-h-[38px] sm:min-h-0 px-3 sm:px-3.5 py-2 text-[13px] font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F2F5F8] dark:hover:bg-[#16202C] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
           >
             <Download className="w-3.5 h-3.5" /> Export CSV
           </button>
           <button
             type="button"
             onClick={() => openModal()}
-            className="px-4 py-2.5 text-[13px] font-medium rounded-lg bg-[#2B82C9] hover:bg-[#216CAD] text-white inline-flex items-center gap-1.5 shadow-xs transition-colors whitespace-nowrap shrink-0"
+            className="w-full sm:w-auto justify-center min-h-[40px] sm:min-h-0 px-4 py-2.5 text-[13px] font-medium rounded-lg bg-[#2B82C9] hover:bg-[#216CAD] text-white inline-flex items-center gap-1.5 shadow-xs transition-colors whitespace-nowrap shrink-0"
           >
             <Plus className="w-4 h-4" /> Add client
           </button>
@@ -448,18 +448,18 @@ export const ClientsView: React.FC<{
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center justify-between sm:justify-start gap-3 w-full sm:w-auto">
           <select
             aria-label="Sort clients"
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as 'name' | 'billed' | 'outstanding')}
-            className="px-3 py-2 text-xs rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#475569] dark:text-[#CBD5E1]"
+            className="flex-1 sm:flex-initial px-3 py-2 text-xs rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#475569] dark:text-[#CBD5E1]"
           >
             <option value="name">Sort: Name</option>
             <option value="billed">Sort: Highest Billed</option>
             <option value="outstanding">Sort: Highest Outstanding</option>
           </select>
-          <label className="inline-flex items-center gap-2 text-xs text-[#64748B] dark:text-[#94A3B8] cursor-pointer">
+          <label className="inline-flex items-center gap-2 text-xs text-[#64748B] dark:text-[#94A3B8] cursor-pointer py-1">
             <input
               type="checkbox"
               checked={showArchived}
@@ -481,7 +481,98 @@ export const ClientsView: React.FC<{
         />
       ) : (
         <div className={`${cardCls} overflow-hidden`}>
-          <div className="overflow-x-auto">
+          {/* Mobile Client Cards */}
+          <div className="md:hidden divide-y divide-[#E5EAF0] dark:divide-[#1F2A37]">
+            {enrichedClients.map(({ client, summary }) => (
+              <div key={client.id} className="p-4 space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedClientId(client.id)}
+                    className="text-left min-w-0 flex-1 group"
+                  >
+                    <p className="text-sm font-semibold text-[#111827] dark:text-[#F3F6FA] group-hover:text-[#2B82C9] dark:group-hover:text-[#6FB7EE] truncate">
+                      {client.company || client.name}
+                    </p>
+                    <p className="text-xs text-[#64748B] dark:text-[#94A3B8] truncate mt-0.5">
+                      {[client.company ? client.name : null, client.email]
+                        .filter(Boolean)
+                        .join(' · ') || client.country || 'Client'}
+                      {client.archived ? ' · Archived' : ''}
+                    </p>
+                  </button>
+                  <span className="shrink-0 text-[11px] font-inter-num font-medium px-2 py-0.5 rounded-full bg-[#F4F7FA] dark:bg-[#16202C] text-[#475569] dark:text-[#CBD5E1] border border-[#E5EAF0] dark:border-[#1F2A37]">
+                    {summary.invoiceCount} {summary.invoiceCount === 1 ? 'inv' : 'invs'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 pt-1 text-[11px]">
+                  <div className="p-2 rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C]">
+                    <p className="text-[#64748B] dark:text-[#94A3B8]">Billed</p>
+                    <p className="font-inter-num font-semibold text-[#111827] dark:text-[#F3F6FA] mt-0.5 truncate">
+                      {formatMoney(summary.primary.billed, settings.defaultCurrency)}
+                    </p>
+                  </div>
+                  <div className="p-2 rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C]">
+                    <p className="text-[#64748B] dark:text-[#94A3B8]">Paid</p>
+                    <p className="font-inter-num font-semibold text-[#1D8A4E] dark:text-emerald-400 mt-0.5 truncate">
+                      {formatMoney(summary.primary.received, settings.defaultCurrency)}
+                    </p>
+                  </div>
+                  <div className="p-2 rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C]">
+                    <p className="text-[#64748B] dark:text-[#94A3B8]">Due</p>
+                    <p className="font-inter-num font-semibold text-[#C56B19] dark:text-amber-400 mt-0.5 truncate">
+                      {formatMoney(summary.primary.outstanding, settings.defaultCurrency)}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#E5EAF0]/70 dark:border-[#1F2A37]/70">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedClientId(client.id)}
+                    className="text-xs font-medium text-[#2B82C9] dark:text-[#6FB7EE] py-1"
+                  >
+                    View Profile
+                  </button>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => openModal(client)}
+                      className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] text-[#475569] dark:text-[#CBD5E1] hover:bg-[#EEF2F6] dark:hover:bg-[#16202C] inline-flex items-center gap-1"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" /> Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void archiveClient(client.id, !client.archived)}
+                      className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] text-[#475569] dark:text-[#CBD5E1] hover:text-amber-600 hover:bg-[#EEF2F6] dark:hover:bg-[#16202C] inline-flex items-center gap-1"
+                    >
+                      {client.archived ? (
+                        <>
+                          <RotateCcw className="w-3.5 h-3.5" /> Restore
+                        </>
+                      ) : (
+                        <>
+                          <Archive className="w-3.5 h-3.5" /> Archive
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Delete ${client.name}`}
+                      onClick={() => setConfirmDeleteId(client.id)}
+                      className="p-2 rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] text-[#64748B] dark:text-[#94A3B8] hover:text-rose-600 hover:bg-[#EEF2F6] dark:hover:bg-[#16202C]"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left border-collapse text-sm">
               <thead>
                 <tr className="border-b border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F4F7FA] dark:bg-[#16202C] text-xs font-medium text-[#64748B] dark:text-[#94A3B8]">
@@ -572,14 +663,14 @@ export const ClientsView: React.FC<{
       {modalOpen && (
         <ModalPortal>
           <div
-            className="fixed inset-0 z-50 overflow-y-auto bg-black/45 backdrop-blur-xs p-4 flex items-center justify-center"
+            className="fixed inset-0 z-50 overflow-y-auto bg-black/45 backdrop-blur-xs p-3 sm:p-4 flex items-center justify-center"
             role="dialog"
             aria-modal="true"
             aria-labelledby="client-modal-title"
           >
             <form
               onSubmit={handleSave}
-              className="my-auto w-full max-w-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-6 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto text-[#111827] dark:text-[#F3F6FA]"
+              className="my-auto w-full max-w-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-5 sm:p-6 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto text-[#111827] dark:text-[#F3F6FA]"
             >
             <h2 id="client-modal-title" className="text-base font-semibold">
               {editingClient ? 'Edit Client' : 'Add Client'}
@@ -688,14 +779,14 @@ export const ClientsView: React.FC<{
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
-                className="px-4 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C]"
+                className="min-h-[40px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C]"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={saving}
-                className="px-4 py-2 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center gap-1.5 disabled:opacity-60"
+                className="min-h-[40px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center gap-1.5 disabled:opacity-60"
               >
                 {saving && <InlineSpinner />}
                 {saving ? 'Saving...' : editingClient ? 'Save Changes' : 'Create Client'}
