@@ -29,6 +29,7 @@ import {
   resolveInvoiceTheme,
 } from './invoiceColors';
 import { buildUpiUri, validateUpiId } from './upi';
+import { createSeedWorkspace } from './seedData';
 import type { Client, Invoice, Payment, Transaction } from '../types/models';
 
 test('decimal-safe line item and subtotal math avoids IEEE 754 float drift', () => {
@@ -582,4 +583,47 @@ test('Invoice CSV parser groups multi-row line items and distinguishes quotes fr
   assert.equal(qt.documentType, 'quote');
   assert.equal(qt.currency, 'USD');
   assert.equal(qt.items.length, 1);
+});
+
+test('demo workspace seed has realistic client/invoice counts and consistent totals and statuses', () => {
+  const seed = createSeedWorkspace('test_user');
+  assert.equal(seed.clients.length, 7);
+  const regularInvoices = seed.invoices.filter((d) => !isQuoteDocument(d));
+  assert.equal(regularInvoices.length, 13);
+  assert.equal(seed.invoices.length, 15);
+
+  for (const inv of seed.invoices) {
+    const calc = calculateInvoiceTotals({
+      items: inv.items ?? [],
+      currency: inv.currency,
+      taxEnabled: inv.taxEnabled,
+      taxMode: inv.taxMode,
+      discountType: inv.discountType,
+      discountValue: inv.discountValue,
+      invoiceTaxRate: inv.invoiceTaxRate,
+      additionalCharges: inv.additionalCharges,
+      amountPaid: inv.amountPaid,
+    });
+    assert.equal(inv.subtotal, calc.subtotal, `${inv.invoiceNumber} subtotal mismatch`);
+    assert.equal(inv.totalTaxes, calc.totalTaxes, `${inv.invoiceNumber} tax mismatch`);
+    assert.equal(inv.grandTotal, calc.grandTotal, `${inv.invoiceNumber} grandTotal mismatch`);
+    assert.equal(inv.outstandingBalance, calc.outstandingBalance, `${inv.invoiceNumber} balance mismatch`);
+
+    const linkedPayments = seed.payments.filter((p) => p.invoiceId === inv.id);
+    const paidSum = linkedPayments.reduce((s, p) => s + p.amount, 0);
+    assert.equal(paidSum, inv.amountPaid, `${inv.invoiceNumber} payment sum mismatch`);
+
+    const effective = computeInvoiceStatus(
+      {
+        currentStatus: inv.status,
+        grandTotal: inv.grandTotal,
+        amountPaid: inv.amountPaid,
+        dueDate: inv.dueDate,
+        currency: inv.currency,
+        documentType: inv.documentType,
+      },
+      '2026-12-03'
+    );
+    assert.equal(effective, inv.status, `${inv.invoiceNumber} status mismatch`);
+  }
 });

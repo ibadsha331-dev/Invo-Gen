@@ -240,8 +240,18 @@ export const WorkspaceShell: React.FC = () => {
       <div className="p-3 border-t border-[#E5EAF0] dark:border-[#1F2A37] space-y-2.5">
 
         {authMode === 'sandbox' && !sidebarCollapsed && (
-          <div className="p-2.5 rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] space-y-2">
-            <p className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8]">Local Workspace</p>
+          <div className="p-2.5 rounded-lg bg-[#E5F1FA]/70 dark:bg-[#17304A]/50 border border-[#BFDBFE] dark:border-[#24476B] space-y-2">
+            <div className="space-y-0.5">
+              <p className="text-[11px] font-semibold text-[#1E6091] dark:text-[#6FB7EE]">
+                You are in a demo account now
+              </p>
+              <p className="text-[11px] font-medium text-[#111827] dark:text-[#F3F6FA]">
+                BEYOND MOTION · Creative Media & Production
+              </p>
+              <p className="text-[10.5px] text-[#64748B] dark:text-[#94A3B8]">
+                We move ideas beyond imagination.
+              </p>
+            </div>
             <button
               type="button"
               onClick={() => setAuthModalOpen(true)}
@@ -332,6 +342,17 @@ export const WorkspaceShell: React.FC = () => {
                 <span className="font-display text-sm font-bold tracking-tight truncate">INVO GEN</span>
               </div>
             </div>
+
+            {authMode === 'sandbox' && (
+              <div className="hidden md:flex items-center gap-2.5 min-w-0 px-3 py-1 rounded-lg bg-[#E5F1FA] dark:bg-[#17304A]/70 border border-[#BFDBFE] dark:border-[#24476B]">
+                <span className="text-xs font-medium text-[#1E6091] dark:text-[#6FB7EE] truncate">
+                  You are in a demo account now
+                </span>
+                <span className="text-[11px] text-[#475569] dark:text-[#CBD5E1] hidden xl:inline truncate">
+                  · BEYOND MOTION (INR · IST UTC+5:30)
+                </span>
+              </div>
+            )}
 
             <div className="flex items-center gap-2 ml-auto">
               <div className="relative w-36 sm:w-64">
@@ -433,6 +454,16 @@ export const WorkspaceShell: React.FC = () => {
               </div>
             </div>
           </div>
+          {authMode === 'sandbox' && (
+            <div className="md:hidden mt-2 px-3 py-1.5 rounded-lg bg-[#E5F1FA] dark:bg-[#17304A]/70 border border-[#BFDBFE] dark:border-[#24476B] flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-[#1E6091] dark:text-[#6FB7EE] truncate">
+                You are in a demo account now
+              </span>
+              <span className="text-[11px] text-[#475569] dark:text-[#CBD5E1] shrink-0">
+                BEYOND MOTION
+              </span>
+            </div>
+          )}
         </header>
 
         {/* Main Viewport */}

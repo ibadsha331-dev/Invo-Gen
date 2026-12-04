@@ -1,7 +1,7 @@
 const DB_NAME = 'invo_gen_sandbox_db';
 const DB_VERSION = 1;
 const STORE_NAME = 'workspace';
-const KEY = 'state_v1';
+const KEY = 'state_v3';
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {

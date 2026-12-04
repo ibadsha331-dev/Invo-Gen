@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Database,
@@ -130,6 +130,39 @@ export const SettingsView: React.FC = () => {
   const [appearanceChoice, setAppearanceChoice] = useState<'light' | 'dark' | 'system'>(
     settings.theme
   );
+
+  useEffect(() => {
+    setBizName(businessProfile.businessName);
+    setBizLogo(businessProfile.logoDataUrl || '');
+    setBizEmail(businessProfile.email || '');
+    setBizPhone(businessProfile.phone || '');
+    setBizAddress(businessProfile.address || '');
+    setBizWebsite(businessProfile.website || '');
+    setBizCountry(businessProfile.country || '');
+    setBizTax(businessProfile.taxNumber || '');
+  }, [businessProfile]);
+
+  useEffect(() => {
+    setPrefix(settings.invoicePrefix);
+    setNextNumber(String(settings.nextInvoiceNumber));
+    setDefaultCurrency(settings.defaultCurrency);
+    setDefaultTaxEnabled(Boolean(settings.defaultTaxEnabled));
+    setDefaultTaxLabel(settings.defaultTaxLabel || 'GST');
+    setDefaultTaxRate(String(settings.defaultTaxRate));
+    setTaxMode(settings.taxMode);
+    setPaymentTerms(settings.defaultPaymentTerms);
+    setDefaultNotes(settings.defaultNotes);
+    setPaymentInstructions(settings.defaultPaymentInstructions);
+    setBankDetails(settings.bankDetails);
+    setPaymentLink(settings.paymentLink);
+    setDefaultTemplate(settings.defaultTemplate);
+    setUpiEnabled(Boolean(settings.upiEnabled));
+    setUpiId(settings.upiId || '');
+    setUpiPayeeName(settings.upiPayeeName || businessProfile.businessName);
+    setUpiQrMode(settings.upiQrMode || 'dynamic');
+    setUpiStaticQrDataUrl(settings.upiStaticQrDataUrl || '');
+    setUpiInstructions(settings.upiInstructions || '');
+  }, [settings, businessProfile.businessName]);
 
   // Account & loading feedback
   const [displayName, setDisplayName] = useState(activeUserName);
@@ -325,6 +358,22 @@ export const SettingsView: React.FC = () => {
         </button>
       </div>
 
+      {authMode === 'sandbox' && (
+        <div className="rounded-xl bg-[#E5F1FA]/80 dark:bg-[#17304A]/60 border border-[#BFDBFE] dark:border-[#24476B] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-xs font-semibold text-[#1E6091] dark:text-[#6FB7EE]">
+              You are in a demo account now
+            </p>
+            <p className="text-xs text-[#475569] dark:text-[#CBD5E1] mt-0.5">
+              BEYOND MOTION · Creative Media &amp; Production — We move ideas beyond imagination.
+            </p>
+          </div>
+          <span className="text-[11px] font-medium text-[#1E6091] dark:text-[#93C5FD]">
+            INR (₹) · IST (UTC+5:30)
+          </span>
+        </div>
+      )}
+
       {/* Section Switcher Pills */}
       <div className="flex flex-wrap items-center gap-1.5">
         {(
@@ -417,7 +466,7 @@ export const SettingsView: React.FC = () => {
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3 pt-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
               <div>
                 <label htmlFor="s-biz-phone" className={labelCls}>Phone</label>
                 <input
@@ -436,7 +485,81 @@ export const SettingsView: React.FC = () => {
                   className={inputCls}
                 />
               </div>
+              <div>
+                <label htmlFor="s-biz-website" className={labelCls}>Website</label>
+                <input
+                  id="s-biz-website"
+                  value={bizWebsite}
+                  onChange={(e) => setBizWebsite(e.target.value)}
+                  placeholder="www.beyondmotion.studio"
+                  className={inputCls}
+                />
+              </div>
+              <div>
+                <label htmlFor="s-biz-country" className={labelCls}>Country</label>
+                <input
+                  id="s-biz-country"
+                  value={bizCountry}
+                  onChange={(e) => setBizCountry(e.target.value)}
+                  placeholder="India"
+                  className={inputCls}
+                />
+              </div>
             </div>
+
+            {authMode === 'sandbox' && (
+              <div className="pt-3 border-t border-[#E5EAF0] dark:border-[#1F2A37] space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-semibold tracking-wide text-[#111827] dark:text-[#F3F6FA]">
+                      BEYOND MOTION.
+                    </p>
+                    <p className="text-[11px] font-medium text-[#2B82C9] dark:text-[#6FB7EE]">
+                      CREATIVE MEDIA &amp; PRODUCTION · FILM · DESIGN · MOTION · DIGITAL
+                    </p>
+                  </div>
+                  <span className="text-[11px] font-medium text-[#1E6091] dark:text-[#6FB7EE]">
+                    Demo agency profile
+                  </span>
+                </div>
+                <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2 text-xs bg-[#F8FAFC] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-lg p-3">
+                  <div>
+                    <dt className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">Brand name</dt>
+                    <dd className="font-medium text-[#111827] dark:text-[#F3F6FA]">BEYOND MOTION</dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">Founded</dt>
+                    <dd className="font-medium text-[#111827] dark:text-[#F3F6FA]">2020</dd>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <dt className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">Business type</dt>
+                    <dd className="font-medium text-[#111827] dark:text-[#F3F6FA]">
+                      Multimedia &amp; Creative Production Agency
+                    </dd>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <dt className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">Industry</dt>
+                    <dd className="font-medium text-[#111827] dark:text-[#F3F6FA]">
+                      Film, Advertising, Digital Media &amp; Design
+                    </dd>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <dt className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">Tagline</dt>
+                    <dd className="font-medium text-[#111827] dark:text-[#F3F6FA]">
+                      We move ideas beyond imagination.
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">Currency</dt>
+                    <dd className="font-medium text-[#111827] dark:text-[#F3F6FA]">INR (₹)</dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">Time zone</dt>
+                    <dd className="font-medium text-[#111827] dark:text-[#F3F6FA]">IST (UTC+5:30)</dd>
+                  </div>
+                </dl>
+              </div>
+            )}
           </section>
 
           {/* Card 2: Invoice defaults */}
@@ -976,7 +1099,7 @@ export const SettingsView: React.FC = () => {
               Signed in via{' '}
               {authMode === 'firebase'
                 ? 'Firebase Cloud Account'
-                : 'Interactive Local Workspace'}{' '}
+                : 'Demo Account — You are in a demo account now'}{' '}
               ({activeUserEmail})
             </p>
             {authMode === 'firebase' && (
@@ -1065,7 +1188,7 @@ export const SettingsView: React.FC = () => {
                   className="px-4 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-2"
                 >
                   <Database className="w-3.5 h-3.5 text-[#2B82C9] dark:text-[#60A5FA]" />{' '}
-                  Reset Sandbox Data
+                  Reset Demo Data
                 </button>
               )}
               <button

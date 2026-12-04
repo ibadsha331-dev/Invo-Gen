@@ -172,7 +172,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="Aarav Mehta"
+                placeholder="Your full name"
                 className="w-full px-3 py-2 text-sm rounded-lg bg-[#F8FAFC] dark:bg-[#0D141D] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] placeholder-[#94A3B8] focus:outline-none focus:border-[#2B82C9] dark:focus:border-[#60A5FA]"
               />
             </div>
@@ -257,7 +257,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             onClick={handleSandbox}
             className="w-full py-2 px-4 rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F8FAFC] dark:bg-[#16202C] hover:bg-[#F4F7FA] dark:hover:bg-[#17304A]/60 text-xs font-medium text-[#111827] dark:text-[#F3F6FA] transition-colors flex items-center justify-center gap-2"
           >
-            Open Local Workspace
+            Explore Demo Account (Beyond Motion)
           </button>
         </div>
         </div>

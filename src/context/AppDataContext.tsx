@@ -237,7 +237,12 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const enterSandboxMode = useCallback(async () => {
     setLoadingData(true);
     const stored = await loadSandboxState<WorkspaceDataset>();
-    if (stored && stored.businessProfile && stored.settings) {
+    if (
+      stored &&
+      stored.businessProfile &&
+      stored.settings &&
+      stored.businessProfile.businessName !== 'Aarav Mehta Studio'
+    ) {
       setDataset({
         ...stored,
         settings: {
@@ -2214,9 +2219,9 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const activeUserName =
     authMode === 'firebase'
       ? firebaseUser?.displayName || firebaseUser?.email?.split('@')[0] || 'Account'
-      : dataset.businessProfile.businessName || 'Aarav Mehta Studio';
+      : dataset.businessProfile.businessName || 'Beyond Motion Creative Studios Pvt. Ltd.';
   const activeUserEmail =
-    authMode === 'firebase' ? firebaseUser?.email || '' : dataset.businessProfile.email || 'billing@aaravstudio.in';
+    authMode === 'firebase' ? firebaseUser?.email || '' : dataset.businessProfile.email || 'hello@beyondmotion.studio';
   const activeUserPhoto =
     authMode === 'firebase' && firebaseUser?.photoURL ? firebaseUser.photoURL : '';
 
