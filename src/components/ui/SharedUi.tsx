@@ -9,37 +9,44 @@ export const ModalPortal: React.FC<{ children: React.ReactNode }> = ({ children 
   return createPortal(children, document.body);
 };
 
-export const StatusBadge: React.FC<{ status: InvoiceStatus | 'Received'; size?: 'sm' | 'md' }> = ({
-  status,
-  size = 'sm',
-}) => {
+export const StatusBadge: React.FC<{
+  status: InvoiceStatus | 'Received' | 'Invoice' | 'Payment' | 'Refund' | 'Adjustment' | 'Manual Entry' | 'Income';
+  size?: 'sm' | 'md';
+}> = ({ status, size = 'sm' }) => {
   const styles: Record<string, string> = {
-    Paid: 'bg-[#E6F5EC] dark:bg-emerald-500/15 text-[#1D8A4E] dark:text-emerald-400',
-    Accepted: 'bg-[#E6F5EC] dark:bg-emerald-500/15 text-[#1D8A4E] dark:text-emerald-400',
-    Received: 'bg-[#E6F5EC] dark:bg-emerald-500/15 text-[#1D8A4E] dark:text-emerald-400',
-    Completed: 'bg-[#E6F5EC] dark:bg-emerald-500/15 text-[#1D8A4E] dark:text-emerald-400',
-    Sent: 'bg-[#E5F1FA] dark:bg-[#19334D] text-[#2573B0] dark:text-[#6FB7EE]',
-    Viewed: 'bg-[#E5F1FA] dark:bg-[#19334D] text-[#2573B0] dark:text-[#6FB7EE]',
-    'In Progress': 'bg-[#FDF1E2] dark:bg-amber-500/15 text-[#C56B19] dark:text-amber-400',
-    'Partially Paid': 'bg-[#FDF1E2] dark:bg-amber-500/15 text-[#C56B19] dark:text-amber-400',
-    Pending: 'bg-[#FDF1E2] dark:bg-amber-500/15 text-[#C56B19] dark:text-amber-400',
-    'On Hold': 'bg-[#EFF2F6] dark:bg-[#1E293B] text-[#5B6778] dark:text-[#CBD5E1]',
-    'Not Started': 'bg-[#EFF2F6] dark:bg-[#1E293B] text-[#5B6778] dark:text-[#CBD5E1]',
-    Draft: 'bg-[#EFF2F6] dark:bg-[#1E293B] text-[#5B6778] dark:text-[#CBD5E1]',
-    Overdue: 'bg-[#FCEAEA] dark:bg-rose-500/15 text-[#C83A3A] dark:text-rose-400',
-    Declined: 'bg-[#FCEAEA] dark:bg-rose-500/15 text-[#C83A3A] dark:text-rose-400',
-    Expired: 'bg-[#FDF1E2] dark:bg-amber-500/15 text-[#C56B19] dark:text-amber-400',
-    Ghosted: 'bg-[#F1ECFA] dark:bg-violet-500/15 text-[#6D48B5] dark:text-violet-400',
-    Cancelled: 'bg-[#EFF2F6] dark:bg-[#1E293B] text-[#64748B] dark:text-[#94A3B8]',
+    Paid: 'bg-[#12a36a]/15 text-[#12a36a] dark:text-[#3ddc97]',
+    Accepted: 'bg-[#12a36a]/15 text-[#12a36a] dark:text-[#3ddc97]',
+    Received: 'bg-[#12a36a]/15 text-[#12a36a] dark:text-[#3ddc97]',
+    Completed: 'bg-[#12a36a]/15 text-[#12a36a] dark:text-[#3ddc97]',
+    Payment: 'bg-[#12a36a]/15 text-[#12a36a] dark:text-[#3ddc97]',
+    Income: 'bg-[#12a36a]/15 text-[#12a36a] dark:text-[#3ddc97]',
+    Sent: 'bg-[#1e78b4]/15 text-[#1e78b4] dark:bg-[#5ea6ff]/15 dark:text-[#5ea6ff]',
+    Viewed: 'bg-[#6f5ef0]/15 text-[#6f5ef0] dark:bg-[#a79bff]/15 dark:text-[#a79bff]',
+    Invoice: 'bg-[#6f5ef0]/15 text-[#6f5ef0] dark:bg-[#a79bff]/15 dark:text-[#a79bff]',
+    'In Progress': 'bg-[#d98a1a]/15 text-[#d98a1a] dark:bg-[#f5b44a]/15 dark:text-[#f5b44a]',
+    'Partially Paid': 'bg-[#d98a1a]/15 text-[#d98a1a] dark:bg-[#f5b44a]/15 dark:text-[#f5b44a]',
+    Pending: 'bg-[#d98a1a]/15 text-[#d98a1a] dark:bg-[#f5b44a]/15 dark:text-[#f5b44a]',
+    Expired: 'bg-[#d98a1a]/15 text-[#d98a1a] dark:bg-[#f5b44a]/15 dark:text-[#f5b44a]',
+    Adjustment: 'bg-[#d98a1a]/15 text-[#d98a1a] dark:bg-[#f5b44a]/15 dark:text-[#f5b44a]',
+    Overdue: 'bg-[#e5484d]/15 text-[#e5484d] dark:bg-[#ff6b6b]/15 dark:text-[#ff6b6b]',
+    Declined: 'bg-[#e5484d]/15 text-[#e5484d] dark:bg-[#ff6b6b]/15 dark:text-[#ff6b6b]',
+    Refund: 'bg-[#e5484d]/15 text-[#e5484d] dark:bg-[#ff6b6b]/15 dark:text-[#ff6b6b]',
+    Ghosted: 'bg-[#6f5ef0]/15 text-[#6f5ef0] dark:bg-[#a79bff]/15 dark:text-[#a79bff]',
+    'On Hold': 'bg-[#667085]/15 text-[#667085] dark:bg-[#7d889b]/15 dark:text-[#7d889b]',
+    'Not Started': 'bg-[#667085]/15 text-[#667085] dark:bg-[#7d889b]/15 dark:text-[#7d889b]',
+    Draft: 'bg-[#667085]/15 text-[#667085] dark:bg-[#7d889b]/15 dark:text-[#7d889b]',
+    Cancelled: 'bg-[#667085]/15 text-[#667085] dark:bg-[#7d889b]/15 dark:text-[#7d889b]',
+    'Manual Entry': 'bg-[#667085]/15 text-[#667085] dark:bg-[#7d889b]/15 dark:text-[#7d889b]',
   };
 
   const cls =
     styles[status] ??
-    'bg-[#EFF2F6] dark:bg-[#1E293B] text-[#5B6778] dark:text-[#CBD5E1]';
+    'bg-[#667085]/15 text-[#667085] dark:bg-[#7d889b]/15 dark:text-[#7d889b]';
+
   return (
     <span
-      className={`inline-flex items-center rounded-md font-sans font-medium whitespace-nowrap shrink-0 ${
-        size === 'sm' ? 'px-2.5 py-0.5 text-[11px]' : 'px-3 py-1 text-xs'
+      className={`inline-flex items-center rounded-full font-sans font-medium whitespace-nowrap shrink-0 ${
+        size === 'sm' ? 'px-[11px] py-[3px] text-[12px]' : 'px-3.5 py-1 text-xs'
       } ${cls}`}
     >
       {status}
@@ -72,27 +79,27 @@ export const ConfirmDialog: React.FC<{
   return (
     <ModalPortal>
       <div
-        className="fixed inset-0 z-50 overflow-y-auto bg-black/45 backdrop-blur-xs p-4 flex items-center justify-center"
+        className="fixed inset-0 z-50 overflow-y-auto bg-black/55 backdrop-blur-xs p-4 flex items-center justify-center"
         role="dialog"
         aria-modal="true"
         aria-labelledby="confirm-dialog-title"
       >
-        <div className="my-auto w-full max-w-md bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-5 sm:p-6 shadow-xl space-y-4">
+        <div className="my-auto w-full max-w-md bg-[var(--card)] border border-[var(--line)] rounded-[20px] p-6 shadow-[var(--sh)] space-y-4">
           <div className="flex items-start gap-3">
             <div
-              className={`p-2 rounded-lg shrink-0 ${
+              className={`p-2.5 rounded-[12px] shrink-0 ${
                 destructive
-                  ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400'
-                  : 'bg-[#E5F1FA] dark:bg-[#17304A] text-[#2B82C9] dark:text-[#6FB7EE]'
+                  ? 'bg-[#e5484d]/15 text-[var(--bad)]'
+                  : 'bg-[color-mix(in_srgb,var(--pri)_15%,transparent)] text-[var(--pri)]'
               }`}
             >
               <AlertTriangle className="w-5 h-5" />
             </div>
             <div className="space-y-1 min-w-0">
-              <h2 id="confirm-dialog-title" className="text-base font-semibold text-[#111827] dark:text-[#F3F6FA]">
+              <h2 id="confirm-dialog-title" className="font-display text-base font-medium text-[var(--ink)]">
                 {title}
               </h2>
-              <p className="text-sm text-[#475569] dark:text-[#CBD5E1]">{description}</p>
+              <p className="text-sm text-[var(--mute)]">{description}</p>
             </div>
           </div>
           <div className="flex items-center justify-end gap-2.5 pt-2">
@@ -100,7 +107,7 @@ export const ConfirmDialog: React.FC<{
               type="button"
               disabled={busy}
               onClick={onCancel}
-              className="px-4 py-2 min-h-[40px] sm:min-h-0 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F2F5F8] dark:hover:bg-[#16202C] transition-colors"
+              className="px-4 py-2 min-h-[40px] sm:min-h-0 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] transition-colors"
             >
               {cancelLabel}
             </button>
@@ -108,10 +115,10 @@ export const ConfirmDialog: React.FC<{
               type="button"
               disabled={busy}
               onClick={onConfirm}
-              className={`px-4 py-2 min-h-[40px] sm:min-h-0 text-xs font-medium rounded-lg transition-colors disabled:opacity-60 ${
+              className={`px-4 py-2 min-h-[40px] sm:min-h-0 text-xs font-medium rounded-full transition-colors disabled:opacity-60 ${
                 destructive
-                  ? 'bg-rose-600 hover:bg-rose-500 text-white'
-                  : 'bg-[#2B82C9] hover:bg-[#216CAD] text-white'
+                  ? 'bg-[var(--bad)] hover:opacity-90 text-white'
+                  : 'bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)]'
               }`}
             >
               {busy ? 'Working...' : confirmLabel}
@@ -129,37 +136,39 @@ export const ToastContainer: React.FC<{
 }> = ({ toasts, onDismiss }) => {
   if (toasts.length === 0) return null;
   return (
-    <div className="fixed bottom-20 lg:bottom-4 left-4 right-4 sm:left-auto z-50 flex flex-col gap-2 sm:max-w-sm sm:w-full pointer-events-none">
+    <div className="fixed bottom-4 sm:bottom-5 left-4 right-4 sm:left-auto sm:right-5 z-50 flex flex-col gap-2 sm:max-w-sm sm:w-full pointer-events-none">
       {toasts.map((t) => {
         const icon =
           t.variant === 'success' ? (
-            <CheckCircle2 className="w-4 h-4 text-[#1D8A4E] dark:text-emerald-400 shrink-0" />
+            <CheckCircle2 className="w-4 h-4 text-[var(--ok)] shrink-0" />
           ) : t.variant === 'error' ? (
-            <XCircle className="w-4 h-4 text-[#C83A3A] dark:text-rose-400 shrink-0" />
+            <XCircle className="w-4 h-4 text-[var(--bad)] shrink-0" />
           ) : t.variant === 'warning' ? (
-            <AlertTriangle className="w-4 h-4 text-[#C56B19] dark:text-amber-400 shrink-0" />
+            <AlertTriangle className="w-4 h-4 text-[var(--warn)] shrink-0" />
           ) : (
-            <Info className="w-4 h-4 text-[#2B82C9] dark:text-[#6FB7EE] shrink-0" />
+            <Info className="w-4 h-4 text-[var(--pri)] shrink-0" />
           );
 
         return (
           <div
             key={t.id}
             role="status"
-            className="pointer-events-auto flex items-start gap-3 bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl px-4 py-3 shadow-lg"
+            className="pointer-events-auto flex items-start gap-3 bg-[var(--card)] border border-[var(--line)] rounded-[16px] px-4 py-3 shadow-[var(--sh)]"
           >
             <div className="mt-0.5">{icon}</div>
             <div className="flex-1 min-w-0 font-sans">
-              <p className="text-sm font-semibold text-[#111827] dark:text-[#F3F6FA] font-inter-num">{t.title}</p>
+              <p className="text-sm font-medium text-[var(--ink)] font-inter-num">{t.title}</p>
               {t.description && (
-                <p className="text-xs font-normal text-[#475569] dark:text-[#CBD5E1] mt-0.5 line-clamp-2 sm:truncate font-inter-num">{t.description}</p>
+                <p className="text-xs text-[var(--mute)] mt-0.5 line-clamp-2 sm:truncate font-inter-num">
+                  {t.description}
+                </p>
               )}
             </div>
             <button
               type="button"
               aria-label={`Dismiss ${t.title}`}
               onClick={() => onDismiss(t.id)}
-              className="text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA] p-0.5"
+              className="text-[var(--mute)] hover:text-[var(--ink)] p-0.5"
             >
               <X className="w-4 h-4" />
             </button>
@@ -177,15 +186,15 @@ export const EmptyState: React.FC<{
   onAction?: () => void;
   icon?: React.ReactNode;
 }> = ({ title, description, actionLabel, onAction, icon }) => (
-  <div className="flex flex-col items-center justify-center text-center py-12 px-6 border border-dashed border-[#CBD5E1] dark:border-[#334155] rounded-xl bg-white/70 dark:bg-[#111923]">
-    {icon && <div className="mb-3 text-[#64748B] dark:text-[#94A3B8]">{icon}</div>}
-    <h3 className="text-sm font-semibold text-[#111827] dark:text-[#F3F6FA]">{title}</h3>
-    <p className="text-xs text-[#64748B] dark:text-[#94A3B8] max-w-md mt-1">{description}</p>
+  <div className="ig-card flex flex-col items-center justify-center text-center py-12 px-6">
+    {icon && <div className="mb-3 text-[var(--mute)]">{icon}</div>}
+    <h3 className="font-display text-base font-normal text-[var(--ink)]">{title}</h3>
+    <p className="text-xs text-[var(--mute)] max-w-md mt-1">{description}</p>
     {actionLabel && onAction && (
       <button
         type="button"
         onClick={onAction}
-        className="mt-4 px-4 py-2 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#216CAD] text-white transition-colors"
+        className="mt-4 px-5 py-2.5 text-xs font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] transition-all hover:-translate-y-0.5"
       >
         {actionLabel}
       </button>
@@ -194,14 +203,14 @@ export const EmptyState: React.FC<{
 );
 
 export const SkeletonTable: React.FC<{ rows?: number }> = ({ rows = 5 }) => (
-  <div className="border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl overflow-hidden bg-white dark:bg-[#111923]">
-    <div className="divide-y divide-[#E5EAF0] dark:divide-[#1F2A37]">
+  <div className="ig-card overflow-hidden">
+    <div className="divide-y divide-[var(--line)]">
       {Array.from({ length: rows }).map((_, i) => (
-        <div key={i} className="px-4 py-3.5 flex items-center gap-4 animate-pulse">
-          <div className="h-3.5 bg-[#EEF2F6] dark:bg-[#16202C] rounded w-24" />
-          <div className="h-3.5 bg-[#EEF2F6] dark:bg-[#16202C] rounded flex-1" />
-          <div className="h-3.5 bg-[#EEF2F6] dark:bg-[#16202C] rounded w-28" />
-          <div className="h-3.5 bg-[#EEF2F6] dark:bg-[#16202C] rounded w-20" />
+        <div key={i} className="px-5 py-4 flex items-center gap-4 animate-pulse">
+          <div className="h-3.5 bg-[var(--c2)] rounded-full w-24" />
+          <div className="h-3.5 bg-[var(--c2)] rounded-full flex-1" />
+          <div className="h-3.5 bg-[var(--c2)] rounded-full w-28" />
+          <div className="h-3.5 bg-[var(--c2)] rounded-full w-20" />
         </div>
       ))}
     </div>

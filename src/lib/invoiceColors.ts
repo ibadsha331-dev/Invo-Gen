@@ -207,18 +207,56 @@ export const INVOICE_PRESET_COLORS: InvoiceColorPreset[] = INVOICE_THEME_PRESETS
   hex: t.primary,
 }));
 
+export const GRADIENT_STUDIO_DEFAULT_THEME: InvoiceColorTheme = buildThemeFromPrimary(
+  '#7C3AED',
+  'Studio Sunset',
+  {
+    presetId: 'studio-sunset',
+    darkPrimary: '#5B21B6',
+    secondary: '#F43F5E',
+    lightBg: '#F3EEFC',
+    surface: '#F9F6FE',
+    tableHeader: '#7C3AED',
+    totalHighlight: '#7C3AED',
+    border: '#DDD6FE',
+  }
+);
+
+export const VALID_TEMPLATE_IDS: readonly InvoiceTemplateId[] = [
+  'bold-statement',
+  'minimal-editorial',
+  'modern-card',
+  'editorial-split',
+  'gradient-studio',
+  'framed-qr',
+] as const;
+
+export function normalizeTemplateId(templateId?: string | null): InvoiceTemplateId {
+  if (templateId && (VALID_TEMPLATE_IDS as readonly string[]).includes(templateId)) {
+    return templateId as InvoiceTemplateId;
+  }
+  if (templateId === 'creative-agency') {
+    return 'gradient-studio';
+  }
+  return 'minimal-editorial';
+}
+
 export const TEMPLATE_DEFAULT_THEMES: Record<InvoiceTemplateId, InvoiceColorTheme> = {
   'bold-statement': INVOICE_THEME_PRESETS[1], // Navy Blue
   'minimal-editorial': INVOICE_THEME_PRESETS[0], // Classic Black
   'modern-card': INVOICE_THEME_PRESETS[2], // Sky Blue
-  'creative-agency': INVOICE_THEME_PRESETS[3], // Royal Blue
+  'editorial-split': INVOICE_THEME_PRESETS[0], // Classic Black
+  'gradient-studio': GRADIENT_STUDIO_DEFAULT_THEME, // Studio Sunset
+  'framed-qr': INVOICE_THEME_PRESETS[8], // Charcoal Grey
 };
 
 export const TEMPLATE_DEFAULT_COLORS: Record<InvoiceTemplateId, string> = {
   'bold-statement': TEMPLATE_DEFAULT_THEMES['bold-statement'].primary,
   'minimal-editorial': TEMPLATE_DEFAULT_THEMES['minimal-editorial'].primary,
   'modern-card': TEMPLATE_DEFAULT_THEMES['modern-card'].primary,
-  'creative-agency': TEMPLATE_DEFAULT_THEMES['creative-agency'].primary,
+  'editorial-split': TEMPLATE_DEFAULT_THEMES['editorial-split'].primary,
+  'gradient-studio': TEMPLATE_DEFAULT_THEMES['gradient-studio'].primary,
+  'framed-qr': TEMPLATE_DEFAULT_THEMES['framed-qr'].primary,
 };
 
 export function findPresetThemeById(presetId?: string): InvoiceColorTheme | undefined {
@@ -234,11 +272,12 @@ export function findPresetThemeByPrimary(hex?: string): InvoiceColorTheme | unde
 }
 
 export function resolveInvoiceTheme(
-  templateId: InvoiceTemplateId,
+  templateId: InvoiceTemplateId | string | undefined,
   colorTheme?: Partial<InvoiceColorTheme> | null,
   legacyAccentColor?: string
 ): InvoiceColorTheme {
-  const templateDefault = TEMPLATE_DEFAULT_THEMES[templateId] ?? INVOICE_THEME_PRESETS[0];
+  const safeTemplateId = normalizeTemplateId(templateId);
+  const templateDefault = TEMPLATE_DEFAULT_THEMES[safeTemplateId] ?? INVOICE_THEME_PRESETS[0];
 
   if (colorTheme && colorTheme.primary) {
     const primary = normalizeHexColor(colorTheme.primary, templateDefault.primary);
@@ -270,10 +309,11 @@ export function resolveInvoiceTheme(
 }
 
 export function resolveInvoiceAccentColor(
-  templateId: InvoiceTemplateId,
+  templateId: InvoiceTemplateId | string | undefined,
   customAccent?: string
 ): string {
-  const def = TEMPLATE_DEFAULT_COLORS[templateId] ?? '#181B1A';
+  const safeTemplateId = normalizeTemplateId(templateId);
+  const def = TEMPLATE_DEFAULT_COLORS[safeTemplateId] ?? '#181B1A';
   return normalizeHexColor(customAccent, def);
 }
 

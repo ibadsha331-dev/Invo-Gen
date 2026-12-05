@@ -16,7 +16,9 @@ export type InvoiceTemplateId =
   | 'bold-statement'
   | 'minimal-editorial'
   | 'modern-card'
-  | 'creative-agency';
+  | 'editorial-split'
+  | 'gradient-studio'
+  | 'framed-qr';
 
 export type DocumentType = 'invoice' | 'quote';
 

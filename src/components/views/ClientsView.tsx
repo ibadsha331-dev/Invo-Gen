@@ -25,6 +25,7 @@ import {
   isQuoteDocument,
 } from '../../lib/finance';
 import { CsvImportModal } from '../modals/CsvImportModal';
+import { ClientAvatar } from '../ui/DataViz';
 import { InlineSpinner } from '../ui/MotionPrimitives';
 import { ConfirmDialog, EmptyState, ModalPortal, StatusBadge } from '../ui/SharedUi';
 import type { Client } from '../../types/models';
@@ -57,6 +58,11 @@ export const ClientsView: React.FC<{
   useEffect(() => {
     setSelectedClientId(initialClientId || null);
   }, [initialClientId]);
+
+  useEffect(() => {
+    document.getElementById('workspace-main-scroll')?.scrollTo({ top: 0, behavior: 'auto' });
+  }, [selectedClientId]);
+
   const [search, setSearch] = useState('');
   const [showArchived, setShowArchived] = useState(false);
   const [sortBy, setSortBy] = useState<'name' | 'billed' | 'outstanding'>('name');
@@ -184,11 +190,9 @@ export const ClientsView: React.FC<{
 
   const profileClient = selectedClientId ? clients.find((c) => c.id === selectedClientId) : null;
 
-  const cardCls =
-    'bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl shadow-[0_1px_2px_rgba(15,23,42,0.03)]';
   const inputCls =
-    'w-full px-3 py-2 text-sm rounded-lg bg-[#F8FAFC] dark:bg-[#0A0F16] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] focus:outline-none focus:border-[#2B82C9] dark:focus:border-[#3B96DF]';
-  const labelCls = 'block text-xs font-medium text-[#475569] dark:text-[#CBD5E1] mb-1';
+    'w-full px-3.5 py-2.5 text-sm rounded-[12px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] focus:outline-none focus:border-[var(--pri)]';
+  const labelCls = 'block text-xs font-medium text-[var(--mute)] mb-1.5';
 
   if (profileClient) {
     const summary = computeClientFinancialSummary(
@@ -198,14 +202,15 @@ export const ClientsView: React.FC<{
     );
     const clientInvoices = invoices.filter((i) => i.clientId === profileClient.id);
     const clientPayments = payments.filter((p) => p.clientId === profileClient.id);
+    const displayName = profileClient.company || profileClient.name;
 
     return (
-      <div className="space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
           <button
             type="button"
             onClick={() => setSelectedClientId(null)}
-            className="inline-flex items-center gap-2 text-sm font-medium text-[#475569] dark:text-[#CBD5E1] hover:text-[#111827] dark:hover:text-[#F3F6FA]"
+            className="inline-flex items-center gap-2 text-sm font-medium text-[var(--mute)] hover:text-[var(--ink)] transition-colors"
           >
             <ArrowLeft className="w-4 h-4" />
             Back to Clients
@@ -214,7 +219,7 @@ export const ClientsView: React.FC<{
             <button
               type="button"
               onClick={() => openModal(profileClient)}
-              className="px-3.5 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923] hover:bg-[#F2F5F8] dark:hover:bg-[#16202C] inline-flex items-center gap-1.5"
+              className="min-h-[40px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] hover:border-[var(--pri)] inline-flex items-center gap-1.5 transition-all"
             >
               <Edit3 className="w-3.5 h-3.5" /> Edit Client
             </button>
@@ -225,7 +230,7 @@ export const ClientsView: React.FC<{
                   ? onQuickCreateInvoiceForClient(profileClient.id)
                   : onNavigate({ page: 'invoices', action: 'new' })
               }
-              className="px-4 py-2 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#216CAD] text-white inline-flex items-center gap-1.5 transition-colors"
+              className="min-h-[40px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center gap-1.5 transition-all hover:-translate-y-0.5"
             >
               <FilePlus2 className="w-3.5 h-3.5" /> Create Invoice
             </button>
@@ -233,84 +238,83 @@ export const ClientsView: React.FC<{
         </div>
 
         {/* Client Header & Financials */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6">
-          <div className={`lg:col-span-5 ${cardCls} p-4 sm:p-6 space-y-4 min-w-0`}>
-            <div className="min-w-0">
-              <h2 className="text-lg sm:text-xl font-semibold text-[#111827] dark:text-[#F3F6FA] break-words">
-                {profileClient.company || profileClient.name}
-              </h2>
-              {profileClient.company && (
-                <p className="text-sm text-[#475569] dark:text-[#CBD5E1] break-words">
-                  Primary Contact: {profileClient.name}
-                </p>
-              )}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
+          <div className="lg:col-span-5 ig-card p-4 sm:p-[22px] space-y-4 min-w-0">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <ClientAvatar name={displayName} />
+              <div className="min-w-0">
+                <h2 className="font-display text-xl font-normal text-[var(--ink)] break-words">
+                  {displayName}
+                </h2>
+                {profileClient.company && (
+                  <p className="text-xs text-[var(--mute)] break-words">
+                    Primary Contact: {profileClient.name}
+                  </p>
+                )}
+              </div>
             </div>
-            <div className="space-y-2 text-xs text-[#475569] dark:text-[#CBD5E1]">
+            <div className="space-y-2.5 text-xs text-[var(--mute)] pt-2 border-t border-[var(--line)]">
               {profileClient.email && (
                 <p className="flex items-center gap-2 min-w-0 break-all">
-                  <Mail className="w-3.5 h-3.5 text-[#2B82C9] dark:text-[#6FB7EE] shrink-0" />{' '}
+                  <Mail className="w-3.5 h-3.5 text-[var(--pri)] shrink-0" />
                   {profileClient.email}
                 </p>
               )}
               {profileClient.phone && (
-                <p className="flex items-center gap-2">
-                  <Phone className="w-3.5 h-3.5 text-[#2B82C9] dark:text-[#6FB7EE]" />{' '}
+                <p className="flex items-center gap-2 font-inter-num">
+                  <Phone className="w-3.5 h-3.5 text-[var(--pri)] shrink-0" />
                   {profileClient.phone}
                 </p>
               )}
               {profileClient.billingAddress && (
                 <p className="flex items-start gap-2">
-                  <MapPin className="w-3.5 h-3.5 text-[#2B82C9] dark:text-[#6FB7EE] mt-0.5 shrink-0" />
+                  <MapPin className="w-3.5 h-3.5 text-[var(--pri)] mt-0.5 shrink-0" />
                   <span>{profileClient.billingAddress}</span>
                 </p>
               )}
-              {profileClient.taxNumber && <p>Tax ID: {profileClient.taxNumber}</p>}
+              {profileClient.taxNumber && (
+                <p className="font-inter-num">Tax ID: {profileClient.taxNumber}</p>
+              )}
             </div>
             {profileClient.notes && (
-              <div className="pt-3 border-t border-[#E5EAF0] dark:border-[#1F2A37]">
-                <p className="text-xs font-medium text-[#475569] dark:text-[#CBD5E1] mb-1">
-                  Internal Notes
-                </p>
-                <p className="text-xs text-[#111827] dark:text-[#F3F6FA] whitespace-pre-line">
-                  {profileClient.notes}
-                </p>
+              <div className="pt-3 border-t border-[var(--line)]">
+                <p className="text-xs font-medium text-[var(--mute)] mb-1">Internal Notes</p>
+                <p className="text-xs text-[var(--ink)] whitespace-pre-line">{profileClient.notes}</p>
               </div>
             )}
           </div>
 
-          <div className={`lg:col-span-7 ${cardCls} p-4 sm:p-6 space-y-4 min-w-0`}>
-            <h3 className="text-sm font-semibold text-[#111827] dark:text-[#F3F6FA]">
-              Financial Standing by Currency
+          <div className="lg:col-span-7 ig-card p-4 sm:p-[22px] space-y-4 min-w-0">
+            <h3 className="font-display text-[18px] font-normal text-[var(--ink)]">
+              Financial standing by currency
             </h3>
             {summary.byCurrency.length === 0 ? (
-              <p className="text-xs text-[#475569] dark:text-[#CBD5E1]">
+              <p className="text-xs text-[var(--mute)] py-6">
                 No issued invoices for this client yet.
               </p>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 {summary.byCurrency.map((row) => (
                   <div
                     key={row.currency}
-                    className="p-4 rounded-lg bg-[#F8FAFC] dark:bg-[#0A0F16] border border-[#E5EAF0] dark:border-[#1F2A37] space-y-2"
+                    className="p-4 rounded-[14px] bg-[var(--c2)] border border-[var(--line)] space-y-2.5"
                   >
-                    <p className="text-xs font-semibold text-[#2B82C9] dark:text-[#6FB7EE]">
-                      {row.currency}
-                    </p>
+                    <p className="text-xs font-semibold text-[var(--pri)]">{row.currency}</p>
                     <div className="flex justify-between text-xs">
-                      <span className="text-[#475569] dark:text-[#CBD5E1]">Total Billed</span>
-                      <span className="font-inter-num font-semibold">
+                      <span className="text-[var(--mute)]">Total Billed</span>
+                      <span className="font-inter-num font-medium text-[var(--ink)]">
                         {formatMoney(row.billed, row.currency)}
                       </span>
                     </div>
                     <div className="flex justify-between text-xs">
-                      <span className="text-[#475569] dark:text-[#CBD5E1]">Received</span>
-                      <span className="font-inter-num text-[#1D8A4E] dark:text-emerald-400 font-semibold">
+                      <span className="text-[var(--mute)]">Received</span>
+                      <span className="font-inter-num text-[var(--ok)] font-medium">
                         {formatMoney(row.received, row.currency)}
                       </span>
                     </div>
                     <div className="flex justify-between text-xs">
-                      <span className="text-[#475569] dark:text-[#CBD5E1]">Outstanding</span>
-                      <span className="font-inter-num text-[#C56B19] dark:text-amber-400 font-semibold">
+                      <span className="text-[var(--mute)]">Outstanding</span>
+                      <span className="font-inter-num text-[var(--warn)] font-medium">
                         {formatMoney(row.outstanding, row.currency)}
                       </span>
                     </div>
@@ -322,37 +326,37 @@ export const ClientsView: React.FC<{
         </div>
 
         {/* Client Invoices & Payments */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className={`${cardCls} p-5 space-y-3`}>
-            <h3 className="text-sm font-semibold text-[#111827] dark:text-[#F3F6FA]">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+          <div className="ig-card p-4 sm:p-[22px] space-y-3">
+            <h3 className="font-display text-[18px] font-normal text-[var(--ink)]">
               Invoices &amp; Quotes ({clientInvoices.length})
             </h3>
             {clientInvoices.length === 0 ? (
-              <p className="text-xs text-[#475569] dark:text-[#CBD5E1]">No invoices or quotes yet.</p>
+              <p className="text-xs text-[var(--mute)]">No invoices or quotes yet.</p>
             ) : (
-              <div className="divide-y divide-[#E5EAF0] dark:divide-[#1F2A37]">
+              <div className="divide-y divide-[var(--line)]">
                 {clientInvoices.map((inv) => (
                   <button
                     key={inv.id}
                     type="button"
                     onClick={() => onNavigate({ page: 'invoices', invoiceId: inv.id })}
-                    className="w-full py-2.5 flex items-center justify-between text-left hover:opacity-80"
+                    className="w-full py-3 flex items-center justify-between text-left hover:opacity-80 transition-opacity"
                   >
                     <div>
-                      <p className="text-xs font-inter-num font-semibold">
+                      <p className="text-xs font-inter-num font-medium text-[var(--ink)]">
                         {inv.invoiceNumber}
                         {isQuoteDocument(inv) && (
-                          <span className="ml-1.5 text-[10px] font-sans font-medium text-[#2B82C9] dark:text-[#6FB7EE]">
+                          <span className="ml-1.5 text-[11px] font-sans text-[var(--pri)]">
                             · Quote
                           </span>
                         )}
                       </p>
-                      <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
+                      <p className="text-[11px] text-[var(--mute)] font-inter-num">
                         {isQuoteDocument(inv) ? 'Valid until' : 'Due'} {inv.dueDate}
                       </p>
                     </div>
                     <div className="text-right space-y-1">
-                      <p className="text-xs font-inter-num font-semibold">
+                      <p className="text-xs font-inter-num font-medium text-[var(--ink)]">
                         {formatMoney(inv.grandTotal, inv.currency)}
                       </p>
                       <StatusBadge status={getEffectiveInvoiceStatus(inv)} />
@@ -363,27 +367,27 @@ export const ClientsView: React.FC<{
             )}
           </div>
 
-          <div className={`${cardCls} p-5 space-y-3`}>
-            <h3 className="text-sm font-semibold text-[#111827] dark:text-[#F3F6FA]">
+          <div className="ig-card p-4 sm:p-[22px] space-y-3">
+            <h3 className="font-display text-[18px] font-normal text-[var(--ink)]">
               Payments ({clientPayments.length})
             </h3>
             {clientPayments.length === 0 ? (
-              <p className="text-xs text-[#475569] dark:text-[#CBD5E1]">No payments recorded yet.</p>
+              <p className="text-xs text-[var(--mute)]">No payments recorded yet.</p>
             ) : (
-              <div className="divide-y divide-[#E5EAF0] dark:divide-[#1F2A37]">
+              <div className="divide-y divide-[var(--line)]">
                 {clientPayments.map((pay) => (
-                  <div key={pay.id} className="py-2.5 flex items-center justify-between gap-2">
+                  <div key={pay.id} className="py-3 flex items-center justify-between gap-2">
                     <div>
-                      <p className="text-xs font-medium">
+                      <p className="text-xs font-medium text-[var(--ink)]">
                         {pay.invoiceNumber
                           ? `Payment · ${pay.invoiceNumber}`
                           : `Receipt · ${getPaymentReceiptNumber(pay)}`}
                       </p>
-                      <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
+                      <p className="text-[11px] text-[var(--mute)] font-inter-num">
                         {pay.paymentDate} · {pay.method}
                       </p>
                     </div>
-                    <p className="text-xs font-inter-num text-[#1D8A4E] dark:text-emerald-400 font-semibold">
+                    <p className="text-xs font-inter-num text-[var(--ok)] font-medium">
                       +{formatMoney(pay.amount, pay.currency)}
                     </p>
                   </div>
@@ -397,54 +401,54 @@ export const ClientsView: React.FC<{
   }
 
   return (
-    <div className="space-y-6">
-      {/* Page Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
+    <div className="space-y-4">
+      {/* Page Header (.ph) */}
+      <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
         <div>
-          <h1 className="font-display text-[26px] sm:text-[28px] font-bold tracking-tight text-[#111827] dark:text-[#F3F6FA] leading-tight">
+          <h1 className="font-display font-light text-[30px] sm:text-[36px] leading-[1.1] tracking-[-0.03em] text-[var(--ink)]">
             Clients
           </h1>
-          <p className="text-[13px] text-[#64748B] dark:text-[#94A3B8] mt-1">
-            People and businesses you bill
+          <p className="text-[var(--mute)] mt-1.5 text-sm font-inter-num">
+            {enrichedClients.length} {enrichedClients.length === 1 ? 'client' : 'clients'}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 sm:gap-2.5 w-full sm:w-auto">
           <button
             type="button"
             onClick={() => setImportOpen(true)}
-            className="flex-1 sm:flex-initial justify-center min-h-[38px] sm:min-h-0 px-3 sm:px-3.5 py-2 text-[13px] font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F2F5F8] dark:hover:bg-[#16202C] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+            className="min-h-[42px] sm:min-h-0 justify-center px-3.5 sm:px-4 py-2.5 text-[13px] font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-1.5 transition-all hover:-translate-y-0.5 whitespace-nowrap"
           >
-            <Upload className="w-3.5 h-3.5" /> Import CSV
+            <Upload className="w-3.5 h-3.5 text-[var(--mute)]" /> Import CSV
           </button>
           <button
             type="button"
             onClick={handleExportCsv}
-            className="flex-1 sm:flex-initial justify-center min-h-[38px] sm:min-h-0 px-3 sm:px-3.5 py-2 text-[13px] font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F2F5F8] dark:hover:bg-[#16202C] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+            className="min-h-[42px] sm:min-h-0 justify-center px-3.5 sm:px-4 py-2.5 text-[13px] font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-1.5 transition-all hover:-translate-y-0.5 whitespace-nowrap"
           >
-            <Download className="w-3.5 h-3.5" /> Export CSV
+            <Download className="w-3.5 h-3.5 text-[var(--mute)]" /> Export CSV
           </button>
           <button
             type="button"
             onClick={() => openModal()}
-            className="w-full sm:w-auto justify-center min-h-[40px] sm:min-h-0 px-4 py-2.5 text-[13px] font-medium rounded-lg bg-[#2B82C9] hover:bg-[#216CAD] text-white inline-flex items-center gap-1.5 shadow-xs transition-colors whitespace-nowrap shrink-0"
+            className="col-span-2 sm:col-span-1 w-full sm:w-auto min-h-[44px] sm:min-h-0 justify-center px-[18px] py-2.5 text-[14px] font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center gap-2 transition-all hover:-translate-y-0.5 whitespace-nowrap shrink-0"
           >
-            <Plus className="w-4 h-4" /> Add client
+            <Plus className="w-[18px] h-[18px]" /> Add client
           </button>
         </div>
       </div>
 
       {/* Search & Controls */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="relative w-full sm:w-72">
-          <Search className="w-3.5 h-3.5 text-[#94A3B8] absolute left-3 top-2.5" />
+        <div className="relative w-full sm:w-[300px]">
+          <Search className="w-4 h-4 text-[var(--mute)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="search"
             aria-label="Search clients"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search clients"
-            className="w-full pl-8 pr-3 py-2 text-[13px] rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] placeholder-[#94A3B8] focus:outline-none focus:border-[#2B82C9] dark:focus:border-[#3B96DF]"
+            className="w-full pl-10 pr-3.5 py-2.5 text-sm rounded-[12px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] placeholder-[var(--mute)] focus:outline-none focus:border-[var(--pri)]"
           />
         </div>
 
@@ -453,24 +457,25 @@ export const ClientsView: React.FC<{
             aria-label="Sort clients"
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as 'name' | 'billed' | 'outstanding')}
-            className="flex-1 sm:flex-initial px-3 py-2 text-xs rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#475569] dark:text-[#CBD5E1]"
+            className="flex-1 sm:flex-initial px-3.5 py-2 text-xs rounded-full bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] focus:outline-none focus:border-[var(--pri)]"
           >
             <option value="name">Sort: Name</option>
             <option value="billed">Sort: Highest Billed</option>
             <option value="outstanding">Sort: Highest Outstanding</option>
           </select>
-          <label className="inline-flex items-center gap-2 text-xs text-[#64748B] dark:text-[#94A3B8] cursor-pointer py-1">
+          <label className="inline-flex items-center gap-2 text-xs text-[var(--mute)] cursor-pointer py-1">
             <input
               type="checkbox"
               checked={showArchived}
               onChange={(e) => setShowArchived(e.target.checked)}
-              className="rounded accent-[#2B82C9]"
+              className="rounded accent-[var(--pri)]"
             />
             Show archived
           </label>
         </div>
       </div>
 
+      {/* 3-Column Client Card Grid (.g3) */}
       {enrichedClients.length === 0 ? (
         <EmptyState
           title="No clients match your filter"
@@ -480,182 +485,112 @@ export const ClientsView: React.FC<{
           icon={<Users className="w-8 h-8" />}
         />
       ) : (
-        <div className={`${cardCls} overflow-hidden`}>
-          {/* Mobile Client Cards */}
-          <div className="md:hidden divide-y divide-[#E5EAF0] dark:divide-[#1F2A37]">
-            {enrichedClients.map(({ client, summary }) => (
-              <div key={client.id} className="p-4 space-y-3">
-                <div className="flex items-start justify-between gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedClientId(client.id)}
-                    className="text-left min-w-0 flex-1 group"
-                  >
-                    <p className="text-sm font-semibold text-[#111827] dark:text-[#F3F6FA] group-hover:text-[#2B82C9] dark:group-hover:text-[#6FB7EE] truncate">
-                      {client.company || client.name}
-                    </p>
-                    <p className="text-xs text-[#64748B] dark:text-[#94A3B8] truncate mt-0.5">
-                      {[client.company ? client.name : null, client.email]
-                        .filter(Boolean)
-                        .join(' · ') || client.country || 'Client'}
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+          {enrichedClients.map(({ client, summary }) => {
+            const displayName = client.company || client.name;
+            const billed = summary.primary.billed;
+            const outstanding = summary.primary.outstanding;
+            const paidPct = billed > 0 ? Math.max(0, Math.min(100, 100 - (outstanding / billed) * 100)) : 0;
+
+            return (
+              <div
+                key={client.id}
+                role="button"
+                tabIndex={0}
+                onClick={() => setSelectedClientId(client.id)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') setSelectedClientId(client.id);
+                }}
+                className="ig-card p-4 sm:p-[22px] grid gap-4 sm:gap-[18px] cursor-pointer box-hover group min-w-0"
+              >
+                {/* Card Header with Avatar + Actions */}
+                <div className="flex items-center gap-3 min-w-0">
+                  <ClientAvatar name={displayName} />
+                  <div className="flex-1 min-w-0">
+                    <b className="block font-medium text-[var(--ink)] truncate group-hover:text-[var(--pri)] transition-colors">
+                      {displayName}
+                    </b>
+                    <small className="block text-xs text-[var(--mute)] truncate">
+                      {client.email || client.name || client.country || 'Client'}
                       {client.archived ? ' · Archived' : ''}
-                    </p>
-                  </button>
-                  <span className="shrink-0 text-[11px] font-inter-num font-medium px-2 py-0.5 rounded-full bg-[#F4F7FA] dark:bg-[#16202C] text-[#475569] dark:text-[#CBD5E1] border border-[#E5EAF0] dark:border-[#1F2A37]">
-                    {summary.invoiceCount} {summary.invoiceCount === 1 ? 'inv' : 'invs'}
-                  </span>
-                </div>
+                    </small>
+                  </div>
 
-                <div className="grid grid-cols-3 gap-2 pt-1 text-[11px]">
-                  <div className="p-2 rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C]">
-                    <p className="text-[#64748B] dark:text-[#94A3B8]">Billed</p>
-                    <p className="font-inter-num font-semibold text-[#111827] dark:text-[#F3F6FA] mt-0.5 truncate">
-                      {formatMoney(summary.primary.billed, settings.defaultCurrency)}
-                    </p>
-                  </div>
-                  <div className="p-2 rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C]">
-                    <p className="text-[#64748B] dark:text-[#94A3B8]">Paid</p>
-                    <p className="font-inter-num font-semibold text-[#1D8A4E] dark:text-emerald-400 mt-0.5 truncate">
-                      {formatMoney(summary.primary.received, settings.defaultCurrency)}
-                    </p>
-                  </div>
-                  <div className="p-2 rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C]">
-                    <p className="text-[#64748B] dark:text-[#94A3B8]">Due</p>
-                    <p className="font-inter-num font-semibold text-[#C56B19] dark:text-amber-400 mt-0.5 truncate">
-                      {formatMoney(summary.primary.outstanding, settings.defaultCurrency)}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#E5EAF0]/70 dark:border-[#1F2A37]/70">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedClientId(client.id)}
-                    className="text-xs font-medium text-[#2B82C9] dark:text-[#6FB7EE] py-1"
+                  {/* Inline Quick Actions */}
+                  <div
+                    className="flex items-center gap-0.5 opacity-100 [@media(hover:hover)]:lg:opacity-0 [@media(hover:hover)]:lg:group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0"
+                    onClick={(e) => e.stopPropagation()}
                   >
-                    View Profile
-                  </button>
-                  <div className="flex items-center gap-1">
                     <button
                       type="button"
+                      aria-label={`Edit ${displayName}`}
+                      title="Edit client"
                       onClick={() => openModal(client)}
-                      className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] text-[#475569] dark:text-[#CBD5E1] hover:bg-[#EEF2F6] dark:hover:bg-[#16202C] inline-flex items-center gap-1"
+                      className="min-w-[36px] min-h-[36px] sm:min-w-[32px] sm:min-h-[32px] grid place-items-center rounded-lg text-[var(--mute)] hover:text-[var(--pri)] hover:bg-[var(--c2)]"
                     >
-                      <Edit3 className="w-3.5 h-3.5" /> Edit
+                      <Edit3 className="w-3.5 h-3.5" />
                     </button>
                     <button
                       type="button"
+                      aria-label={client.archived ? `Restore ${displayName}` : `Archive ${displayName}`}
+                      title={client.archived ? 'Restore client' : 'Archive client'}
                       onClick={() => void archiveClient(client.id, !client.archived)}
-                      className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] text-[#475569] dark:text-[#CBD5E1] hover:text-amber-600 hover:bg-[#EEF2F6] dark:hover:bg-[#16202C] inline-flex items-center gap-1"
+                      className="min-w-[36px] min-h-[36px] sm:min-w-[32px] sm:min-h-[32px] grid place-items-center rounded-lg text-[var(--mute)] hover:text-[var(--warn)] hover:bg-[var(--c2)]"
                     >
                       {client.archived ? (
-                        <>
-                          <RotateCcw className="w-3.5 h-3.5" /> Restore
-                        </>
+                        <RotateCcw className="w-3.5 h-3.5" />
                       ) : (
-                        <>
-                          <Archive className="w-3.5 h-3.5" /> Archive
-                        </>
+                        <Archive className="w-3.5 h-3.5" />
                       )}
                     </button>
                     <button
                       type="button"
-                      aria-label={`Delete ${client.name}`}
+                      aria-label={`Delete ${displayName}`}
+                      title="Delete client"
                       onClick={() => setConfirmDeleteId(client.id)}
-                      className="p-2 rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] text-[#64748B] dark:text-[#94A3B8] hover:text-rose-600 hover:bg-[#EEF2F6] dark:hover:bg-[#16202C]"
+                      className="min-w-[36px] min-h-[36px] sm:min-w-[32px] sm:min-h-[32px] grid place-items-center rounded-lg text-[var(--mute)] hover:text-[var(--bad)] hover:bg-[var(--c2)]"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 </div>
-              </div>
-            ))}
-          </div>
 
-          <div className="hidden md:block overflow-x-auto">
-            <table className="w-full text-left border-collapse text-sm">
-              <thead>
-                <tr className="border-b border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F4F7FA] dark:bg-[#16202C] text-xs font-medium text-[#64748B] dark:text-[#94A3B8]">
-                  <th className="py-3 px-4 font-medium">Client</th>
-                  <th className="py-3 px-4 font-medium">Invoices</th>
-                  <th className="py-3 px-4 text-right font-medium">Billed</th>
-                  <th className="py-3 px-4 text-right font-medium">Paid</th>
-                  <th className="py-3 px-4 text-right font-medium">Outstanding</th>
-                  <th className="py-3 px-4 text-right font-medium">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#E5EAF0] dark:divide-[#1F2A37]">
-                {enrichedClients.map(({ client, summary }) => (
-                  <tr
-                    key={client.id}
-                    className="hover:bg-[#F8FAFC] dark:hover:bg-[#16202C]/60 transition-colors"
-                  >
-                    <td className="py-3.5 px-4">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedClientId(client.id)}
-                        className="text-left group"
-                      >
-                        <p className="text-[13px] font-semibold text-[#111827] dark:text-[#F3F6FA] group-hover:text-[#2B82C9] dark:group-hover:text-[#6FB7EE]">
-                          {client.company || client.name}
-                        </p>
-                        <p className="text-xs text-[#64748B] dark:text-[#94A3B8]">
-                          {[client.company ? client.name : null, client.email]
-                            .filter(Boolean)
-                            .join(' · ') || client.country || 'Client'}
-                          {client.archived ? ' · Archived' : ''}
-                        </p>
-                      </button>
-                    </td>
-                    <td className="py-3.5 px-4 font-inter-num text-[13px] text-[#475569] dark:text-[#CBD5E1]">
+                {/* 3 Metrics Row (.cs) */}
+                <div className="grid grid-cols-3 gap-2 sm:gap-3 justify-between">
+                  <div className="min-w-0">
+                    <small className="block text-[11px] sm:text-xs text-[var(--mute)]">Invoices</small>
+                    <b className="font-display font-normal text-[14px] sm:text-base text-[var(--ink)] font-inter-num">
                       {summary.invoiceCount}
-                    </td>
-                    <td className="py-3.5 px-4 text-right font-inter-num text-[13px] font-semibold text-[#111827] dark:text-[#F3F6FA]">
-                      {formatMoney(summary.primary.billed, settings.defaultCurrency)}
-                    </td>
-                    <td className="py-3.5 px-4 text-right font-inter-num text-[13px] font-semibold text-[#111827] dark:text-[#F3F6FA]">
-                      {formatMoney(summary.primary.received, settings.defaultCurrency)}
-                    </td>
-                    <td className="py-3.5 px-4 text-right font-inter-num text-[13px] font-semibold text-[#111827] dark:text-[#F3F6FA]">
-                      {formatMoney(summary.primary.outstanding, settings.defaultCurrency)}
-                    </td>
-                    <td className="py-3.5 px-4 text-right">
-                      <div className="inline-flex items-center gap-0.5">
-                        <button
-                          type="button"
-                          aria-label={`Edit ${client.name}`}
-                          onClick={() => openModal(client)}
-                          className="p-1.5 rounded-md text-[#64748B] hover:text-[#2B82C9] dark:hover:text-[#6FB7EE] hover:bg-[#EEF2F6] dark:hover:bg-[#16202C]"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={client.archived ? `Restore ${client.name}` : `Archive ${client.name}`}
-                          onClick={() => void archiveClient(client.id, !client.archived)}
-                          className="p-1.5 rounded-md text-[#64748B] dark:text-[#94A3B8] hover:text-amber-600 hover:bg-[#EEF2F6] dark:hover:bg-[#16202C]"
-                        >
-                          {client.archived ? (
-                            <RotateCcw className="w-3.5 h-3.5" />
-                          ) : (
-                            <Archive className="w-3.5 h-3.5" />
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`Delete ${client.name}`}
-                          onClick={() => setConfirmDeleteId(client.id)}
-                          className="p-1.5 rounded-md text-[#64748B] dark:text-[#94A3B8] hover:text-rose-600 hover:bg-[#EEF2F6] dark:hover:bg-[#16202C]"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                    </b>
+                  </div>
+                  <div className="min-w-0">
+                    <small className="block text-[11px] sm:text-xs text-[var(--mute)]">Billed</small>
+                    <b className="font-display font-normal text-[13px] min-[420px]:text-sm sm:text-base text-[var(--ink)] font-inter-num truncate block">
+                      {formatMoney(billed, settings.defaultCurrency)}
+                    </b>
+                  </div>
+                  <div className="min-w-0">
+                    <small className="block text-[11px] sm:text-xs text-[var(--mute)]">Outstanding</small>
+                    <b
+                      className={`font-display font-normal text-[13px] min-[420px]:text-sm sm:text-base font-inter-num truncate block ${
+                        outstanding > 0 ? 'text-[var(--bad)]' : 'text-[var(--ink)]'
+                      }`}
+                    >
+                      {formatMoney(outstanding, settings.defaultCurrency)}
+                    </b>
+                  </div>
+                </div>
+
+                {/* Collection Meter (.mt) */}
+                <div className="h-[7px] rounded-full bg-[var(--c2)] overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-[var(--pri)] ig-meter-bar"
+                    style={{ width: `${paidPct}%` }}
+                  />
+                </div>
+              </div>
+            );
+          })}
         </div>
       )}
 
@@ -663,135 +598,135 @@ export const ClientsView: React.FC<{
       {modalOpen && (
         <ModalPortal>
           <div
-            className="fixed inset-0 z-50 overflow-y-auto bg-black/45 backdrop-blur-xs p-3 sm:p-4 flex items-center justify-center"
+            className="fixed inset-0 z-50 overflow-y-auto bg-black/55 backdrop-blur-xs p-3 sm:p-4 flex items-center justify-center"
             role="dialog"
             aria-modal="true"
             aria-labelledby="client-modal-title"
           >
             <form
               onSubmit={handleSave}
-              className="my-auto w-full max-w-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-5 sm:p-6 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto text-[#111827] dark:text-[#F3F6FA]"
+              className="my-auto w-full max-w-lg bg-[var(--card)] border border-[var(--line)] rounded-[20px] p-5 sm:p-6 shadow-[var(--sh)] space-y-4 max-h-[90vh] overflow-y-auto text-[var(--ink)]"
             >
-            <h2 id="client-modal-title" className="text-base font-semibold">
-              {editingClient ? 'Edit Client' : 'Add Client'}
-            </h2>
-            {formError && (
-              <p className="text-xs text-rose-700 dark:text-rose-300 bg-rose-500/10 border border-rose-500/20 rounded-lg p-2.5">
-                {formError}
-              </p>
-            )}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <h2 id="client-modal-title" className="font-display text-lg font-normal">
+                {editingClient ? 'Edit Client' : 'Add Client'}
+              </h2>
+              {formError && (
+                <p className="text-xs text-[var(--bad)] bg-[#e5484d]/10 border border-[#e5484d]/25 rounded-[12px] p-3">
+                  {formError}
+                </p>
+              )}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label htmlFor="cli-name" className={labelCls}>
+                    Contact Name *
+                  </label>
+                  <input
+                    id="cli-name"
+                    required
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="cli-company" className={labelCls}>
+                    Company Name
+                  </label>
+                  <input
+                    id="cli-company"
+                    value={company}
+                    onChange={(e) => setCompany(e.target.value)}
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="cli-email" className={labelCls}>
+                    Email
+                  </label>
+                  <input
+                    id="cli-email"
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="cli-phone" className={labelCls}>
+                    Phone
+                  </label>
+                  <input
+                    id="cli-phone"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="cli-country" className={labelCls}>
+                    Country
+                  </label>
+                  <input
+                    id="cli-country"
+                    value={country}
+                    onChange={(e) => setCountry(e.target.value)}
+                    placeholder="India"
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="cli-tax" className={labelCls}>
+                    Tax / VAT / GST Number
+                  </label>
+                  <input
+                    id="cli-tax"
+                    value={taxNumber}
+                    onChange={(e) => setTaxNumber(e.target.value)}
+                    className={inputCls}
+                  />
+                </div>
+              </div>
               <div>
-                <label htmlFor="cli-name" className={labelCls}>
-                  Contact Name *
+                <label htmlFor="cli-address" className={labelCls}>
+                  Billing Address
                 </label>
-                <input
-                  id="cli-name"
-                  required
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
+                <textarea
+                  id="cli-address"
+                  rows={2}
+                  value={billingAddress}
+                  onChange={(e) => setBillingAddress(e.target.value)}
                   className={inputCls}
                 />
               </div>
               <div>
-                <label htmlFor="cli-company" className={labelCls}>
-                  Company Name
+                <label htmlFor="cli-notes" className={labelCls}>
+                  Internal Notes
                 </label>
-                <input
-                  id="cli-company"
-                  value={company}
-                  onChange={(e) => setCompany(e.target.value)}
+                <textarea
+                  id="cli-notes"
+                  rows={2}
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
                   className={inputCls}
                 />
               </div>
-              <div>
-                <label htmlFor="cli-email" className={labelCls}>
-                  Email
-                </label>
-                <input
-                  id="cli-email"
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className={inputCls}
-                />
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setModalOpen(false)}
+                  className="min-h-[42px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] hover:border-[var(--pri)]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="min-h-[42px] sm:min-h-0 px-5 py-2 text-xs font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center gap-1.5 disabled:opacity-60"
+                >
+                  {saving && <InlineSpinner />}
+                  {saving ? 'Saving...' : editingClient ? 'Save Changes' : 'Create Client'}
+                </button>
               </div>
-              <div>
-                <label htmlFor="cli-phone" className={labelCls}>
-                  Phone
-                </label>
-                <input
-                  id="cli-phone"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  className={inputCls}
-                />
-              </div>
-              <div>
-                <label htmlFor="cli-country" className={labelCls}>
-                  Country
-                </label>
-                <input
-                  id="cli-country"
-                  value={country}
-                  onChange={(e) => setCountry(e.target.value)}
-                  placeholder="India"
-                  className={inputCls}
-                />
-              </div>
-              <div>
-                <label htmlFor="cli-tax" className={labelCls}>
-                  Tax / VAT / GST Number
-                </label>
-                <input
-                  id="cli-tax"
-                  value={taxNumber}
-                  onChange={(e) => setTaxNumber(e.target.value)}
-                  className={inputCls}
-                />
-              </div>
-            </div>
-            <div>
-              <label htmlFor="cli-address" className={labelCls}>
-                Billing Address
-              </label>
-              <textarea
-                id="cli-address"
-                rows={2}
-                value={billingAddress}
-                onChange={(e) => setBillingAddress(e.target.value)}
-                className={inputCls}
-              />
-            </div>
-            <div>
-              <label htmlFor="cli-notes" className={labelCls}>
-                Internal Notes
-              </label>
-              <textarea
-                id="cli-notes"
-                rows={2}
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                className={inputCls}
-              />
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setModalOpen(false)}
-                className="min-h-[40px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C]"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={saving}
-                className="min-h-[40px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center gap-1.5 disabled:opacity-60"
-              >
-                {saving && <InlineSpinner />}
-                {saving ? 'Saving...' : editingClient ? 'Save Changes' : 'Create Client'}
-              </button>
-            </div>
             </form>
           </div>
         </ModalPortal>

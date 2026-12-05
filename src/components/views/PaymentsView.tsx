@@ -9,6 +9,7 @@ import {
 } from '../../lib/finance';
 import { generatePaymentReceiptPdf } from '../../lib/pdfGenerator';
 import { PaymentReceiptModal } from '../invoices/PaymentReceiptModal';
+import { ClientAvatar, DonutChart, type DonutSegment } from '../ui/DataViz';
 import { InlineSpinner } from '../ui/MotionPrimitives';
 import { EmptyState, ModalPortal, StatusBadge } from '../ui/SharedUi';
 import type { WorkspaceNavTarget } from './DashboardView';
@@ -24,14 +25,23 @@ const PAYMENT_METHODS: PaymentMethod[] = [
   'Other',
 ];
 
+const METHOD_COLORS: Record<PaymentMethod, string> = {
+  UPI: 'var(--pri)',
+  'Bank Transfer': 'var(--vw)',
+  Cash: 'var(--warn)',
+  PayPal: 'var(--ok)',
+  Stripe: '#60a5fa',
+  Wise: '#34d399',
+  Other: 'var(--mute)',
+};
+
 function formatDisplayDate(iso?: string): string {
   if (!iso) return '—';
   const dt = new Date(`${iso}T00:00:00`);
   if (Number.isNaN(dt.getTime())) return iso;
   return dt.toLocaleDateString('en-GB', {
-    day: '2-digit',
+    day: 'numeric',
     month: 'short',
-    year: 'numeric',
   });
 }
 
@@ -90,14 +100,6 @@ export const PaymentsView: React.FC<{
   const [openReceiptAfterSave, setOpenReceiptAfterSave] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    if (initialOpenRecord) {
-      setEditingPay(null);
-      setReceiptMode(collectibleInvoices.length > 0 ? 'invoice' : 'standalone');
-      setModalOpen(true);
-    }
-  }, [initialOpenRecord, collectibleInvoices.length]);
-
   const openNew = (mode: 'invoice' | 'standalone' = 'invoice') => {
     setEditingPay(null);
     const effectiveMode =
@@ -123,6 +125,32 @@ export const PaymentsView: React.FC<{
     setOpenReceiptAfterSave(effectiveMode === 'standalone');
     setModalOpen(true);
   };
+
+  useEffect(() => {
+    if (!initialOpenRecord) return;
+    setEditingPay(null);
+    const effectiveMode = collectibleInvoices.length > 0 ? 'invoice' : 'standalone';
+    setReceiptMode(effectiveMode);
+    const first = collectibleInvoices[0];
+    setSelectedInvoiceId(first?.id || '');
+    setSelectedClientId(activeClients[0]?.id || clients[0]?.id || '');
+    setStandaloneCurrency(settings.defaultCurrency);
+    setAmount(effectiveMode === 'invoice' && first ? String(first.outstandingBalance) : '');
+    setPaymentDate(new Date().toISOString().slice(0, 10));
+    setMethod(
+      effectiveMode === 'invoice'
+        ? first?.currency === 'INR'
+          ? 'UPI'
+          : 'Bank Transfer'
+        : settings.defaultCurrency === 'INR'
+          ? 'UPI'
+          : 'Bank Transfer'
+    );
+    setReferenceNumber('');
+    setNotes('');
+    setOpenReceiptAfterSave(effectiveMode === 'standalone');
+    setModalOpen(true);
+  }, [initialOpenRecord, collectibleInvoices, activeClients, clients, settings.defaultCurrency]);
 
   const openEdit = (pay: Payment) => {
     setEditingPay(pay);
@@ -216,27 +244,18 @@ export const PaymentsView: React.FC<{
 
   const primaryCurrency = settings.defaultCurrency;
 
-  const receivedMonthStats = useMemo(() => {
+  const receivedSummary = useMemo(() => {
     const primaryPayments = payments.filter((p) => p.currency === primaryCurrency);
     const activeSet = primaryPayments.length > 0 ? primaryPayments : payments;
     const currency: CurrencyCode = activeSet[0]?.currency || primaryCurrency;
-    const currentMonth = new Date().toISOString().slice(0, 7);
-    const hasCurrentMonth = activeSet.some((p) => (p.paymentDate || '').startsWith(currentMonth));
-    const latestMonth =
-      activeSet
-        .map((p) => (p.paymentDate || '').slice(0, 7))
-        .filter(Boolean)
-        .sort()
-        .pop() || currentMonth;
-    const targetMonth = hasCurrentMonth ? currentMonth : latestMonth;
-    const matching = activeSet.filter((p) => (p.paymentDate || '').startsWith(targetMonth));
-    const total = matching.reduce((sum, p) => sum + p.amount, 0);
+    const total = activeSet.reduce((sum, p) => sum + p.amount, 0);
+    const avg = activeSet.length > 0 ? total / activeSet.length : 0;
     return {
       total,
-      count: matching.length,
+      avg,
+      count: activeSet.length,
       currency,
-      isCurrentMonth: hasCurrentMonth,
-      monthLabel: targetMonth,
+      activeSet,
     };
   }, [payments, primaryCurrency]);
 
@@ -253,298 +272,227 @@ export const PaymentsView: React.FC<{
     };
   }, [collectibleInvoices, primaryCurrency]);
 
+  const methodSegments: DonutSegment[] = useMemo(() => {
+    const sums = new Map<PaymentMethod, number>();
+    for (const p of receivedSummary.activeSet) {
+      sums.set(p.method, (sums.get(p.method) || 0) + p.amount);
+    }
+    return PAYMENT_METHODS.map((m) => {
+      const val = sums.get(m) || 0;
+      return {
+        label: m,
+        value: val,
+        displayValue: formatMoney(val, receivedSummary.currency),
+        color: METHOD_COLORS[m],
+      };
+    }).filter((seg) => seg.value > 0);
+  }, [receivedSummary]);
+
   const activeTargetInv = invoices.find((i) => i.id === selectedInvoiceId);
 
   const inputCls =
-    'w-full px-3 py-2 text-sm font-sans font-normal rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] focus:outline-none focus:border-[#2B82C9] dark:focus:border-[#3B96DF]';
-  const labelCls = 'block text-xs font-medium text-[#64748B] dark:text-[#94A3B8] mb-1';
+    'w-full px-3.5 py-2.5 text-sm font-sans font-normal rounded-[12px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] focus:outline-none focus:border-[var(--pri)]';
+  const labelCls = 'block text-xs font-medium text-[var(--mute)] mb-1.5';
 
   return (
-    <div className="space-y-6 font-sans">
-      {/* Page Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
+    <div className="space-y-4 font-sans">
+      {/* Page Header (.ph) */}
+      <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
         <div>
-          <h1 className="text-[24px] font-semibold tracking-tight text-[#111827] dark:text-[#F3F6FA] leading-tight">
-            Payments & Receipts
+          <h1 className="font-display font-light text-[30px] sm:text-[36px] leading-[1.1] tracking-[-0.03em] text-[var(--ink)]">
+            Payments
           </h1>
-          <p className="text-[13px] text-[#64748B] dark:text-[#94A3B8] mt-1">
-            Track received payments and issue A4 payment receipts
+          <p className="text-[var(--mute)] mt-1.5 text-sm">
+            Money received from clients &amp; A4 payment receipts
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 w-full sm:w-auto">
           <button
             type="button"
             disabled={clients.length === 0}
             onClick={() => openNew('standalone')}
-            className="flex-1 sm:flex-initial justify-center min-h-[38px] sm:min-h-0 px-3.5 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors whitespace-nowrap"
+            className="flex-1 sm:flex-initial min-h-[44px] sm:min-h-0 justify-center px-3.5 sm:px-4 py-2.5 text-[13px] font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-1.5 disabled:opacity-50 transition-all hover:-translate-y-0.5 whitespace-nowrap"
           >
-            <Receipt className="w-3.5 h-3.5 text-[#2B82C9] dark:text-[#6FB7EE]" /> Create receipt
+            <Receipt className="w-3.5 h-3.5 text-[var(--pri)]" /> Create receipt
           </button>
           <button
             type="button"
             disabled={collectibleInvoices.length === 0 && clients.length === 0}
             onClick={() => openNew('invoice')}
-            className="flex-1 sm:flex-initial justify-center min-h-[38px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors shadow-xs whitespace-nowrap"
+            className="flex-1 sm:flex-initial min-h-[44px] sm:min-h-0 justify-center px-[18px] py-2.5 text-[14px] font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center gap-2 disabled:opacity-50 transition-all hover:-translate-y-0.5 whitespace-nowrap"
           >
-            <Plus className="w-4 h-4" /> Record payment
+            <Plus className="w-[18px] h-[18px]" /> Record payment
           </button>
         </div>
       </div>
 
-      {/* 2 KPI Summary Cards */}
-      <div className="grid grid-cols-2 gap-3 sm:gap-4">
-        <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl px-3.5 py-3.5 sm:px-5 sm:py-4 min-w-0">
-          <p className="text-[11px] sm:text-[12px] font-medium text-[#64748B] dark:text-[#94A3B8] truncate">
-            {receivedMonthStats.isCurrentMonth ? 'Received this month' : `Received (${receivedMonthStats.monthLabel})`}
-          </p>
-          <p className="mt-2 font-inter-num text-[19px] sm:text-[26px] font-semibold tracking-tight text-[#111827] dark:text-[#F3F6FA] leading-tight break-words">
-            {formatMoney(receivedMonthStats.total, receivedMonthStats.currency)}
-          </p>
-          <p className="mt-1.5 sm:mt-2 text-[11px] font-medium text-[#1D8A4E] dark:text-emerald-400 font-inter-num">
-            {receivedMonthStats.count} {receivedMonthStats.count === 1 ? 'payment' : 'payments'}
-          </p>
+      {/* 3 KPI Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+        <div className="ig-card ig-kpi-accent p-4 xl:p-[22px] min-w-0">
+          <div className="flex items-center justify-between gap-2 ig-kpi-muted">
+            <span className="text-[13px] truncate">Total received</span>
+            <span className="ig-kpi-delta px-2.5 py-0.5 rounded-full text-xs font-medium font-inter-num shrink-0">
+              {receivedSummary.currency}
+            </span>
+          </div>
+          <b className="block font-display font-light text-[25px] md:text-[22px] lg:text-[24px] xl:text-[31px] leading-[1.15] tracking-[-0.03em] mt-3 sm:mt-3.5 mb-1.5 font-inter-num whitespace-nowrap">
+            {formatMoney(receivedSummary.total, receivedSummary.currency)}
+          </b>
+          <span className="text-xs ig-kpi-muted font-inter-num">
+            {receivedSummary.count} {receivedSummary.count === 1 ? 'payment' : 'payments'}
+          </span>
         </div>
 
-        <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl px-3.5 py-3.5 sm:px-5 sm:py-4 min-w-0">
-          <p className="text-[11px] sm:text-[12px] font-medium text-[#64748B] dark:text-[#94A3B8]">
-            Awaiting
-          </p>
-          <p className="mt-2 font-inter-num text-[19px] sm:text-[26px] font-semibold tracking-tight text-[#111827] dark:text-[#F3F6FA] leading-tight break-words">
+        <div className="ig-card p-4 xl:p-[22px] min-w-0">
+          <div className="flex items-center justify-between gap-2 text-[var(--mute)]">
+            <span className="text-[13px] truncate">Average payment</span>
+            <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-[color-mix(in_srgb,var(--ok)_15%,transparent)] text-[var(--ok)] font-inter-num shrink-0">
+              Avg
+            </span>
+          </div>
+          <b className="block font-display font-light text-[25px] md:text-[22px] lg:text-[24px] xl:text-[31px] leading-[1.15] tracking-[-0.03em] mt-3 sm:mt-3.5 mb-1.5 text-[var(--ink)] font-inter-num whitespace-nowrap">
+            {formatMoney(receivedSummary.avg, receivedSummary.currency)}
+          </b>
+          <span className="text-xs text-[var(--mute)]">Per payment</span>
+        </div>
+
+        <div className="ig-card p-4 xl:p-[22px] min-w-0">
+          <div className="flex items-center justify-between gap-2 text-[var(--mute)]">
+            <span className="text-[13px] truncate">Outstanding</span>
+            <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-[color-mix(in_srgb,var(--warn)_15%,transparent)] text-[var(--warn)] font-inter-num shrink-0">
+              Open
+            </span>
+          </div>
+          <b className="block font-display font-light text-[25px] md:text-[22px] lg:text-[24px] xl:text-[31px] leading-[1.15] tracking-[-0.03em] mt-3 sm:mt-3.5 mb-1.5 text-[var(--ink)] font-inter-num whitespace-nowrap">
             {formatMoney(awaitingStats.total, awaitingStats.currency)}
-          </p>
-          <p className="mt-1.5 sm:mt-2 text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8] font-inter-num">
-            {awaitingStats.totalAllCount} {awaitingStats.totalAllCount === 1 ? 'invoice' : 'invoices'}
-          </p>
+          </b>
+          <span className="text-xs text-[var(--mute)] font-inter-num">
+            {awaitingStats.totalAllCount} {awaitingStats.totalAllCount === 1 ? 'open invoice' : 'open invoices'}
+          </span>
         </div>
       </div>
 
-      {/* Search & Method Filter */}
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="relative w-full sm:flex-1 sm:min-w-[240px] sm:max-w-sm">
-          <Search className="w-4 h-4 text-[#64748B] dark:text-[#94A3B8] absolute left-3 top-2.5" />
-          <input
-            type="search"
-            aria-label="Search payments"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search receipt, invoice, client, or reference..."
-            className="w-full pl-9 pr-3 py-2 text-xs font-normal rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] focus:outline-none focus:border-[#2B82C9] dark:focus:border-[#3B96DF]"
-          />
-        </div>
-        <select
-          aria-label="Filter by payment method"
-          value={methodFilter}
-          onChange={(e) => setMethodFilter(e.target.value)}
-          className="w-full sm:w-auto px-3 py-2 text-xs font-medium rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] focus:outline-none focus:border-[#2B82C9] dark:focus:border-[#3B96DF]"
-        >
-          <option value="ALL">All Methods</option>
-          {PAYMENT_METHODS.map((m) => (
-            <option key={m} value={m}>
-              {m}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {filtered.length === 0 ? (
-        <EmptyState
-          title="No payments recorded"
-          description="Record payments against issued invoices or create standalone client payment receipts."
-          actionLabel={clients.length > 0 ? 'Create receipt' : undefined}
-          onAction={clients.length > 0 ? () => openNew('standalone') : undefined}
-          icon={<CreditCard className="w-8 h-8" />}
-        />
-      ) : (
-        <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl overflow-hidden">
-          {/* Mobile Payments Cards */}
-          <div className="md:hidden divide-y divide-[#E5EAF0] dark:divide-[#1F2A37]">
-            {filtered.map((pay) => {
-              const rcptNum = getPaymentReceiptNumber(pay);
-              const linkedInv = pay.invoiceId
-                ? invoices.find((i) => i.id === pay.invoiceId)
-                : undefined;
-              const linkedCli = clients.find((c) => c.id === pay.clientId);
-              return (
-                <div key={pay.id} className="p-4 space-y-2.5">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setReceiptPayment(pay)}
-                          className="font-inter-num text-sm font-semibold text-[#111827] dark:text-[#F3F6FA] hover:text-[#2B82C9]"
-                        >
-                          {rcptNum}
-                        </button>
-                        <StatusBadge status="Received" />
-                      </div>
-                      <p className="text-xs font-medium text-[#111827] dark:text-[#F3F6FA] mt-1 truncate">
-                        {pay.clientName || 'Client'}
-                      </p>
-                    </div>
-                    <div className="text-right shrink-0">
-                      <p className="font-inter-num text-sm font-semibold text-[#111827] dark:text-[#F3F6FA]">
-                        {formatMoney(pay.amount, pay.currency)}
-                      </p>
-                      <p className="text-[11px] font-inter-num text-[#64748B] dark:text-[#94A3B8] mt-0.5">
-                        {formatDisplayDate(pay.paymentDate)}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#64748B] dark:text-[#94A3B8]">
-                    <span>
-                      {pay.method}
-                      {pay.referenceNumber ? ` · ${pay.referenceNumber}` : ''}
-                    </span>
-                    {pay.invoiceId ? (
-                      onNavigate ? (
-                        <button
-                          type="button"
-                          onClick={() => onNavigate({ page: 'invoices', invoiceId: pay.invoiceId })}
-                          className="font-inter-num font-medium text-[#2B82C9] dark:text-[#60A5FA] hover:underline"
-                        >
-                          Invoice {pay.invoiceNumber || pay.invoiceId}
-                        </button>
-                      ) : (
-                        <span className="font-inter-num font-medium text-[#2B82C9] dark:text-[#60A5FA]">
-                          Invoice {pay.invoiceNumber || pay.invoiceId}
-                        </span>
-                      )
-                    ) : (
-                      <span>Standalone Receipt</span>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[#E5EAF0]/70 dark:border-[#1F2A37]/70">
-                    <button
-                      type="button"
-                      onClick={() => setReceiptPayment(pay)}
-                      className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] text-[#1D8A4E] dark:text-emerald-400 hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-1.5"
-                    >
-                      <Receipt className="w-3.5 h-3.5" /> Receipt
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void generatePaymentReceiptPdf({
-                          payment: pay,
-                          businessProfile,
-                          invoice: linkedInv,
-                          client: linkedCli,
-                          colorTheme: settings.defaultColorTheme,
-                        })
-                      }
-                      className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] text-[#475569] dark:text-[#CBD5E1] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-1.5"
-                    >
-                      <Download className="w-3.5 h-3.5" /> PDF
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openEdit(pay)}
-                      className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] text-[#475569] dark:text-[#CBD5E1] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-1.5"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" /> Edit
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
+      {/* Main 2:1 Grid: Received Table + By Method Donut */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
+        <div className="lg:col-span-8 ig-card p-4 sm:p-[22px] min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-[18px]">
+            <h3 className="font-display text-[18px] font-normal tracking-[-0.01em] text-[var(--ink)]">
+              Received
+            </h3>
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+              <div className="relative flex-1 sm:w-56">
+                <Search className="w-3.5 h-3.5 text-[var(--mute)] absolute left-3 top-2.5" />
+                <input
+                  type="search"
+                  aria-label="Search payments"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search receipt, client..."
+                  className="w-full pl-8 pr-3 py-2 text-xs rounded-[12px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] focus:outline-none focus:border-[var(--pri)]"
+                />
+              </div>
+              <select
+                aria-label="Filter by payment method"
+                value={methodFilter}
+                onChange={(e) => setMethodFilter(e.target.value)}
+                className="px-3 py-2 text-xs font-medium rounded-[12px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] focus:outline-none focus:border-[var(--pri)]"
+              >
+                <option value="ALL">All Methods</option>
+                {PAYMENT_METHODS.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
-          <div className="hidden md:block overflow-x-auto">
-            <table className="w-full text-left border-collapse text-sm font-sans">
-              <thead>
-                <tr className="border-b border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F4F7FA] dark:bg-[#16202C] text-[12px] font-medium text-[#64748B] dark:text-[#94A3B8]">
-                  <th className="py-3 px-4">Receipt #</th>
-                  <th className="py-3 px-4">Date</th>
-                  <th className="py-3 px-4">Amount</th>
-                  <th className="py-3 px-4">Method</th>
-                  <th className="py-3 px-4">Invoice</th>
-                  <th className="py-3 px-4">Client</th>
-                  <th className="py-3 px-4">Status</th>
-                  <th className="py-3 px-4 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#E5EAF0] dark:divide-[#1F2A37]">
+          {filtered.length === 0 ? (
+            <EmptyState
+              title="No payments recorded"
+              description="Record payments against issued invoices or create standalone client payment receipts."
+              actionLabel={clients.length > 0 ? 'Create receipt' : undefined}
+              onAction={clients.length > 0 ? () => openNew('standalone') : undefined}
+              icon={<CreditCard className="w-8 h-8" />}
+            />
+          ) : (
+            <>
+              {/* Mobile & Tablet Payments Cards */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 lg:hidden">
                 {filtered.map((pay) => {
                   const rcptNum = getPaymentReceiptNumber(pay);
                   const linkedInv = pay.invoiceId
                     ? invoices.find((i) => i.id === pay.invoiceId)
                     : undefined;
                   const linkedCli = clients.find((c) => c.id === pay.clientId);
-
                   return (
-                  <tr
-                    key={pay.id}
-                    className="hover:bg-[#F8FAFC] dark:hover:bg-[#16202C]/60 transition-colors"
-                  >
-                    <td className="py-3.5 px-4 font-inter-num text-[13px] font-semibold whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => setReceiptPayment(pay)}
-                        className="text-[#111827] dark:text-[#F3F6FA] hover:text-[#2B82C9] dark:hover:text-[#6FB7EE]"
-                      >
-                        {rcptNum}
-                      </button>
-                    </td>
-                    <td className="py-3.5 px-4 font-inter-num text-[13px] text-[#64748B] dark:text-[#94A3B8] whitespace-nowrap">
-                      {formatDisplayDate(pay.paymentDate)}
-                    </td>
-                    <td className="py-3.5 px-4 font-inter-num text-[13px] font-semibold text-[#111827] dark:text-[#F3F6FA] whitespace-nowrap">
-                      {formatMoney(pay.amount, pay.currency)}
-                    </td>
-                    <td className="py-3.5 px-4 text-[13px] text-[#64748B] dark:text-[#94A3B8] whitespace-nowrap">
-                      <span>{pay.method}</span>
-                      {pay.referenceNumber && (
-                        <span className="ml-1.5 text-[11px] font-inter-num text-[#94A3B8] dark:text-[#64748B]">
-                          · {pay.referenceNumber}
-                        </span>
-                      )}
-                    </td>
-                    <td className="py-3.5 px-4 font-inter-num text-[13px] whitespace-nowrap">
-                      {pay.invoiceId ? (
-                        onNavigate ? (
-                          <button
-                            type="button"
-                            onClick={() => onNavigate({ page: 'invoices', invoiceId: pay.invoiceId })}
-                            className="font-medium text-[#2B82C9] dark:text-[#60A5FA] hover:underline"
-                          >
-                            {pay.invoiceNumber || pay.invoiceId}
-                          </button>
-                        ) : (
-                          <span className="font-medium text-[#2B82C9] dark:text-[#60A5FA]">
-                            {pay.invoiceNumber || pay.invoiceId}
-                          </span>
-                        )
-                      ) : (
-                        <span className="text-xs font-sans text-[#64748B] dark:text-[#94A3B8]">
-                          Standalone Receipt
-                        </span>
-                      )}
-                    </td>
-                    <td className="py-3.5 px-4 text-[13px] font-medium text-[#111827] dark:text-[#F3F6FA]">
-                      {pay.clientName || 'Client'}
-                    </td>
-                    <td className="py-3.5 px-4">
-                      <StatusBadge status="Received" />
-                    </td>
-                    <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-0.5">
+                    <div
+                      key={pay.id}
+                      className="p-3.5 sm:p-4 rounded-[14px] border border-[var(--line)] bg-[var(--c2)]/35 space-y-2.5 flex flex-col justify-between min-w-0"
+                    >
+                      <div className="space-y-2.5">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0 flex-1">
+                            <ClientAvatar name={pay.clientName || 'Client'} />
+                            <div className="min-w-0">
+                              <p className="text-[13px] font-medium text-[var(--ink)] truncate">
+                                {pay.clientName || 'Client'}
+                              </p>
+                              <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-[11px] text-[var(--mute)]">
+                                <button
+                                  type="button"
+                                  onClick={() => setReceiptPayment(pay)}
+                                  className="font-inter-num font-medium text-[var(--pri)] hover:underline"
+                                >
+                                  {rcptNum}
+                                </button>
+                                <span>· {pay.method}</span>
+                              </div>
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <p className="font-inter-num text-[13px] font-medium text-[var(--ok)]">
+                              +{formatMoney(pay.amount, pay.currency)}
+                            </p>
+                            <p className="text-[11px] font-inter-num text-[var(--mute)] mt-0.5">
+                              {formatDisplayDate(pay.paymentDate)}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--mute)]">
+                          {pay.invoiceId ? (
+                            onNavigate ? (
+                              <button
+                                type="button"
+                                onClick={() => onNavigate({ page: 'invoices', invoiceId: pay.invoiceId })}
+                                className="font-inter-num font-medium text-[var(--pri)] hover:underline"
+                              >
+                                {pay.invoiceNumber || pay.invoiceId}
+                              </button>
+                            ) : (
+                              <span className="font-inter-num font-medium text-[var(--pri)]">
+                                {pay.invoiceNumber || pay.invoiceId}
+                              </span>
+                            )
+                          ) : (
+                            <span>Standalone Receipt</span>
+                          )}
+                          <StatusBadge status="Received" />
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
                         <button
                           type="button"
-                          title="View Receipt"
-                          aria-label={`View receipt ${rcptNum}`}
                           onClick={() => setReceiptPayment(pay)}
-                          className="p-1.5 rounded-lg text-[#1D8A4E] dark:text-emerald-400 hover:bg-[#F4F7FA] dark:hover:bg-[#16202C]"
+                          className="min-h-[34px] sm:min-h-[32px] px-3 py-1.5 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ok)] inline-flex items-center gap-1"
                         >
-                          <Receipt className="w-3.5 h-3.5" />
+                          <Receipt className="w-3.5 h-3.5" /> Receipt
                         </button>
                         <button
                           type="button"
-                          title="Download Receipt PDF"
-                          aria-label={`Download receipt PDF ${rcptNum}`}
                           onClick={() =>
                             void generatePaymentReceiptPdf({
                               payment: pay,
@@ -554,279 +502,414 @@ export const PaymentsView: React.FC<{
                               colorTheme: settings.defaultColorTheme,
                             })
                           }
-                          className="p-1.5 rounded-lg text-[#64748B] dark:text-[#94A3B8] hover:text-[#2B82C9] dark:hover:text-[#60A5FA] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C]"
+                          className="min-h-[34px] sm:min-h-[32px] px-3 py-1.5 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] inline-flex items-center gap-1"
                         >
-                          <Download className="w-3.5 h-3.5" />
+                          <Download className="w-3.5 h-3.5" /> PDF
                         </button>
                         <button
                           type="button"
-                          title="Edit Payment"
-                          aria-label={`Edit payment ${pay.id}`}
                           onClick={() => openEdit(pay)}
-                          className="p-1.5 rounded-lg text-[#64748B] dark:text-[#94A3B8] hover:text-[#2B82C9] dark:hover:text-[#60A5FA] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C]"
+                          className="min-h-[34px] sm:min-h-[32px] px-3 py-1.5 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] inline-flex items-center gap-1"
                         >
-                          <Edit3 className="w-3.5 h-3.5" />
+                          <Edit3 className="w-3.5 h-3.5" /> Edit
                         </button>
                       </div>
-                    </td>
-                  </tr>
+                    </div>
                   );
                 })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
+              </div>
 
+              {/* Desktop Table */}
+              <div className="hidden lg:block overflow-x-auto">
+                <table className="w-full text-left border-collapse text-sm">
+                  <thead>
+                    <tr className="text-[12px] font-medium text-[var(--mute)]">
+                      <th className="px-3 pb-3 font-medium">Client</th>
+                      <th className="px-3 pb-3 font-medium">Receipt / Invoice</th>
+                      <th className="px-3 pb-3 font-medium">Method</th>
+                      <th className="px-3 pb-3 font-medium">Date</th>
+                      <th className="px-3 pb-3 font-medium text-right">Amount</th>
+                      <th className="px-3 pb-3 font-medium text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filtered.map((pay) => {
+                      const rcptNum = getPaymentReceiptNumber(pay);
+                      const linkedInv = pay.invoiceId
+                        ? invoices.find((i) => i.id === pay.invoiceId)
+                        : undefined;
+                      const linkedCli = clients.find((c) => c.id === pay.clientId);
+
+                      return (
+                        <tr
+                          key={pay.id}
+                          onClick={() => setReceiptPayment(pay)}
+                          className="border-t border-[var(--line)] hover:bg-[color-mix(in_srgb,var(--c2)_75%,transparent)] cursor-pointer transition-colors"
+                        >
+                          <td className="px-3 py-3.5 text-[13px] font-medium text-[var(--ink)] whitespace-nowrap">
+                            {pay.clientName || 'Client'}
+                          </td>
+                          <td className="px-3 py-3.5 text-[13px] whitespace-nowrap">
+                            <div className="flex items-center gap-2">
+                              <span className="font-inter-num font-semibold text-[var(--ink)]">
+                                {rcptNum}
+                              </span>
+                              {pay.invoiceId ? (
+                                onNavigate ? (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onNavigate({ page: 'invoices', invoiceId: pay.invoiceId });
+                                    }}
+                                    className="font-inter-num text-xs text-[var(--pri)] hover:underline"
+                                  >
+                                    {pay.invoiceNumber || pay.invoiceId}
+                                  </button>
+                                ) : (
+                                  <span className="font-inter-num text-xs text-[var(--pri)]">
+                                    {pay.invoiceNumber || pay.invoiceId}
+                                  </span>
+                                )
+                              ) : (
+                                <span className="text-xs text-[var(--mute)]">Standalone</span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-3 py-3.5 text-[13px] text-[var(--mute)] whitespace-nowrap">
+                            <span>{pay.method}</span>
+                            {pay.referenceNumber && (
+                              <span className="ml-1.5 text-[11px] font-inter-num opacity-75">
+                                · {pay.referenceNumber}
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-3 py-3.5 font-inter-num text-[13px] text-[var(--mute)] whitespace-nowrap">
+                            {formatDisplayDate(pay.paymentDate)}
+                          </td>
+                          <td className="px-3 py-3.5 text-right font-inter-num text-[13px] font-medium text-[var(--ok)] whitespace-nowrap">
+                            +{formatMoney(pay.amount, pay.currency)}
+                          </td>
+                          <td
+                            className="px-3 py-3.5 text-right whitespace-nowrap"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                title="View Receipt"
+                                aria-label={`View receipt ${rcptNum}`}
+                                onClick={() => setReceiptPayment(pay)}
+                                className="p-1.5 rounded-full text-[var(--ok)] hover:bg-[var(--c2)] transition-colors"
+                              >
+                                <Receipt className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                title="Download Receipt PDF"
+                                aria-label={`Download receipt PDF ${rcptNum}`}
+                                onClick={() =>
+                                  void generatePaymentReceiptPdf({
+                                    payment: pay,
+                                    businessProfile,
+                                    invoice: linkedInv,
+                                    client: linkedCli,
+                                    colorTheme: settings.defaultColorTheme,
+                                  })
+                                }
+                                className="p-1.5 rounded-full text-[var(--mute)] hover:text-[var(--pri)] hover:bg-[var(--c2)] transition-colors"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                title="Edit Payment"
+                                aria-label={`Edit payment ${pay.id}`}
+                                onClick={() => openEdit(pay)}
+                                className="p-1.5 rounded-full text-[var(--mute)] hover:text-[var(--ink)] hover:bg-[var(--c2)] transition-colors"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </div>
+
+        {/* Right Card: By Method Donut */}
+        <div className="lg:col-span-4 ig-card p-4 sm:p-[22px] min-w-0">
+          <div className="flex items-center justify-between gap-2 mb-[18px]">
+            <h3 className="font-display text-[18px] font-normal tracking-[-0.01em] text-[var(--ink)]">
+              By method
+            </h3>
+            <span className="text-xs font-inter-num text-[var(--mute)]">
+              {receivedSummary.currency}
+            </span>
+          </div>
+          <DonutChart
+            segments={methodSegments}
+            emptyText="Record payments to break down totals by payment method."
+          />
+        </div>
+      </div>
+
+      {/* Record / Edit Payment Modal */}
       {modalOpen && (
         <ModalPortal>
           <div
-            className="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center bg-black/45 backdrop-blur-xs p-3 sm:p-4 font-sans"
+            className="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center bg-black/55 backdrop-blur-xs p-3 sm:p-4 font-sans"
             role="dialog"
             aria-modal="true"
             aria-labelledby="payment-modal-title"
           >
             <form
               onSubmit={handleSave}
-              className="my-auto w-full max-w-md bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-5 sm:p-6 shadow-xl space-y-4 text-[#111827] dark:text-[#F3F6FA]"
+              className="my-auto w-full max-w-md bg-[var(--card)] border border-[var(--line)] rounded-[20px] p-5 sm:p-6 shadow-[var(--sh)] space-y-4 text-[var(--ink)]"
             >
-            <h2 id="payment-modal-title" className="text-base font-semibold">
-              {editingPay
-                ? 'Edit Payment'
-                : receiptMode === 'standalone'
-                  ? 'Create Payment Receipt'
-                  : 'Record Payment'}
-            </h2>
+              <h2 id="payment-modal-title" className="font-display text-lg font-normal">
+                {editingPay
+                  ? 'Edit payment'
+                  : receiptMode === 'standalone'
+                    ? 'Create payment receipt'
+                    : 'Record payment'}
+              </h2>
 
-            {!editingPay && (
-              <div
-                className="grid grid-cols-2 p-1 rounded-lg bg-[#F1F5F9] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37]"
-                role="group"
-                aria-label="Payment receipt mode"
-              >
-                <button
-                  type="button"
-                  disabled={collectibleInvoices.length === 0}
-                  onClick={() => {
-                    setReceiptMode('invoice');
-                    const inv = invoices.find((i) => i.id === selectedInvoiceId) || collectibleInvoices[0];
-                    if (inv) {
-                      setSelectedInvoiceId(inv.id);
-                      setAmount(String(inv.outstandingBalance));
-                    }
-                  }}
-                  className={`py-1.5 text-xs font-medium rounded-md transition-colors disabled:opacity-45 ${
-                    receiptMode === 'invoice'
-                      ? 'bg-white dark:bg-[#16202C] text-[#111827] dark:text-[#F3F6FA] shadow-2xs'
-                      : 'text-[#64748B] dark:text-[#94A3B8]'
-                  }`}
+              {!editingPay && (
+                <div
+                  className="grid grid-cols-2 p-1 rounded-full bg-[var(--c2)] border border-[var(--line)]"
+                  role="group"
+                  aria-label="Payment receipt mode"
                 >
-                  Against Invoice
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setReceiptMode('standalone')}
-                  className={`py-1.5 text-xs font-medium rounded-md transition-colors ${
-                    receiptMode === 'standalone'
-                      ? 'bg-white dark:bg-[#16202C] text-[#111827] dark:text-[#F3F6FA] shadow-2xs'
-                      : 'text-[#64748B] dark:text-[#94A3B8]'
-                  }`}
-                >
-                  Standalone Receipt
-                </button>
-              </div>
-            )}
+                  <button
+                    type="button"
+                    disabled={collectibleInvoices.length === 0}
+                    onClick={() => {
+                      setReceiptMode('invoice');
+                      const inv =
+                        invoices.find((i) => i.id === selectedInvoiceId) || collectibleInvoices[0];
+                      if (inv) {
+                        setSelectedInvoiceId(inv.id);
+                        setAmount(String(inv.outstandingBalance));
+                      }
+                    }}
+                    className={`py-1.5 text-xs font-medium rounded-full transition-colors disabled:opacity-45 ${
+                      receiptMode === 'invoice'
+                        ? 'bg-[var(--ink)] text-[var(--bg)]'
+                        : 'text-[var(--mute)] hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    Against Invoice
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReceiptMode('standalone')}
+                    className={`py-1.5 text-xs font-medium rounded-full transition-colors ${
+                      receiptMode === 'standalone'
+                        ? 'bg-[var(--ink)] text-[var(--bg)]'
+                        : 'text-[var(--mute)] hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    Standalone Receipt
+                  </button>
+                </div>
+              )}
 
-            {!editingPay && receiptMode === 'invoice' && (
-              <div>
-                <label htmlFor="p-inv" className={labelCls}>
-                  Invoice *
-                </label>
-                <select
-                  id="p-inv"
-                  required
-                  value={selectedInvoiceId}
-                  onChange={(e) => {
-                    setSelectedInvoiceId(e.target.value);
-                    const inv = invoices.find((i) => i.id === e.target.value);
-                    if (inv) setAmount(String(inv.outstandingBalance));
-                  }}
-                  className={`${inputCls} font-inter-num`}
-                >
-                  {collectibleInvoices.map((inv) => (
-                    <option key={inv.id} value={inv.id}>
-                      {inv.invoiceNumber} ·{' '}
-                      {inv.clientSnapshot.company || inv.clientSnapshot.name} (Due:{' '}
-                      {formatMoney(inv.outstandingBalance, inv.currency)})
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            {!editingPay && receiptMode === 'standalone' && (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="sm:col-span-2">
-                  <label htmlFor="p-cli" className={labelCls}>
-                    Received From Client *
+              {!editingPay && receiptMode === 'invoice' && (
+                <div>
+                  <label htmlFor="p-inv" className={labelCls}>
+                    Invoice *
                   </label>
                   <select
-                    id="p-cli"
+                    id="p-inv"
                     required
-                    value={selectedClientId}
-                    onChange={(e) => setSelectedClientId(e.target.value)}
+                    value={selectedInvoiceId}
+                    onChange={(e) => {
+                      setSelectedInvoiceId(e.target.value);
+                      const inv = invoices.find((i) => i.id === e.target.value);
+                      if (inv) setAmount(String(inv.outstandingBalance));
+                    }}
+                    className={`${inputCls} font-inter-num`}
+                  >
+                    {collectibleInvoices.map((inv) => (
+                      <option key={inv.id} value={inv.id}>
+                        {inv.invoiceNumber} ·{' '}
+                        {inv.clientSnapshot.company || inv.clientSnapshot.name} (Due:{' '}
+                        {formatMoney(inv.outstandingBalance, inv.currency)})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {!editingPay && receiptMode === 'standalone' && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="sm:col-span-2">
+                    <label htmlFor="p-cli" className={labelCls}>
+                      Received From Client *
+                    </label>
+                    <select
+                      id="p-cli"
+                      required
+                      value={selectedClientId}
+                      onChange={(e) => setSelectedClientId(e.target.value)}
+                      className={inputCls}
+                    >
+                      {clients.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.company ? `${c.company} (${c.name})` : c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="p-cur" className={labelCls}>
+                      Currency
+                    </label>
+                    <select
+                      id="p-cur"
+                      value={standaloneCurrency}
+                      onChange={(e) => setStandaloneCurrency(e.target.value as CurrencyCode)}
+                      className={inputCls}
+                    >
+                      {CURRENCY_LIST.map((c) => (
+                        <option key={c.code} value={c.code}>
+                          {c.code}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              {activeTargetInv && !editingPay && receiptMode === 'invoice' && (
+                <p className="text-xs font-medium text-[var(--pri)] font-inter-num">
+                  Balance due:{' '}
+                  <span className="font-semibold">
+                    {formatMoney(
+                      activeTargetInv.outstandingBalance,
+                      activeTargetInv.currency
+                    )}
+                  </span>
+                </p>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="p-amt" className={labelCls}>
+                    Amount *
+                  </label>
+                  <input
+                    id="p-amt"
+                    type="number"
+                    required
+                    min="0.01"
+                    step="0.01"
+                    value={amount}
+                    onChange={(e) => setAmount(e.target.value)}
+                    className={`${inputCls} font-inter-num font-semibold`}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="p-date" className={labelCls}>
+                    Payment Date *
+                  </label>
+                  <input
+                    id="p-date"
+                    type="date"
+                    required
+                    value={paymentDate}
+                    onChange={(e) => setPaymentDate(e.target.value)}
+                    className={`${inputCls} font-inter-num`}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="p-method" className={labelCls}>
+                    Method
+                  </label>
+                  <select
+                    id="p-method"
+                    value={method}
+                    onChange={(e) => setMethod(e.target.value as PaymentMethod)}
                     className={inputCls}
                   >
-                    {clients.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.company ? `${c.company} (${c.name})` : c.name}
+                    {PAYMENT_METHODS.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
                       </option>
                     ))}
                   </select>
                 </div>
                 <div>
-                  <label htmlFor="p-cur" className={labelCls}>
-                    Currency
+                  <label htmlFor="p-ref" className={labelCls}>
+                    Reference #
                   </label>
-                  <select
-                    id="p-cur"
-                    value={standaloneCurrency}
-                    onChange={(e) => setStandaloneCurrency(e.target.value as CurrencyCode)}
-                    className={inputCls}
-                  >
-                    {CURRENCY_LIST.map((c) => (
-                      <option key={c.code} value={c.code}>
-                        {c.code}
-                      </option>
-                    ))}
-                  </select>
+                  <input
+                    id="p-ref"
+                    value={referenceNumber}
+                    onChange={(e) => setReferenceNumber(e.target.value)}
+                    className={`${inputCls} font-inter-num`}
+                  />
                 </div>
               </div>
-            )}
 
-            {activeTargetInv && !editingPay && receiptMode === 'invoice' && (
-              <p className="text-xs font-medium text-[#2B82C9] dark:text-[#60A5FA] font-inter-num">
-                Balance due:{' '}
-                <span className="font-semibold">
-                  {formatMoney(
-                    activeTargetInv.outstandingBalance,
-                    activeTargetInv.currency
-                  )}
-                </span>
-              </p>
-            )}
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label htmlFor="p-amt" className={labelCls}>
-                  Amount *
+                <label htmlFor="p-notes" className={labelCls}>
+                  Notes
                 </label>
-                <input
-                  id="p-amt"
-                  type="number"
-                  required
-                  min="0.01"
-                  step="0.01"
-                  value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
-                  className={`${inputCls} font-inter-num font-semibold`}
-                />
-              </div>
-              <div>
-                <label htmlFor="p-date" className={labelCls}>
-                  Payment Date *
-                </label>
-                <input
-                  id="p-date"
-                  type="date"
-                  required
-                  value={paymentDate}
-                  onChange={(e) => setPaymentDate(e.target.value)}
-                  className={`${inputCls} font-inter-num`}
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label htmlFor="p-method" className={labelCls}>
-                  Method
-                </label>
-                <select
-                  id="p-method"
-                  value={method}
-                  onChange={(e) => setMethod(e.target.value as PaymentMethod)}
+                <textarea
+                  id="p-notes"
+                  rows={2}
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
                   className={inputCls}
-                >
-                  {PAYMENT_METHODS.map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                </select>
+                />
               </div>
-              <div>
-                <label htmlFor="p-ref" className={labelCls}>
-                  Reference #
+
+              {!editingPay && (
+                <label className="inline-flex items-center gap-2 text-xs text-[var(--mute)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={openReceiptAfterSave}
+                    onChange={(e) => setOpenReceiptAfterSave(e.target.checked)}
+                    className="rounded accent-[var(--pri)]"
+                  />
+                  Open payment receipt preview after saving
                 </label>
-                <input
-                  id="p-ref"
-                  value={referenceNumber}
-                  onChange={(e) => setReferenceNumber(e.target.value)}
-                  className={`${inputCls} font-inter-num`}
-                />
+              )}
+
+              <div className="flex justify-end gap-2.5 pt-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setModalOpen(false)}
+                  className="min-h-[42px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="min-h-[42px] sm:min-h-0 px-5 py-2 text-xs font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center gap-1.5 disabled:opacity-60"
+                >
+                  {busy && <InlineSpinner />}
+                  {busy
+                    ? 'Saving...'
+                    : editingPay
+                      ? 'Save Changes'
+                      : receiptMode === 'standalone'
+                        ? 'Issue Receipt'
+                        : 'Confirm Payment'}
+                </button>
               </div>
-            </div>
-
-            <div>
-              <label htmlFor="p-notes" className={labelCls}>
-                Notes
-              </label>
-              <textarea
-                id="p-notes"
-                rows={2}
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                className={inputCls}
-              />
-            </div>
-
-            {!editingPay && (
-              <label className="inline-flex items-center gap-2 text-xs text-[#475569] dark:text-[#CBD5E1] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={openReceiptAfterSave}
-                  onChange={(e) => setOpenReceiptAfterSave(e.target.checked)}
-                  className="rounded accent-[#2B82C9]"
-                />
-                Open payment receipt preview after saving
-              </label>
-            )}
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => setModalOpen(false)}
-                className="min-h-[40px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C]"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={busy}
-                className="min-h-[40px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center gap-1.5 disabled:opacity-60"
-              >
-                {busy && <InlineSpinner />}
-                {busy
-                  ? 'Saving...'
-                  : editingPay
-                    ? 'Save Changes'
-                    : receiptMode === 'standalone'
-                      ? 'Issue Receipt'
-                      : 'Confirm Payment'}
-              </button>
-            </div>
             </form>
           </div>
         </ModalPortal>
@@ -851,4 +934,3 @@ export const PaymentsView: React.FC<{
     </div>
   );
 };
-

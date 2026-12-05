@@ -26,6 +26,7 @@ import {
   TEMPLATE_DEFAULT_THEMES,
   buildThemeFromPrimary,
   cleanColorThemeForStorage,
+  normalizeTemplateId,
   resolveInvoiceTheme,
 } from '../../lib/invoiceColors';
 import {
@@ -104,7 +105,7 @@ export const SettingsView: React.FC = () => {
   const [bankDetails, setBankDetails] = useState(settings.bankDetails);
   const [paymentLink, setPaymentLink] = useState(settings.paymentLink);
   const [defaultTemplate, setDefaultTemplate] = useState<InvoiceTemplateId>(
-    settings.defaultTemplate
+    normalizeTemplateId(settings.defaultTemplate)
   );
   const [defaultColorTheme, setDefaultColorTheme] = useState<InvoiceColorTheme>(() =>
     settings.defaultColorTheme?.primary
@@ -167,7 +168,20 @@ export const SettingsView: React.FC = () => {
     setPaymentInstructions(settings.defaultPaymentInstructions);
     setBankDetails(settings.bankDetails);
     setPaymentLink(settings.paymentLink);
-    setDefaultTemplate(settings.defaultTemplate);
+    setDefaultTemplate(normalizeTemplateId(settings.defaultTemplate));
+    setDefaultColorTheme(
+      settings.defaultColorTheme?.primary
+        ? resolveInvoiceTheme(settings.defaultTemplate, settings.defaultColorTheme)
+        : resolveInvoiceTheme(
+            settings.defaultTemplate,
+            undefined,
+            settings.defaultAccentColor
+          )
+    );
+    setHasCustomDefaultTheme(
+      Boolean(settings.defaultColorTheme?.primary || settings.defaultAccentColor)
+    );
+    setAppearanceChoice((prev) => (prev === 'system' ? prev : settings.theme));
     setUpiEnabled(Boolean(settings.upiEnabled));
     setUpiId(settings.upiId || '');
     setUpiPayeeName(settings.upiPayeeName || businessProfile.businessName);
@@ -178,6 +192,9 @@ export const SettingsView: React.FC = () => {
 
   // Account & loading feedback
   const [displayName, setDisplayName] = useState(activeUserName);
+  useEffect(() => {
+    setDisplayName(activeUserName);
+  }, [activeUserName]);
   const [newPassword, setNewPassword] = useState('');
   const [confirmDeleteAcc, setConfirmDeleteAcc] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
@@ -387,7 +404,7 @@ export const SettingsView: React.FC = () => {
       const cleanedDefaultTheme = cleanColorThemeForStorage(
         hasCustomDefaultTheme
           ? defaultColorTheme
-          : TEMPLATE_DEFAULT_THEMES[defaultTemplate]
+          : TEMPLATE_DEFAULT_THEMES[normalizeTemplateId(defaultTemplate)]
       );
 
       await updateSettings({
@@ -434,22 +451,21 @@ export const SettingsView: React.FC = () => {
     }
   };
 
-  const cardCls =
-    'bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-5 sm:p-6';
+  const cardCls = 'ig-card p-4 sm:p-[22px]';
   const inputCls =
-    'w-full px-3 py-2 text-sm rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] focus:outline-none focus:border-[#2B82C9] dark:focus:border-[#3B96DF]';
-  const labelCls = 'block text-xs font-medium text-[#64748B] dark:text-[#94A3B8] mb-1.5';
+    'w-full px-3.5 py-2.5 text-sm rounded-[12px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] focus:outline-none focus:border-[var(--pri)]';
+  const labelCls = 'block text-[13px] text-[var(--mute)] mb-1.5';
 
   return (
-    <div className="space-y-6 max-w-5xl font-sans">
-      {/* Page Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
+    <div className="space-y-4 font-sans">
+      {/* Page Header (.ph) */}
+      <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
         <div>
-          <h1 className="text-[24px] font-semibold tracking-tight text-[#111827] dark:text-[#F3F6FA] leading-tight">
+          <h1 className="font-display font-light text-[30px] sm:text-[36px] leading-[1.1] tracking-[-0.03em] text-[var(--ink)]">
             Settings
           </h1>
-          <p className="text-[13px] text-[#64748B] dark:text-[#94A3B8] mt-1">
-            Business profile, defaults and appearance
+          <p className="text-[var(--mute)] mt-1.5 text-sm">
+            Business details, invoice defaults and preferences
           </p>
         </div>
 
@@ -457,604 +473,613 @@ export const SettingsView: React.FC = () => {
           type="button"
           disabled={savingAll}
           onClick={() => void handleSaveAll()}
-          className="w-full sm:w-auto justify-center min-h-[38px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center gap-1.5 disabled:opacity-60 transition-colors shadow-xs"
+          className="w-full sm:w-auto min-h-[44px] sm:min-h-0 justify-center px-[18px] py-2.5 text-[14px] font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center gap-2 disabled:opacity-60 transition-all hover:-translate-y-0.5 whitespace-nowrap"
         >
-          {savingAll ? <InlineSpinner className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5" />}
+          {savingAll ? <InlineSpinner className="w-3.5 h-3.5" /> : <Save className="w-4 h-4" />}
           {savingAll ? 'Saving...' : 'Save changes'}
         </button>
       </div>
 
-      {authMode === 'sandbox' && (
-        <div className="rounded-xl bg-[#E5F1FA]/80 dark:bg-[#17304A]/60 border border-[#BFDBFE] dark:border-[#24476B] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="text-xs font-semibold text-[#1E6091] dark:text-[#6FB7EE]">
-              You are in a demo account now
-            </p>
-            <p className="text-xs text-[#475569] dark:text-[#CBD5E1] mt-0.5">
-              BEYOND MOTION · Creative Media &amp; Production — We move ideas beyond imagination.
-            </p>
-          </div>
-          <span className="text-[11px] font-medium text-[#1E6091] dark:text-[#93C5FD]">
-            INR (₹) · IST (UTC+5:30)
-          </span>
+      {/* Section Switcher & Demo Status Row */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="max-w-full flex flex-nowrap sm:flex-wrap items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
+          {(
+            [
+              ['overview', 'General & Defaults'],
+              ['extended', 'Templates, Themes & Bank'],
+              ['account', 'Account & Data'],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setSectionView(id)}
+              className={`shrink-0 whitespace-nowrap px-3.5 py-[7px] text-[13px] rounded-full border transition-colors ${
+                sectionView === id
+                  ? 'bg-[var(--ink)] text-[var(--bg)] border-[var(--ink)] font-medium'
+                  : 'border-[var(--line)] text-[var(--mute)] hover:text-[var(--ink)]'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
         </div>
-      )}
 
-      {/* Section Switcher Pills */}
-      <div className="flex flex-nowrap sm:flex-wrap items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 -mx-1 px-1 sm:mx-0 sm:px-0">
-        {(
-          [
-            ['overview', 'General & Defaults'],
-            ['extended', 'Templates, Themes & Bank'],
-            ['account', 'Account & Data'],
-          ] as const
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            onClick={() => setSectionView(id)}
-            className={`shrink-0 whitespace-nowrap px-3.5 py-1.5 text-xs font-medium rounded-full border transition-colors ${
-              sectionView === id
-                ? 'bg-[#E5F1FA] dark:bg-[#17304A] border-[#7FB6E3] dark:border-[#3B96DF] text-[#1E6091] dark:text-[#6FB7EE]'
-                : 'bg-white dark:bg-[#111923] border-[#E5EAF0] dark:border-[#1F2A37] text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA]'
-            }`}
-          >
-            {label}
-          </button>
-        ))}
+        {authMode === 'sandbox' && (
+          <div className="w-full lg:w-auto rounded-full bg-[color-mix(in_srgb,var(--pri)_11%,transparent)] border border-[color-mix(in_srgb,var(--pri)_25%,transparent)] px-3.5 py-1.5 flex items-center justify-between gap-3 text-xs">
+            <span className="font-medium text-[var(--pri)] truncate">
+              Demo studio · BEYOND MOTION
+            </span>
+            <span className="text-[11px] font-medium text-[var(--pri)] font-inter-num shrink-0">
+              INR (₹) · IST
+            </span>
+          </div>
+        )}
       </div>
 
       {sectionView === 'overview' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
-          {/* Card 1: Business profile */}
-          <section className={`${cardCls} space-y-4`}>
-            <div className="flex items-center justify-between">
-              <h2 className="text-[15px] font-semibold text-[#111827] dark:text-[#F3F6FA]">
-                Business profile
-              </h2>
-              <label className="text-xs font-medium text-[#2B82C9] dark:text-[#60A5FA] hover:underline cursor-pointer inline-flex items-center gap-1">
-                {uploadingLogo ? <InlineSpinner className="w-3 h-3" /> : <Upload className="w-3 h-3" />}
-                {bizLogo ? 'Change logo' : 'Upload logo'}
-                <input
-                  type="file"
-                  accept="image/png,image/jpeg"
-                  onChange={handleLogoUpload}
-                  className="hidden"
-                />
-              </label>
-            </div>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5 items-start">
+          {/* Left Laptop Column: Business profile + Appearance */}
+          <div className="contents lg:flex lg:flex-col lg:gap-3.5">
+            {/* Card 1: Business profile */}
+            <section className={`${cardCls} space-y-3.5 order-1 lg:order-none`}>
+              <div className="flex items-center justify-between mb-1">
+                <h3 className="font-display text-[18px] font-normal tracking-[-0.01em] text-[var(--ink)]">
+                  Business profile
+                </h3>
+                <label className="text-xs font-medium text-[var(--pri)] hover:underline cursor-pointer inline-flex items-center gap-1">
+                  {uploadingLogo ? <InlineSpinner className="w-3 h-3" /> : <Upload className="w-3 h-3" />}
+                  {bizLogo ? 'Change logo' : 'Upload logo'}
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg"
+                    onChange={handleLogoUpload}
+                    className="hidden"
+                  />
+                </label>
+              </div>
 
-            {bizLogo && (
-              <div className="flex items-center gap-3">
-                <div className="w-12 h-12 rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F8FAFC] dark:bg-[#0D131C] flex items-center justify-center overflow-hidden">
-                  {resolvedLogoPreview ? (
-                    <img
-                      src={resolvedLogoPreview}
-                      alt="Business logo"
-                      className="w-full h-full object-contain p-1"
-                    />
-                  ) : (
-                    <InlineSpinner className="w-4 h-4 text-[#2B82C9]" />
-                  )}
+              {bizLogo && (
+                <div className="flex items-center gap-3">
+                  <div className="w-12 h-12 rounded-[12px] border border-[var(--line)] bg-[var(--c2)] flex items-center justify-center overflow-hidden">
+                    {resolvedLogoPreview ? (
+                      <img
+                        src={resolvedLogoPreview}
+                        alt="Business logo"
+                        className="w-full h-full object-contain p-1"
+                      />
+                    ) : (
+                      <InlineSpinner className="w-4 h-4 text-[var(--pri)]" />
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setBizLogo('')}
+                    className="text-xs text-[var(--bad)] hover:underline"
+                  >
+                    Remove logo
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setBizLogo('')}
-                  className="text-xs text-rose-500 hover:underline"
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="s-biz-name" className={labelCls}>Business name</label>
+                  <input
+                    id="s-biz-name"
+                    required
+                    value={bizName}
+                    onChange={(e) => setBizName(e.target.value)}
+                    className={inputCls}
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="s-biz-email" className={labelCls}>Email</label>
+                  <input
+                    id="s-biz-email"
+                    type="email"
+                    value={bizEmail}
+                    onChange={(e) => setBizEmail(e.target.value)}
+                    className={inputCls}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="s-biz-addr" className={labelCls}>Address</label>
+                <textarea
+                  id="s-biz-addr"
+                  rows={2}
+                  value={bizAddress}
+                  onChange={(e) => setBizAddress(e.target.value)}
+                  className={inputCls}
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-0.5">
+                <div>
+                  <label htmlFor="s-biz-phone" className={labelCls}>Phone</label>
+                  <input
+                    id="s-biz-phone"
+                    value={bizPhone}
+                    onChange={(e) => setBizPhone(e.target.value)}
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="s-biz-tax" className={labelCls}>Tax / GST ID</label>
+                  <input
+                    id="s-biz-tax"
+                    value={bizTax}
+                    onChange={(e) => setBizTax(e.target.value)}
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="s-biz-website" className={labelCls}>Website</label>
+                  <input
+                    id="s-biz-website"
+                    value={bizWebsite}
+                    onChange={(e) => setBizWebsite(e.target.value)}
+                    placeholder="www.beyondmotion.studio"
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="s-biz-country" className={labelCls}>Country</label>
+                  <input
+                    id="s-biz-country"
+                    value={bizCountry}
+                    onChange={(e) => setBizCountry(e.target.value)}
+                    placeholder="India"
+                    className={inputCls}
+                  />
+                </div>
+              </div>
+
+              {authMode === 'sandbox' && (
+                <div className="pt-3 border-t border-[var(--line)] space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-semibold tracking-wide text-[var(--ink)]">
+                        BEYOND MOTION.
+                      </p>
+                      <p className="text-[11px] font-medium text-[var(--pri)]">
+                        CREATIVE MEDIA &amp; PRODUCTION · FILM · DESIGN · MOTION · DIGITAL
+                      </p>
+                    </div>
+                    <span className="text-[11px] font-medium text-[var(--pri)]">
+                      Demo agency profile
+                    </span>
+                  </div>
+                  <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2 text-xs bg-[var(--c2)] border border-[var(--line)] rounded-[12px] p-3">
+                    <div>
+                      <dt className="text-[11px] text-[var(--mute)]">Brand name</dt>
+                      <dd className="font-medium text-[var(--ink)]">BEYOND MOTION</dd>
+                    </div>
+                    <div>
+                      <dt className="text-[11px] text-[var(--mute)]">Founded</dt>
+                      <dd className="font-medium text-[var(--ink)]">2020</dd>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <dt className="text-[11px] text-[var(--mute)]">Business type</dt>
+                      <dd className="font-medium text-[var(--ink)]">
+                        Multimedia &amp; Creative Production Agency
+                      </dd>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <dt className="text-[11px] text-[var(--mute)]">Industry</dt>
+                      <dd className="font-medium text-[var(--ink)]">
+                        Film, Advertising, Digital Media &amp; Design
+                      </dd>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <dt className="text-[11px] text-[var(--mute)]">Tagline</dt>
+                      <dd className="font-medium text-[var(--ink)]">
+                        We move ideas beyond imagination.
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[11px] text-[var(--mute)]">Currency</dt>
+                      <dd className="font-medium text-[var(--ink)]">INR (₹)</dd>
+                    </div>
+                    <div>
+                      <dt className="text-[11px] text-[var(--mute)]">Time zone</dt>
+                      <dd className="font-medium text-[var(--ink)]">IST (UTC+5:30)</dd>
+                    </div>
+                  </dl>
+                </div>
+              )}
+            </section>
+
+            {/* Card 4: Appearance (placed in left column on laptop, 4th on mobile/tablet) */}
+            <section className={`${cardCls} space-y-4 order-4 lg:order-none`}>
+              <div>
+                <h3 className="font-display text-[18px] font-normal tracking-[-0.01em] text-[var(--ink)]">
+                  Appearance
+                </h3>
+                <p className="text-xs text-[var(--mute)] mt-1">
+                  Switch workspace theme. Invoice documents always preserve white paper formatting.
+                </p>
+              </div>
+
+              <div>
+                <span className={labelCls}>Theme</span>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleThemeChoice('dark')}
+                    className={`flex-1 min-w-[90px] px-4 py-2.5 rounded-full border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors ${
+                      appearanceChoice === 'dark' && settings.theme === 'dark'
+                        ? 'bg-[var(--ink)] text-[var(--bg)] border-[var(--ink)]'
+                        : 'border-[var(--line)] bg-[var(--c2)] text-[var(--mute)] hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    <Moon className="w-3.5 h-3.5" /> Dark
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleThemeChoice('light')}
+                    className={`flex-1 min-w-[90px] px-4 py-2.5 rounded-full border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors ${
+                      appearanceChoice === 'light' && settings.theme === 'light'
+                        ? 'bg-[var(--ink)] text-[var(--bg)] border-[var(--ink)]'
+                        : 'border-[var(--line)] bg-[var(--c2)] text-[var(--mute)] hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    <Sun className="w-3.5 h-3.5" /> Light
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleThemeChoice('system')}
+                    className={`flex-1 min-w-[90px] px-4 py-2.5 rounded-full border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors ${
+                      appearanceChoice === 'system'
+                        ? 'bg-[var(--ink)] text-[var(--bg)] border-[var(--ink)]'
+                        : 'border-[var(--line)] bg-[var(--c2)] text-[var(--mute)] hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    <Monitor className="w-3.5 h-3.5" /> System
+                  </button>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          {/* Right Laptop Column: Invoice defaults + UPI QR code */}
+          <div className="contents lg:flex lg:flex-col lg:gap-3.5">
+            {/* Card 2: Invoice defaults */}
+            <section className={`${cardCls} space-y-3.5 order-2 lg:order-none`}>
+              <h3 className="font-display text-[18px] font-normal tracking-[-0.01em] text-[var(--ink)] mb-1">
+                Invoice defaults
+              </h3>
+
+              <div>
+                <label htmlFor="s-inv-cur" className={labelCls}>Currency</label>
+                <select
+                  id="s-inv-cur"
+                  value={defaultCurrency}
+                  onChange={(e) => setDefaultCurrency(e.target.value as CurrencyCode)}
+                  className={inputCls}
                 >
-                  Remove logo
-                </button>
+                  {CURRENCY_LIST.map((c) => (
+                    <option key={c.code} value={c.code}>
+                      {c.code} ({c.symbol}) — {c.name}
+                    </option>
+                  ))}
+                </select>
               </div>
-            )}
 
-            <div>
-              <label htmlFor="s-biz-name" className={labelCls}>Business name</label>
-              <input
-                id="s-biz-name"
-                required
-                value={bizName}
-                onChange={(e) => setBizName(e.target.value)}
-                className={inputCls}
-              />
-            </div>
-
-            <div>
-              <label htmlFor="s-biz-email" className={labelCls}>Email</label>
-              <input
-                id="s-biz-email"
-                type="email"
-                value={bizEmail}
-                onChange={(e) => setBizEmail(e.target.value)}
-                className={inputCls}
-              />
-            </div>
-
-            <div>
-              <label htmlFor="s-biz-addr" className={labelCls}>Address</label>
-              <textarea
-                id="s-biz-addr"
-                rows={2}
-                value={bizAddress}
-                onChange={(e) => setBizAddress(e.target.value)}
-                className={inputCls}
-              />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
               <div>
-                <label htmlFor="s-biz-phone" className={labelCls}>Phone</label>
+                <label htmlFor="s-inv-terms" className={labelCls}>Payment terms / Due in</label>
                 <input
-                  id="s-biz-phone"
-                  value={bizPhone}
-                  onChange={(e) => setBizPhone(e.target.value)}
+                  id="s-inv-terms"
+                  value={paymentTerms}
+                  onChange={(e) => setPaymentTerms(e.target.value)}
+                  placeholder="e.g. Net 15"
                   className={inputCls}
                 />
               </div>
-              <div>
-                <label htmlFor="s-biz-tax" className={labelCls}>Tax / GST ID</label>
-                <input
-                  id="s-biz-tax"
-                  value={bizTax}
-                  onChange={(e) => setBizTax(e.target.value)}
-                  className={inputCls}
-                />
-              </div>
-              <div>
-                <label htmlFor="s-biz-website" className={labelCls}>Website</label>
-                <input
-                  id="s-biz-website"
-                  value={bizWebsite}
-                  onChange={(e) => setBizWebsite(e.target.value)}
-                  placeholder="www.beyondmotion.studio"
-                  className={inputCls}
-                />
-              </div>
-              <div>
-                <label htmlFor="s-biz-country" className={labelCls}>Country</label>
-                <input
-                  id="s-biz-country"
-                  value={bizCountry}
-                  onChange={(e) => setBizCountry(e.target.value)}
-                  placeholder="India"
-                  className={inputCls}
-                />
-              </div>
-            </div>
 
-            {authMode === 'sandbox' && (
-              <div className="pt-3 border-t border-[#E5EAF0] dark:border-[#1F2A37] space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <p className="text-xs font-semibold tracking-wide text-[#111827] dark:text-[#F3F6FA]">
-                      BEYOND MOTION.
-                    </p>
-                    <p className="text-[11px] font-medium text-[#2B82C9] dark:text-[#6FB7EE]">
-                      CREATIVE MEDIA &amp; PRODUCTION · FILM · DESIGN · MOTION · DIGITAL
-                    </p>
-                  </div>
-                  <span className="text-[11px] font-medium text-[#1E6091] dark:text-[#6FB7EE]">
-                    Demo agency profile
-                  </span>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="s-inv-prefix" className={labelCls}>Invoice prefix</label>
+                  <input
+                    id="s-inv-prefix"
+                    value={prefix}
+                    onChange={(e) => setPrefix(e.target.value)}
+                    className={`${inputCls} font-inter-num`}
+                  />
                 </div>
-                <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2 text-xs bg-[#F8FAFC] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-lg p-3">
-                  <div>
-                    <dt className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">Brand name</dt>
-                    <dd className="font-medium text-[#111827] dark:text-[#F3F6FA]">BEYOND MOTION</dd>
-                  </div>
-                  <div>
-                    <dt className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">Founded</dt>
-                    <dd className="font-medium text-[#111827] dark:text-[#F3F6FA]">2020</dd>
-                  </div>
-                  <div className="sm:col-span-2">
-                    <dt className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">Business type</dt>
-                    <dd className="font-medium text-[#111827] dark:text-[#F3F6FA]">
-                      Multimedia &amp; Creative Production Agency
-                    </dd>
-                  </div>
-                  <div className="sm:col-span-2">
-                    <dt className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">Industry</dt>
-                    <dd className="font-medium text-[#111827] dark:text-[#F3F6FA]">
-                      Film, Advertising, Digital Media &amp; Design
-                    </dd>
-                  </div>
-                  <div className="sm:col-span-2">
-                    <dt className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">Tagline</dt>
-                    <dd className="font-medium text-[#111827] dark:text-[#F3F6FA]">
-                      We move ideas beyond imagination.
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">Currency</dt>
-                    <dd className="font-medium text-[#111827] dark:text-[#F3F6FA]">INR (₹)</dd>
-                  </div>
-                  <div>
-                    <dt className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">Time zone</dt>
-                    <dd className="font-medium text-[#111827] dark:text-[#F3F6FA]">IST (UTC+5:30)</dd>
-                  </div>
-                </dl>
+                <div>
+                  <label htmlFor="s-inv-next" className={labelCls}>Next #</label>
+                  <input
+                    id="s-inv-next"
+                    type="number"
+                    min="1"
+                    value={nextNumber}
+                    onChange={(e) => setNextNumber(e.target.value)}
+                    className={`${inputCls} font-inter-num`}
+                  />
+                </div>
               </div>
-            )}
-          </section>
 
-          {/* Card 2: Invoice defaults */}
-          <section className={`${cardCls} space-y-4`}>
-            <h2 className="text-[15px] font-semibold text-[#111827] dark:text-[#F3F6FA]">
-              Invoice defaults
-            </h2>
-
-            <div>
-              <label htmlFor="s-inv-cur" className={labelCls}>Currency</label>
-              <select
-                id="s-inv-cur"
-                value={defaultCurrency}
-                onChange={(e) => setDefaultCurrency(e.target.value as CurrencyCode)}
-                className={inputCls}
-              >
-                {CURRENCY_LIST.map((c) => (
-                  <option key={c.code} value={c.code}>
-                    {c.code} ({c.symbol}) — {c.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label htmlFor="s-inv-terms" className={labelCls}>Payment terms / Due in</label>
-              <input
-                id="s-inv-terms"
-                value={paymentTerms}
-                onChange={(e) => setPaymentTerms(e.target.value)}
-                placeholder="e.g. Net 15"
-                className={inputCls}
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
               <div>
-                <label htmlFor="s-inv-prefix" className={labelCls}>Prefix</label>
-                <input
-                  id="s-inv-prefix"
-                  value={prefix}
-                  onChange={(e) => setPrefix(e.target.value)}
-                  className={`${inputCls} font-inter-num`}
-                />
+                <label htmlFor="s-inv-tpl" className={labelCls}>Default template</label>
+                <select
+                  id="s-inv-tpl"
+                  value={defaultTemplate}
+                  onChange={(e) => {
+                    const nextTpl = e.target.value as InvoiceTemplateId;
+                    setDefaultTemplate(nextTpl);
+                    if (!hasCustomDefaultTheme) {
+                      setDefaultColorTheme(TEMPLATE_DEFAULT_THEMES[nextTpl]);
+                    }
+                  }}
+                  className={inputCls}
+                >
+                  {TEMPLATE_CATALOG.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.code}: {t.name}
+                    </option>
+                  ))}
+                </select>
               </div>
-              <div>
-                <label htmlFor="s-inv-next" className={labelCls}>Next #</label>
-                <input
-                  id="s-inv-next"
-                  type="number"
-                  min="1"
-                  value={nextNumber}
-                  onChange={(e) => setNextNumber(e.target.value)}
-                  className={`${inputCls} font-inter-num`}
-                />
-              </div>
-            </div>
 
-            <div className="p-3.5 rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37] space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-[#111827] dark:text-[#F3F6FA]">
-                  Default tax ({defaultTaxLabel || 'GST'})
-                </span>
+              <div className="pt-2 border-t border-[var(--line)] space-y-3">
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <b className="text-sm font-medium text-[var(--ink)] block">
+                      Default tax ({defaultTaxLabel || 'GST'})
+                    </b>
+                    <small className="text-xs text-[var(--mute)]">
+                      Apply default tax rate on new invoices
+                    </small>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={defaultTaxEnabled}
+                    aria-label="Toggle default tax"
+                    onClick={() => setDefaultTaxEnabled((v) => !v)}
+                    className={`ig-sw ${defaultTaxEnabled ? 'on' : ''}`}
+                  />
+                </div>
+                {defaultTaxEnabled && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+                    <input
+                      aria-label="Default Tax Label"
+                      value={defaultTaxLabel}
+                      onChange={(e) => setDefaultTaxLabel(e.target.value)}
+                      placeholder="GST"
+                      className={inputCls}
+                    />
+                    <input
+                      aria-label="Default Tax Rate (%)"
+                      type="number"
+                      min="0"
+                      max="100"
+                      step="0.1"
+                      value={defaultTaxRate}
+                      onChange={(e) => setDefaultTaxRate(e.target.value)}
+                      className={`${inputCls} font-inter-num`}
+                    />
+                    <select
+                      aria-label="Default Tax Mode"
+                      value={taxMode}
+                      onChange={(e) => setTaxMode(e.target.value as TaxMode)}
+                      className={inputCls}
+                    >
+                      <option value="exclusive">Excl.</option>
+                      <option value="inclusive">Incl.</option>
+                    </select>
+                  </div>
+                )}
+              </div>
+            </section>
+
+            {/* Card 3: UPI QR code */}
+            <section className={`${cardCls} space-y-4 order-3 lg:order-none`}>
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-display text-[18px] font-normal tracking-[-0.01em] text-[var(--ink)]">
+                    UPI QR code
+                  </h3>
+                  <p className="text-xs text-[var(--mute)] mt-0.5">
+                    Show a scannable QR on every invoice
+                  </p>
+                </div>
                 <button
                   type="button"
                   role="switch"
-                  aria-checked={defaultTaxEnabled}
-                  onClick={() => setDefaultTaxEnabled((v) => !v)}
-                  className={`px-3 py-1 text-xs font-medium rounded-full transition-colors ${
-                    defaultTaxEnabled
-                      ? 'bg-[#2B82C9] text-white'
-                      : 'bg-[#E5EAF0] dark:bg-[#1F2A37] text-[#64748B] dark:text-[#94A3B8]'
-                  }`}
-                >
-                  {defaultTaxEnabled ? `On (${defaultTaxRate}%)` : 'Off'}
-                </button>
+                  aria-checked={upiEnabled}
+                  aria-label="Enable UPI QR on new invoices"
+                  onClick={() => setUpiEnabled((v) => !v)}
+                  className={`ig-sw ${upiEnabled ? 'on' : ''}`}
+                />
               </div>
-              {defaultTaxEnabled && (
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <input
-                    aria-label="Default Tax Label"
-                    value={defaultTaxLabel}
-                    onChange={(e) => setDefaultTaxLabel(e.target.value)}
-                    placeholder="GST"
-                    className={inputCls}
-                  />
-                  <input
-                    aria-label="Default Tax Rate (%)"
-                    type="number"
-                    min="0"
-                    max="100"
-                    step="0.1"
-                    value={defaultTaxRate}
-                    onChange={(e) => setDefaultTaxRate(e.target.value)}
-                    className={`${inputCls} font-inter-num`}
-                  />
-                  <select
-                    aria-label="Default Tax Mode"
-                    value={taxMode}
-                    onChange={(e) => setTaxMode(e.target.value as TaxMode)}
-                    className={inputCls}
-                  >
-                    <option value="exclusive">Excl.</option>
-                    <option value="inclusive">Incl.</option>
-                  </select>
+
+              {upiError && (
+                <div className="text-xs bg-[#e5484d]/10 border border-[#e5484d]/30 text-[var(--bad)] rounded-[12px] p-3">
+                  {upiError}
                 </div>
               )}
-            </div>
-          </section>
 
-          {/* Card 3: UPI QR code */}
-          <section className={`${cardCls} space-y-4`}>
-            <div className="flex items-center justify-between gap-3">
-              <h2 className="text-[15px] font-semibold text-[#111827] dark:text-[#F3F6FA]">
-                UPI QR code
-              </h2>
-              <label className="inline-flex items-center gap-2 text-xs font-medium text-[#64748B] dark:text-[#94A3B8] cursor-pointer">
-                <input
-                  type="checkbox"
-                  aria-label="Enable UPI QR on new invoices"
-                  checked={upiEnabled}
-                  onChange={(e) => setUpiEnabled(e.target.checked)}
-                  className="w-4 h-4 accent-[#2B82C9] rounded cursor-pointer"
-                />
-                Enabled
-              </label>
-            </div>
-
-            {upiError && (
-              <div className="text-xs bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-300 rounded-lg p-3">
-                {upiError}
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label htmlFor="settings-upi-id" className={labelCls}>UPI ID (VPA)</label>
-                <input
-                  id="settings-upi-id"
-                  value={upiId}
-                  onChange={(e) => {
-                    setUpiId(e.target.value);
-                    setUpiError('');
-                  }}
-                  placeholder="e.g. aarav@okicici"
-                  className={`${inputCls} font-inter-num`}
-                />
-                {upiId.trim() && (
-                  <p
-                    className={`text-[11px] mt-1 flex items-center gap-1 ${
-                      upiIdIsValid
-                        ? 'text-[#1D8A4E] dark:text-emerald-400'
-                        : 'text-[#C83A3A] dark:text-rose-400'
-                    }`}
-                  >
-                    {upiIdIsValid ? (
-                      <>
-                        <CheckCircle2 className="w-3 h-3" /> Valid VPA
-                      </>
-                    ) : (
-                      'Expected handle@bank'
-                    )}
-                  </p>
-                )}
-              </div>
-              <div>
-                <label htmlFor="settings-upi-payee" className={labelCls}>Payee name</label>
-                <input
-                  id="settings-upi-payee"
-                  value={upiPayeeName}
-                  onChange={(e) => setUpiPayeeName(e.target.value)}
-                  placeholder={businessProfile.businessName}
-                  className={inputCls}
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => setUpiQrMode('dynamic')}
-                className={`px-3 py-2 rounded-lg border text-xs font-medium text-left transition-colors ${
-                  upiQrMode === 'dynamic'
-                    ? 'border-[#7FB6E3] dark:border-[#3B96DF] bg-[#E5F1FA] dark:bg-[#17304A] text-[#1E6091] dark:text-[#6FB7EE]'
-                    : 'border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F8FAFC] dark:bg-[#0D131C] text-[#64748B] dark:text-[#94A3B8]'
-                }`}
-              >
-                Dynamic QR
-              </button>
-              <button
-                type="button"
-                onClick={() => setUpiQrMode('static')}
-                className={`px-3 py-2 rounded-lg border text-xs font-medium text-left transition-colors ${
-                  upiQrMode === 'static'
-                    ? 'border-[#7FB6E3] dark:border-[#3B96DF] bg-[#E5F1FA] dark:bg-[#17304A] text-[#1E6091] dark:text-[#6FB7EE]'
-                    : 'border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F8FAFC] dark:bg-[#0D131C] text-[#64748B] dark:text-[#94A3B8]'
-                }`}
-              >
-                Static QR Image
-              </button>
-            </div>
-
-            {/* Dashed sky-blue QR box matching PDF Page 8 */}
-            <div className="p-4 rounded-xl border border-dashed border-[#7FB6E3] dark:border-[#244E74] bg-[#F3F8FD] dark:bg-[#0D1926] flex flex-col sm:flex-row items-start sm:items-center gap-3.5 sm:gap-4">
-              <div className="w-16 h-16 rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white flex items-center justify-center overflow-hidden shrink-0">
-                {uploadingQr ? (
-                  <InlineSpinner className="w-5 h-5 text-[#2B82C9]" />
-                ) : upiQrMode === 'static' && upiStaticQrDataUrl ? (
-                  resolvedStaticQrPreview ? (
-                    <img
-                      src={resolvedStaticQrPreview}
-                      alt="Static UPI QR"
-                      className="w-full h-full object-contain p-1"
-                    />
-                  ) : (
-                    <InlineSpinner className="w-5 h-5 text-[#2B82C9]" />
-                  )
-                ) : (
-                  <QrCode className="w-7 h-7 text-[#2B82C9]" />
-                )}
-              </div>
-              <div className="space-y-1.5 min-w-0 w-full">
-                <p className="text-xs font-medium text-[#111827] dark:text-[#F3F6FA]">
-                  {upiQrMode === 'static' ? 'Static UPI QR image' : 'Auto-generated dynamic QR'}
-                </p>
-                <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8] truncate">
-                  {upiQrMode === 'static'
-                    ? upiStaticQrDataUrl
-                      ? 'Uploaded and ready on invoices'
-                      : 'Upload QR from GPay, PhonePe, or Paytm'
-                    : sampleUpiUri || 'Enter UPI ID above to preview QR'}
-                </p>
-                <div className="flex items-center gap-4 pt-0.5">
-                  <label className="text-xs font-medium text-[#2B82C9] dark:text-[#60A5FA] hover:underline cursor-pointer py-1">
-                    {upiStaticQrDataUrl ? 'Replace QR' : 'Upload QR'}
-                    <input
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp"
-                      onChange={handleStaticQrUpload}
-                      className="hidden"
-                    />
-                  </label>
-                  {upiStaticQrDataUrl && (
-                    <button
-                      type="button"
-                      onClick={() => setUpiStaticQrDataUrl('')}
-                      className="text-xs text-rose-500 hover:underline py-1"
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="settings-upi-id" className={labelCls}>UPI ID (VPA)</label>
+                  <input
+                    id="settings-upi-id"
+                    value={upiId}
+                    onChange={(e) => {
+                      setUpiId(e.target.value);
+                      setUpiError('');
+                    }}
+                    placeholder="e.g. name@bank"
+                    className={`${inputCls} font-inter-num`}
+                  />
+                  {upiId.trim() && (
+                    <p
+                      className={`text-[11px] mt-1 flex items-center gap-1 ${
+                        upiIdIsValid ? 'text-[var(--ok)]' : 'text-[var(--bad)]'
+                      }`}
                     >
-                      Remove
-                    </button>
+                      {upiIdIsValid ? (
+                        <>
+                          <CheckCircle2 className="w-3 h-3" /> Valid VPA
+                        </>
+                      ) : (
+                        'Expected handle@bank'
+                      )}
+                    </p>
                   )}
                 </div>
+                <div>
+                  <label htmlFor="settings-upi-payee" className={labelCls}>Payee name</label>
+                  <input
+                    id="settings-upi-payee"
+                    value={upiPayeeName}
+                    onChange={(e) => setUpiPayeeName(e.target.value)}
+                    placeholder={businessProfile.businessName}
+                    className={inputCls}
+                  />
+                </div>
               </div>
-            </div>
-          </section>
 
-          {/* Card 4: Appearance */}
-          <section className={`${cardCls} space-y-4`}>
-            <div>
-              <h2 className="text-[15px] font-semibold text-[#111827] dark:text-[#F3F6FA]">
-                Appearance
-              </h2>
-              <p className="text-xs text-[#64748B] dark:text-[#94A3B8] mt-1">
-                Switch workspace theme. Invoice documents always preserve white paper formatting.
-              </p>
-            </div>
-
-            <div>
-              <span className={labelCls}>Theme</span>
-              <div className="grid grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  onClick={() => handleThemeChoice('light')}
-                  className={`px-3 py-2.5 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors ${
-                    appearanceChoice === 'light' && settings.theme === 'light'
-                      ? 'border-[#7FB6E3] bg-[#E5F1FA] text-[#1E6091]'
-                      : 'border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F8FAFC] dark:bg-[#0D131C] text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA]'
+                  onClick={() => setUpiQrMode('dynamic')}
+                  className={`px-3.5 py-2 rounded-full border text-xs font-medium text-center transition-colors ${
+                    upiQrMode === 'dynamic'
+                      ? 'bg-[var(--ink)] text-[var(--bg)] border-[var(--ink)]'
+                      : 'border-[var(--line)] bg-[var(--c2)] text-[var(--mute)] hover:text-[var(--ink)]'
                   }`}
                 >
-                  <Sun className="w-3.5 h-3.5" /> Light
+                  Dynamic QR
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleThemeChoice('dark')}
-                  className={`px-3 py-2.5 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors ${
-                    appearanceChoice === 'dark' && settings.theme === 'dark'
-                      ? 'border-[#3B96DF] bg-[#17304A] text-[#6FB7EE]'
-                      : 'border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F8FAFC] dark:bg-[#0D131C] text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA]'
+                  onClick={() => setUpiQrMode('static')}
+                  className={`px-3.5 py-2 rounded-full border text-xs font-medium text-center transition-colors ${
+                    upiQrMode === 'static'
+                      ? 'bg-[var(--ink)] text-[var(--bg)] border-[var(--ink)]'
+                      : 'border-[var(--line)] bg-[var(--c2)] text-[var(--mute)] hover:text-[var(--ink)]'
                   }`}
                 >
-                  <Moon className="w-3.5 h-3.5" /> Dark
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleThemeChoice('system')}
-                  className={`px-3 py-2.5 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors ${
-                    appearanceChoice === 'system'
-                      ? 'border-[#7FB6E3] dark:border-[#3B96DF] bg-[#E5F1FA] dark:bg-[#17304A] text-[#1E6091] dark:text-[#6FB7EE]'
-                      : 'border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F8FAFC] dark:bg-[#0D131C] text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA]'
-                  }`}
-                >
-                  <Monitor className="w-3.5 h-3.5" /> System
+                  Static QR Image
                 </button>
               </div>
-            </div>
-          </section>
+
+              <div className="p-4 rounded-[16px] border border-dashed border-[color-mix(in_srgb,var(--pri)_45%,transparent)] bg-[color-mix(in_srgb,var(--pri)_8%,transparent)] flex flex-col sm:flex-row items-start sm:items-center gap-3.5 sm:gap-4">
+                <div className="w-16 h-16 rounded-[12px] border border-[var(--line)] bg-white flex items-center justify-center overflow-hidden shrink-0">
+                  {uploadingQr ? (
+                    <InlineSpinner className="w-5 h-5 text-[var(--pri)]" />
+                  ) : upiQrMode === 'static' && upiStaticQrDataUrl ? (
+                    resolvedStaticQrPreview ? (
+                      <img
+                        src={resolvedStaticQrPreview}
+                        alt="Static UPI QR"
+                        className="w-full h-full object-contain p-1"
+                      />
+                    ) : (
+                      <InlineSpinner className="w-5 h-5 text-[var(--pri)]" />
+                    )
+                  ) : (
+                    <QrCode className="w-7 h-7 text-[#1e78b4]" />
+                  )}
+                </div>
+                <div className="space-y-1.5 min-w-0 w-full">
+                  <p className="text-xs font-medium text-[var(--ink)]">
+                    {upiQrMode === 'static' ? 'Static UPI QR image' : 'Auto-generated dynamic QR'}
+                  </p>
+                  <p className="text-[11px] text-[var(--mute)] truncate">
+                    {upiQrMode === 'static'
+                      ? upiStaticQrDataUrl
+                        ? 'Uploaded and ready on invoices'
+                        : 'Upload QR from GPay, PhonePe, or Paytm'
+                      : sampleUpiUri || 'Enter UPI ID above to preview QR'}
+                  </p>
+                  <div className="flex items-center gap-4 pt-0.5">
+                    <label className="text-xs font-medium text-[var(--pri)] hover:underline cursor-pointer py-1">
+                      {upiStaticQrDataUrl ? 'Replace QR' : 'Upload QR'}
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        onChange={handleStaticQrUpload}
+                        className="hidden"
+                      />
+                    </label>
+                    {upiStaticQrDataUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setUpiStaticQrDataUrl('')}
+                        className="text-xs text-[var(--bad)] hover:underline py-1"
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </section>
+          </div>
         </div>
       )}
 
       {sectionView === 'extended' && (
-        <div className={`${cardCls} space-y-5`}>
-          <h2 className="text-[15px] font-semibold text-[#111827] dark:text-[#F3F6FA]">
-            Templates, Color Themes & Payment Details
-          </h2>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
+          {/* Left Card: Templates & Color Themes */}
+          <div className={`lg:col-span-7 ${cardCls} space-y-5`}>
+            <h3 className="font-display text-[18px] font-normal tracking-[-0.01em] text-[var(--ink)]">
+              Templates &amp; Color Themes
+            </h3>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div>
-              <label className={labelCls}>Default Template</label>
-              <select
-                value={defaultTemplate}
-                onChange={(e) => {
-                  const nextTpl = e.target.value as InvoiceTemplateId;
-                  setDefaultTemplate(nextTpl);
-                  if (!hasCustomDefaultTheme) {
-                    setDefaultColorTheme(TEMPLATE_DEFAULT_THEMES[nextTpl]);
-                  }
-                }}
-                className={inputCls}
-              >
-                {TEMPLATE_CATALOG.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.code}: {t.name}
-                  </option>
-                ))}
-              </select>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+              <div>
+                <label className={labelCls}>Default Template</label>
+                <select
+                  value={defaultTemplate}
+                  onChange={(e) => {
+                    const nextTpl = e.target.value as InvoiceTemplateId;
+                    setDefaultTemplate(nextTpl);
+                    if (!hasCustomDefaultTheme) {
+                      setDefaultColorTheme(TEMPLATE_DEFAULT_THEMES[nextTpl]);
+                    }
+                  }}
+                  className={inputCls}
+                >
+                  {TEMPLATE_CATALOG.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.code}: {t.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className={labelCls}>Website</label>
+                <input
+                  value={bizWebsite}
+                  onChange={(e) => setBizWebsite(e.target.value)}
+                  className={inputCls}
+                />
+              </div>
+              <div>
+                <label className={labelCls}>Country</label>
+                <input
+                  value={bizCountry}
+                  onChange={(e) => setBizCountry(e.target.value)}
+                  className={inputCls}
+                />
+              </div>
             </div>
-            <div>
-              <label className={labelCls}>Website</label>
-              <input
-                value={bizWebsite}
-                onChange={(e) => setBizWebsite(e.target.value)}
-                className={inputCls}
-              />
-            </div>
-            <div>
-              <label className={labelCls}>Country</label>
-              <input
-                value={bizCountry}
-                onChange={(e) => setBizCountry(e.target.value)}
-                className={inputCls}
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className={labelCls}>Payment Link</label>
-              <input
-                value={paymentLink}
-                onChange={(e) => setPaymentLink(e.target.value)}
-                className={inputCls}
-              />
-            </div>
-            <div>
-              <label className={labelCls}>UPI Payment Instructions</label>
-              <input
-                value={upiInstructions}
-                onChange={(e) => setUpiInstructions(e.target.value)}
-                placeholder="e.g. Scan using GPay, PhonePe, or Paytm"
-                className={inputCls}
-              />
-            </div>
-          </div>
 
           {/* Default Invoice Color Theme */}
-          <div className="space-y-3 pt-2 border-t border-[#E5EAF0] dark:border-[#1F2A37]">
+          <div className="space-y-3 pt-3 border-t border-[var(--line)]">
             <div className="flex items-center justify-between">
               <div>
                 <span className={labelCls}>Default Invoice Color Theme</span>
-                <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
-                  Active: <strong className="text-[#111827] dark:text-[#F3F6FA]">{defaultColorTheme.name}</strong>
+                <p className="text-[11px] text-[var(--mute)]">
+                  Active: <strong className="text-[var(--ink)]">{defaultColorTheme.name}</strong>
                 </p>
               </div>
               {hasCustomDefaultTheme && (
@@ -1064,7 +1089,7 @@ export const SettingsView: React.FC = () => {
                     setDefaultColorTheme(TEMPLATE_DEFAULT_THEMES[defaultTemplate]);
                     setHasCustomDefaultTheme(false);
                   }}
-                  className="text-[11px] text-[#2B82C9] dark:text-[#60A5FA] hover:underline inline-flex items-center gap-1"
+                  className="text-[11px] text-[var(--pri)] hover:underline inline-flex items-center gap-1"
                 >
                   <RotateCcw className="w-3 h-3" /> Use template default
                 </button>
@@ -1086,22 +1111,22 @@ export const SettingsView: React.FC = () => {
                       setDefaultColorTheme(preset);
                       setHasCustomDefaultTheme(true);
                     }}
-                    className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border transition-colors ${
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border transition-colors ${
                       selected
-                        ? 'border-[#2B82C9] dark:border-[#3B96DF] bg-[#E5F1FA] dark:bg-[#17304A]'
-                        : 'border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F8FAFC] dark:bg-[#0D131C]'
+                        ? 'border-[var(--pri)] bg-[color-mix(in_srgb,var(--pri)_14%,transparent)]'
+                        : 'border-[var(--line)] bg-[var(--c2)]'
                     }`}
                   >
                     <span
-                      className="w-3 h-3 rounded-xs border border-black/10"
+                      className="w-3 h-3 rounded-full border border-black/10"
                       style={{ backgroundColor: preset.primary }}
                     />
                     <span
-                      className="w-3 h-3 rounded-xs border border-black/10"
+                      className="w-3 h-3 rounded-full border border-black/10"
                       style={{ backgroundColor: preset.secondary }}
                     />
                     <span
-                      className="w-3 h-3 rounded-xs border border-black/10"
+                      className="w-3 h-3 rounded-full border border-black/10"
                       style={{ backgroundColor: preset.lightBg }}
                     />
                   </button>
@@ -1117,13 +1142,13 @@ export const SettingsView: React.FC = () => {
                   );
                   setHasCustomDefaultTheme(true);
                 }}
-                className="w-7 h-7 p-0 border border-[#E5EAF0] dark:border-[#1F2A37] rounded cursor-pointer bg-transparent"
+                className="w-7 h-7 p-0 border border-[var(--line)] rounded-full cursor-pointer bg-transparent"
               />
             </div>
 
             {(settings.customThemes?.length ?? 0) > 0 && (
               <div className="pt-2 space-y-2">
-                <span className="block text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8]">
+                <span className="block text-[11px] font-medium text-[var(--mute)]">
                   Saved Custom Themes ({settings.customThemes!.length}/12)
                 </span>
                 <div className="flex flex-wrap gap-2">
@@ -1135,10 +1160,10 @@ export const SettingsView: React.FC = () => {
                     return (
                       <div
                         key={saved.id}
-                        className={`inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-xs ${
+                        className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full border text-xs ${
                           active
-                            ? 'border-[#2B82C9] dark:border-[#3B96DF] bg-[#E5F1FA] dark:bg-[#17304A]'
-                            : 'border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F8FAFC] dark:bg-[#0D131C]'
+                            ? 'border-[var(--pri)] bg-[color-mix(in_srgb,var(--pri)_14%,transparent)]'
+                            : 'border-[var(--line)] bg-[var(--c2)]'
                         }`}
                       >
                         <button
@@ -1147,10 +1172,10 @@ export const SettingsView: React.FC = () => {
                             setDefaultColorTheme(saved.theme);
                             setHasCustomDefaultTheme(true);
                           }}
-                          className="inline-flex items-center gap-1.5 text-[#111827] dark:text-[#F3F6FA]"
+                          className="inline-flex items-center gap-1.5 text-[var(--ink)]"
                         >
                           <span
-                            className="w-3 h-3 rounded-xs border border-black/10"
+                            className="w-3 h-3 rounded-full border border-black/10"
                             style={{ backgroundColor: saved.theme.primary }}
                           />
                           {saved.theme.name}
@@ -1165,7 +1190,7 @@ export const SettingsView: React.FC = () => {
                               ),
                             })
                           }
-                          className="text-[#64748B] hover:text-rose-500"
+                          className="text-[var(--mute)] hover:text-[var(--bad)]"
                         >
                           <Trash2 className="w-3 h-3" />
                         </button>
@@ -1175,45 +1200,70 @@ export const SettingsView: React.FC = () => {
                 </div>
               </div>
             )}
+            </div>
           </div>
 
-          <div>
-            <label className={labelCls}>Bank Details</label>
-            <textarea
-              rows={2}
-              value={bankDetails}
-              onChange={(e) => setBankDetails(e.target.value)}
-              className={inputCls}
-            />
-          </div>
-          <div>
-            <label className={labelCls}>Default Payment Instructions</label>
-            <textarea
-              rows={2}
-              value={paymentInstructions}
-              onChange={(e) => setPaymentInstructions(e.target.value)}
-              className={inputCls}
-            />
-          </div>
-          <div>
-            <label className={labelCls}>Default Invoice Notes</label>
-            <textarea
-              rows={2}
-              value={defaultNotes}
-              onChange={(e) => setDefaultNotes(e.target.value)}
-              className={inputCls}
-            />
+          {/* Right Card: Payment Links, Bank & Default Notes */}
+          <div className={`lg:col-span-5 ${cardCls} space-y-4`}>
+            <h3 className="font-display text-[18px] font-normal tracking-[-0.01em] text-[var(--ink)]">
+              Payment Details &amp; Notes
+            </h3>
+
+            <div>
+              <label className={labelCls}>Payment Link</label>
+              <input
+                value={paymentLink}
+                onChange={(e) => setPaymentLink(e.target.value)}
+                className={inputCls}
+              />
+            </div>
+            <div>
+              <label className={labelCls}>UPI Payment Instructions</label>
+              <input
+                value={upiInstructions}
+                onChange={(e) => setUpiInstructions(e.target.value)}
+                placeholder="e.g. Scan using GPay, PhonePe, or Paytm"
+                className={inputCls}
+              />
+            </div>
+            <div>
+              <label className={labelCls}>Bank Details</label>
+              <textarea
+                rows={2}
+                value={bankDetails}
+                onChange={(e) => setBankDetails(e.target.value)}
+                className={inputCls}
+              />
+            </div>
+            <div>
+              <label className={labelCls}>Default Payment Instructions</label>
+              <textarea
+                rows={2}
+                value={paymentInstructions}
+                onChange={(e) => setPaymentInstructions(e.target.value)}
+                className={inputCls}
+              />
+            </div>
+            <div>
+              <label className={labelCls}>Default Invoice Notes</label>
+              <textarea
+                rows={2}
+                value={defaultNotes}
+                onChange={(e) => setDefaultNotes(e.target.value)}
+                className={inputCls}
+              />
+            </div>
           </div>
         </div>
       )}
 
       {sectionView === 'account' && (
-        <div className="space-y-6">
-          <div className={`${cardCls} space-y-4`}>
-            <h2 className="text-[15px] font-semibold text-[#111827] dark:text-[#F3F6FA]">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
+          <div className={`lg:col-span-5 ${cardCls} space-y-4`}>
+            <h3 className="font-display text-[18px] font-normal tracking-[-0.01em] text-[var(--ink)]">
               Account Profile
-            </h2>
-            <p className="text-xs text-[#64748B] dark:text-[#94A3B8]">
+            </h3>
+            <p className="text-xs text-[var(--mute)]">
               Signed in via{' '}
               {authMode === 'cloud'
                 ? 'Supabase Cloud Account'
@@ -1221,7 +1271,7 @@ export const SettingsView: React.FC = () => {
               ({activeUserEmail})
             </p>
             {authMode === 'cloud' && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
+              <div className="space-y-3.5 pt-2">
                 <div className="space-y-2">
                   <label className={labelCls}>Display Name</label>
                   <div className="flex flex-col sm:flex-row gap-2">
@@ -1233,7 +1283,7 @@ export const SettingsView: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => void updateUserDisplayName(displayName)}
-                      className="min-h-[38px] sm:min-h-0 px-3.5 py-2 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white shrink-0"
+                      className="px-4 py-2 text-xs font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] shrink-0"
                     >
                       Save
                     </button>
@@ -1267,7 +1317,7 @@ export const SettingsView: React.FC = () => {
                           });
                         }
                       }}
-                      className="min-h-[38px] sm:min-h-0 px-3.5 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] shrink-0"
+                      className="px-4 py-2 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] shrink-0"
                     >
                       Update
                     </button>
@@ -1277,26 +1327,25 @@ export const SettingsView: React.FC = () => {
             )}
           </div>
 
-          <div className={`${cardCls} space-y-4`}>
-            <h2 className="text-[15px] font-semibold text-[#111827] dark:text-[#F3F6FA]">
-              Data Backup & Workspace Actions
-            </h2>
-            <div className="grid grid-cols-1 sm:flex sm:flex-wrap gap-2.5 sm:gap-3">
+          <div className={`lg:col-span-7 ${cardCls} space-y-4`}>
+            <h3 className="font-display text-[18px] font-normal tracking-[-0.01em] text-[var(--ink)]">
+              Data Backup &amp; Workspace Actions
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
               <button
                 type="button"
                 onClick={handleBackupJson}
-                className="justify-center sm:justify-start min-h-[40px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-2"
+                className="min-h-[44px] sm:min-h-0 justify-center sm:justify-start px-4 py-2.5 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-2 transition-colors"
               >
-                <Download className="w-3.5 h-3.5 text-[#2B82C9] dark:text-[#60A5FA]" />{' '}
-                Download JSON Backup
+                <Download className="w-3.5 h-3.5 text-[var(--pri)]" /> Download JSON Backup
               </button>
               {authMode === 'cloud' ? (
                 <>
-                  <label className="justify-center sm:justify-start min-h-[40px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-2 cursor-pointer">
+                  <label className="min-h-[44px] sm:min-h-0 justify-center sm:justify-start px-4 py-2.5 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-2 cursor-pointer transition-colors">
                     {importingBackup ? (
-                      <InlineSpinner className="w-3.5 h-3.5 text-[#2B82C9]" />
+                      <InlineSpinner className="w-3.5 h-3.5 text-[var(--pri)]" />
                     ) : (
-                      <Upload className="w-3.5 h-3.5 text-[#2B82C9] dark:text-[#60A5FA]" />
+                      <Upload className="w-3.5 h-3.5 text-[var(--pri)]" />
                     )}{' '}
                     Import JSON Backup
                     <input
@@ -1311,45 +1360,43 @@ export const SettingsView: React.FC = () => {
                     type="button"
                     disabled={migratingFirebase}
                     onClick={() => void handleMigrateFromFirebase()}
-                    className="justify-center sm:justify-start min-h-[40px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-2 disabled:opacity-60"
+                    className="min-h-[44px] sm:min-h-0 justify-center sm:justify-start px-4 py-2.5 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-2 disabled:opacity-60 transition-colors"
                   >
                     {migratingFirebase ? (
-                      <InlineSpinner className="w-3.5 h-3.5 text-[#2B82C9]" />
+                      <InlineSpinner className="w-3.5 h-3.5 text-[var(--pri)]" />
                     ) : (
-                      <Database className="w-3.5 h-3.5 text-[#2B82C9] dark:text-[#60A5FA]" />
+                      <Database className="w-3.5 h-3.5 text-[var(--pri)]" />
                     )}{' '}
                     Migrate from Firebase Backup
                   </button>
                   <button
                     type="button"
                     onClick={() => void loadSampleDataIntoCloud()}
-                    className="justify-center sm:justify-start min-h-[40px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-2"
+                    className="min-h-[44px] sm:min-h-0 justify-center sm:justify-start px-4 py-2.5 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-2 transition-colors"
                   >
-                    <Database className="w-3.5 h-3.5 text-[#2B82C9] dark:text-[#60A5FA]" />{' '}
-                    Load Starter Studio Data
+                    <Database className="w-3.5 h-3.5 text-[var(--pri)]" /> Load Starter Studio Data
                   </button>
                 </>
               ) : (
                 <button
                   type="button"
                   onClick={() => void resetSandboxData()}
-                  className="justify-center sm:justify-start min-h-[40px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-2"
+                  className="min-h-[44px] sm:min-h-0 justify-center sm:justify-start px-4 py-2.5 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-2 transition-colors"
                 >
-                  <Database className="w-3.5 h-3.5 text-[#2B82C9] dark:text-[#60A5FA]" />{' '}
-                  Reset Demo Data
+                  <Database className="w-3.5 h-3.5 text-[var(--pri)]" /> Reset Demo Data
                 </button>
               )}
               <button
                 type="button"
                 onClick={() => void logout()}
-                className="justify-center sm:justify-start min-h-[40px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-2"
+                className="min-h-[44px] sm:min-h-0 justify-center sm:justify-start px-4 py-2.5 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-2 transition-colors"
               >
                 <LogOut className="w-3.5 h-3.5" /> Sign Out
               </button>
               <button
                 type="button"
                 onClick={() => setConfirmDeleteAcc(true)}
-                className="justify-center sm:justify-start min-h-[40px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-lg border border-rose-500/40 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 inline-flex items-center gap-2"
+                className="min-h-[44px] sm:min-h-0 justify-center sm:justify-start px-4 py-2.5 text-xs font-medium rounded-full border border-[#e5484d]/40 text-[var(--bad)] hover:bg-[#e5484d]/10 inline-flex items-center gap-2 transition-colors"
               >
                 <Trash2 className="w-3.5 h-3.5" /> Delete Account
               </button>
@@ -1364,7 +1411,7 @@ export const SettingsView: React.FC = () => {
             type="button"
             disabled={savingAll}
             onClick={() => void handleSaveAll()}
-            className="w-full justify-center min-h-[42px] px-4 py-2.5 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center gap-1.5 disabled:opacity-60 transition-colors shadow-xs"
+            className="w-full min-h-[44px] justify-center px-5 py-3 text-xs font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center gap-1.5 disabled:opacity-60 transition-colors"
           >
             {savingAll ? <InlineSpinner className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5" />}
             {savingAll ? 'Saving...' : 'Save changes'}
@@ -1387,4 +1434,3 @@ export const SettingsView: React.FC = () => {
     </div>
   );
 };
-

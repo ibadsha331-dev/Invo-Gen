@@ -16,6 +16,7 @@ import {
   RotateCcw,
   Search,
   Send,
+  SlidersHorizontal,
   Trash2,
   Upload,
   X,
@@ -28,6 +29,7 @@ import {
   INVOICE_THEME_PRESETS,
   TEMPLATE_DEFAULT_THEMES,
   buildThemeFromPrimary,
+  normalizeTemplateId,
   resolveInvoiceTheme,
 } from '../../lib/invoiceColors';
 import { generateInvoicePdf } from '../../lib/pdfGenerator';
@@ -40,7 +42,6 @@ import { InvoiceEditorModal } from './InvoiceEditorModal';
 import type {
   DocumentType,
   Invoice,
-  InvoiceStatus,
   InvoiceTemplateId,
   Payment,
   PaymentMethod,
@@ -136,9 +137,9 @@ export const InvoicesView: React.FC<{
       }
     }
   }, [initialInvoiceId, invoices]);
+
   const [pdfBusyId, setPdfBusyId] = useState<string | null>(null);
   const [convertingId, setConvertingId] = useState<string | null>(null);
-
   const [cancelConfirmId, setCancelConfirmId] = useState<string | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
 
@@ -166,6 +167,14 @@ export const InvoicesView: React.FC<{
         docFilter === 'quote' ? isQuoteDocument(inv) : !isQuoteDocument(inv)
       ),
     [invoices, docFilter]
+  );
+
+  const primaryTypeTotal = useMemo(
+    () =>
+      docsOfActiveType
+        .filter((inv) => inv.currency === settings.defaultCurrency && inv.status !== 'Cancelled')
+        .reduce((sum, inv) => sum + inv.grandTotal, 0),
+    [docsOfActiveType, settings.defaultCurrency]
   );
 
   const latestPaymentByInvoice = useMemo(() => {
@@ -223,7 +232,8 @@ export const InvoicesView: React.FC<{
   ]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
-  const paged = filtered.slice((page - 1) * pageSize, page * pageSize);
+  const currentPage = Math.min(page, totalPages);
+  const paged = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   const viewingInvoice = viewingInvoiceId
     ? invoices.find((i) => i.id === viewingInvoiceId)
@@ -309,11 +319,14 @@ export const InvoicesView: React.FC<{
     if (!iso) return '—';
     const dt = new Date(`${iso}T00:00:00`);
     if (Number.isNaN(dt.getTime())) return iso;
-    return dt.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+    return dt.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
   };
 
   const controlCls =
-    'px-2.5 py-1.5 text-xs rounded-lg bg-[#F8FAFC] dark:bg-[#0A0F16] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] focus:outline-none focus:border-[#2B82C9] dark:focus:border-[#3B96DF]';
+    'px-3 py-2 text-xs rounded-[12px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] focus:outline-none focus:border-[var(--pri)]';
+  const inputCls =
+    'w-full px-3.5 py-2.5 text-sm rounded-[12px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] focus:outline-none focus:border-[var(--pri)]';
+  const labelCls = 'block text-xs font-medium text-[var(--mute)] mb-1.5';
 
   const statusTabs: { value: string; label: string }[] =
     docFilter === 'quote'
@@ -331,10 +344,10 @@ export const InvoicesView: React.FC<{
           { value: 'ALL', label: 'All' },
           { value: 'Draft', label: 'Draft' },
           { value: 'Sent', label: 'Sent' },
-          { value: 'Partially Paid', label: 'Pending' },
+          { value: 'Viewed', label: 'Viewed' },
+          { value: 'Partially Paid', label: 'Partially Paid' },
           { value: 'Paid', label: 'Paid' },
           { value: 'Overdue', label: 'Overdue' },
-          ...(statusCounts['Viewed'] ? [{ value: 'Viewed', label: 'Viewed' }] : []),
           ...(statusCounts['Cancelled'] ? [{ value: 'Cancelled', label: 'Cancelled' }] : []),
         ];
 
@@ -342,71 +355,29 @@ export const InvoicesView: React.FC<{
     clientFilter !== 'ALL' || Boolean(dateFrom) || Boolean(dateTo) || Boolean(minAmount) || Boolean(maxAmount);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <SubtleProgressBar active={Boolean(pdfBusyId)} label="Preparing A4 PDF document..." />
 
-      {/* Page Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      {/* Page Header (.ph) */}
+      <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
         <div>
-          <h1 className="font-display text-[26px] sm:text-[28px] font-bold tracking-tight text-[#111827] dark:text-[#F3F6FA] leading-tight">
+          <h1 className="font-display font-light text-[30px] sm:text-[36px] leading-[1.1] tracking-[-0.03em] text-[var(--ink)]">
             {docFilter === 'quote' ? 'Quotes' : 'Invoices'}
           </h1>
-          <p className="text-[13px] text-[#64748B] dark:text-[#94A3B8] mt-1">
-            Create, send and manage invoices and client quotes
+          <p className="text-[var(--mute)] mt-1.5 text-sm font-inter-num">
+            {docsOfActiveType.length} {docFilter === 'quote' ? 'quotes' : 'invoices'},{' '}
+            {formatMoney(primaryTypeTotal, settings.defaultCurrency)}{' '}
+            {docFilter === 'quote' ? 'quoted' : 'billed'}
           </p>
         </div>
-      </div>
 
-      {/* Document Type Switcher + Inline Creation Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div
-          className="grid grid-cols-2 sm:inline-flex items-center p-1 rounded-xl bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37]"
-          role="tablist"
-          aria-label="Document type"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={docFilter === 'invoice'}
-            onClick={() => {
-              setDocFilter('invoice');
-              setStatusFilter('ALL');
-              setPage(1);
-            }}
-            className={`px-3.5 py-2 sm:py-1.5 text-xs font-medium rounded-lg transition-colors text-center ${
-              docFilter === 'invoice'
-                ? 'bg-[#E5F1FA] dark:bg-[#17304A] text-[#1E6091] dark:text-[#6FB7EE]'
-                : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA]'
-            }`}
-          >
-            Invoices <span className="ml-1 font-inter-num opacity-80">{invoiceCount}</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={docFilter === 'quote'}
-            onClick={() => {
-              setDocFilter('quote');
-              setStatusFilter('ALL');
-              setPage(1);
-            }}
-            className={`px-3.5 py-2 sm:py-1.5 text-xs font-medium rounded-lg transition-colors text-center ${
-              docFilter === 'quote'
-                ? 'bg-[#E5F1FA] dark:bg-[#17304A] text-[#1E6091] dark:text-[#6FB7EE]'
-                : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA]'
-            }`}
-          >
-            Quotes <span className="ml-1 font-inter-num opacity-80">{quoteCount}</span>
-          </button>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 sm:gap-2.5 w-full sm:w-auto">
           <button
             type="button"
             onClick={() => setImportOpen(true)}
-            className="flex-1 sm:flex-initial justify-center min-h-[38px] sm:min-h-0 px-3 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+            className="min-h-[42px] sm:min-h-0 justify-center px-3.5 sm:px-4 py-2.5 text-[13px] font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-1.5 transition-all hover:-translate-y-0.5 whitespace-nowrap"
           >
-            <Upload className="w-3.5 h-3.5 text-[#64748B] dark:text-[#94A3B8]" /> Import CSV
+            <Upload className="w-3.5 h-3.5 text-[var(--mute)]" /> Import CSV
           </button>
           <button
             type="button"
@@ -415,9 +386,9 @@ export const InvoicesView: React.FC<{
               setEditorDocType('quote');
               setEditorOpen(true);
             }}
-            className="flex-1 sm:flex-initial justify-center min-h-[38px] sm:min-h-0 px-3 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+            className="min-h-[42px] sm:min-h-0 justify-center px-3.5 sm:px-4 py-2.5 text-[13px] font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-1.5 transition-all hover:-translate-y-0.5 whitespace-nowrap"
           >
-            <Plus className="w-3.5 h-3.5 text-[#2B82C9] dark:text-[#6FB7EE]" /> New quote
+            <Plus className="w-3.5 h-3.5 text-[var(--pri)]" /> New quote
           </button>
           <button
             type="button"
@@ -426,17 +397,22 @@ export const InvoicesView: React.FC<{
               setEditorDocType('invoice');
               setEditorOpen(true);
             }}
-            className="flex-1 sm:flex-initial justify-center min-h-[38px] sm:min-h-0 px-3.5 py-2 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#216CAD] text-white inline-flex items-center gap-1.5 shadow-xs transition-colors whitespace-nowrap"
+            className="col-span-2 sm:col-span-1 w-full sm:w-auto min-h-[44px] sm:min-h-0 justify-center px-[18px] py-2.5 text-[14px] font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center gap-2 transition-all hover:-translate-y-0.5 whitespace-nowrap"
           >
-            <Plus className="w-3.5 h-3.5" /> New invoice
+            <Plus className="w-[18px] h-[18px]" /> Create invoice
           </button>
         </div>
       </div>
 
-      {/* Status Filter Pills + Search */}
-      <div className="space-y-3">
-        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-3">
-          <div className="flex flex-nowrap overflow-x-auto sm:flex-wrap items-center gap-2 pb-1 sm:pb-0 -mx-1 px-1 sm:mx-0 sm:px-0" role="group" aria-label="Filter invoices by status">
+      {/* Main Documents Card */}
+      <div className="ig-card p-4 sm:p-[22px] space-y-4">
+        {/* Document Type Switcher + Status Filter Pills */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div
+            className="w-full max-w-full md:w-auto flex flex-nowrap overflow-x-auto sm:flex-wrap items-center gap-1.5 pb-1 sm:pb-0"
+            role="group"
+            aria-label="Filter documents by status"
+          >
             {statusTabs.map((tab) => {
               const active = statusFilter === tab.value;
               const count = statusCounts[tab.value] || 0;
@@ -448,31 +424,65 @@ export const InvoicesView: React.FC<{
                     setStatusFilter(tab.value);
                     setPage(1);
                   }}
-                  className={`shrink-0 px-3.5 py-1.5 text-xs font-medium rounded-full border transition-colors whitespace-nowrap ${
+                  className={`shrink-0 px-3.5 py-[7px] text-[13px] rounded-full border transition-colors whitespace-nowrap ${
                     active
-                      ? 'bg-[#E5F1FA] dark:bg-[#17304A] border-[#7FB6E3] dark:border-[#3B96DF] text-[#1E6091] dark:text-[#6FB7EE]'
-                      : 'bg-white dark:bg-[#111923] border-[#E5EAF0] dark:border-[#1F2A37] text-[#475569] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA]'
+                      ? 'bg-[var(--ink)] text-[var(--bg)] border-[var(--ink)] font-medium'
+                      : 'border-[var(--line)] text-[var(--mute)] hover:text-[var(--ink)]'
                   }`}
                 >
-                  {tab.label} <span className="ml-0.5 opacity-75 font-inter-num">{count}</span>
+                  {tab.label}
+                  <em className="not-italic opacity-65 ml-1.5 font-inter-num">{count}</em>
                 </button>
               );
             })}
-            <button
-              type="button"
-              onClick={() => setFiltersOpen((o) => !o)}
-              className={`shrink-0 px-3 py-1.5 text-xs font-medium rounded-full border transition-colors whitespace-nowrap ${
-                filtersOpen || hasAdvancedFilters
-                  ? 'bg-[#E5F1FA] dark:bg-[#17304A] border-[#7FB6E3] dark:border-[#3B96DF] text-[#1E6091] dark:text-[#6FB7EE]'
-                  : 'bg-white dark:bg-[#111923] border-[#E5EAF0] dark:border-[#1F2A37] text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA]'
-              }`}
-            >
-              {hasAdvancedFilters ? 'Filters active' : 'More filters'}
-            </button>
           </div>
 
-          <div className="relative w-full sm:w-64">
-            <Search className="w-3.5 h-3.5 text-[#94A3B8] absolute left-3 top-2.5" />
+          <div
+            className="inline-flex items-center p-1 rounded-full bg-[var(--c2)] border border-[var(--line)] shrink-0"
+            role="tablist"
+            aria-label="Document type"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={docFilter === 'invoice'}
+              onClick={() => {
+                setDocFilter('invoice');
+                setStatusFilter('ALL');
+                setPage(1);
+              }}
+              className={`px-3.5 py-1 text-xs font-medium rounded-full transition-colors ${
+                docFilter === 'invoice'
+                  ? 'bg-[var(--ink)] text-[var(--bg)]'
+                  : 'text-[var(--mute)] hover:text-[var(--ink)]'
+              }`}
+            >
+              Invoices <span className="ml-1 font-inter-num opacity-75">{invoiceCount}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={docFilter === 'quote'}
+              onClick={() => {
+                setDocFilter('quote');
+                setStatusFilter('ALL');
+                setPage(1);
+              }}
+              className={`px-3.5 py-1 text-xs font-medium rounded-full transition-colors ${
+                docFilter === 'quote'
+                  ? 'bg-[var(--ink)] text-[var(--bg)]'
+                  : 'text-[var(--mute)] hover:text-[var(--ink)]'
+              }`}
+            >
+              Quotes <span className="ml-1 font-inter-num opacity-75">{quoteCount}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Search + Advanced Filters Trigger */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="relative w-full sm:max-w-[340px]">
+            <Search className="w-4 h-4 text-[var(--mute)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="search"
               aria-label="Search invoices"
@@ -481,14 +491,27 @@ export const InvoicesView: React.FC<{
                 setSearch(e.target.value);
                 setPage(1);
               }}
-              placeholder="Search"
-              className="w-full pl-8 pr-3 py-2 text-[13px] rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] placeholder-[#94A3B8] focus:outline-none focus:border-[#2B82C9] dark:focus:border-[#3B96DF]"
+              placeholder="Search by invoice or client"
+              className="w-full pl-10 pr-3.5 py-2.5 text-sm rounded-[12px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] placeholder-[var(--mute)] focus:outline-none focus:border-[var(--pri)]"
             />
           </div>
+
+          <button
+            type="button"
+            onClick={() => setFiltersOpen((o) => !o)}
+            className={`min-h-[38px] sm:min-h-0 px-3.5 py-2 text-xs font-medium rounded-full border inline-flex items-center gap-1.5 transition-colors ${
+              filtersOpen || hasAdvancedFilters
+                ? 'border-[var(--pri)] text-[var(--pri)] bg-[color-mix(in_srgb,var(--pri)_12%,transparent)]'
+                : 'border-[var(--line)] bg-[var(--c2)] text-[var(--mute)] hover:text-[var(--ink)]'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            {hasAdvancedFilters ? 'Filters active' : 'More filters'}
+          </button>
         </div>
 
         {filtersOpen && (
-          <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-3.5 grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2.5 text-xs">
+          <div className="p-3.5 rounded-[14px] bg-[var(--c2)]/60 border border-[var(--line)] grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2.5 text-xs">
             <select
               aria-label="Filter by client"
               value={clientFilter}
@@ -510,14 +533,20 @@ export const InvoicesView: React.FC<{
               type="date"
               aria-label="Filter issue date from"
               value={dateFrom}
-              onChange={(e) => setDateFrom(e.target.value)}
+              onChange={(e) => {
+                setDateFrom(e.target.value);
+                setPage(1);
+              }}
               className={`w-full sm:w-auto ${controlCls}`}
             />
             <input
               type="date"
               aria-label="Filter issue date to"
               value={dateTo}
-              onChange={(e) => setDateTo(e.target.value)}
+              onChange={(e) => {
+                setDateTo(e.target.value);
+                setPage(1);
+              }}
               className={`w-full sm:w-auto ${controlCls}`}
             />
             <input
@@ -525,7 +554,10 @@ export const InvoicesView: React.FC<{
               aria-label="Min amount"
               placeholder="Min amt"
               value={minAmount}
-              onChange={(e) => setMinAmount(e.target.value)}
+              onChange={(e) => {
+                setMinAmount(e.target.value);
+                setPage(1);
+              }}
               className={`w-full sm:w-24 ${controlCls}`}
             />
             <input
@@ -533,7 +565,10 @@ export const InvoicesView: React.FC<{
               aria-label="Max amount"
               placeholder="Max amt"
               value={maxAmount}
-              onChange={(e) => setMaxAmount(e.target.value)}
+              onChange={(e) => {
+                setMaxAmount(e.target.value);
+                setPage(1);
+              }}
               className={`w-full sm:w-24 ${controlCls}`}
             />
             <select
@@ -543,6 +578,7 @@ export const InvoicesView: React.FC<{
                 const [f, d] = e.target.value.split(':');
                 setSortField(f as typeof sortField);
                 setSortDir(d as 'asc' | 'desc');
+                setPage(1);
               }}
               className={`col-span-2 sm:col-span-1 w-full sm:w-auto ${controlCls} sm:ml-auto`}
             >
@@ -553,658 +589,670 @@ export const InvoicesView: React.FC<{
             </select>
           </div>
         )}
-      </div>
 
-      {/* Documents Table */}
-      {paged.length === 0 ? (
-        <EmptyState
-          title={docFilter === 'quote' ? 'No quotes found' : 'No invoices found'}
-          description={
-            docFilter === 'quote'
-              ? 'Create a price quote for a client and convert it into an invoice once approved.'
-              : 'Create your first invoice or adjust your search and filter criteria.'
-          }
-          actionLabel={docFilter === 'quote' ? 'Create Quote' : 'Create Invoice'}
-          onAction={() => {
-            setEditingInvoice(null);
-            setEditorDocType(docFilter);
-            setEditorOpen(true);
-          }}
-          icon={<FileText className="w-8 h-8" />}
-        />
-      ) : (
-        <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl shadow-[0_1px_2px_rgba(15,23,42,0.03)] overflow-hidden">
-          {/* Mobile Document Cards */}
-          <div className="md:hidden divide-y divide-[#E5EAF0] dark:divide-[#1F2A37]">
-            {paged.map(({ inv, effectiveStatus }) => {
-              const rowIsQuote = isQuoteDocument(inv);
-              const latestPay = !rowIsQuote ? latestPaymentByInvoice.get(inv.id) : undefined;
-              const canDeleteRow =
-                effectiveStatus === 'Draft' ||
-                (rowIsQuote && (effectiveStatus === 'Declined' || effectiveStatus === 'Expired'));
-
-              return (
-                <div key={inv.id} className="p-4 space-y-3">
-                  <div className="flex items-start justify-between gap-3">
-                    <button
-                      type="button"
-                      onClick={() => setViewingInvoiceId(inv.id)}
-                      className="text-left min-w-0"
-                    >
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-inter-num text-sm font-semibold text-[#111827] dark:text-[#F3F6FA]">
-                          {inv.invoiceNumber}
-                        </span>
-                        <StatusBadge status={effectiveStatus} />
-                      </div>
-                      <p className="text-xs text-[#475569] dark:text-[#CBD5E1] truncate mt-1">
-                        {inv.clientSnapshot.company || inv.clientSnapshot.name}
-                      </p>
-                    </button>
-                    <div className="text-right shrink-0">
-                      <p className="font-inter-num text-sm font-semibold text-[#111827] dark:text-[#F3F6FA]">
-                        {formatMoney(inv.grandTotal, inv.currency)}
-                      </p>
-                      {!rowIsQuote && inv.outstandingBalance > 0 && inv.amountPaid > 0 && (
-                        <p className="font-inter-num text-[11px] text-[#64748B] dark:text-[#94A3B8]">
-                          Bal: {formatMoney(inv.outstandingBalance, inv.currency)}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2 text-[11px] text-[#64748B] dark:text-[#94A3B8] font-inter-num">
-                    <span>Issued: {effectiveStatus === 'Draft' ? '—' : formatDisplayDate(inv.issueDate)}</span>
-                    <span>
-                      {rowIsQuote ? 'Valid:' : 'Due:'}{' '}
-                      {effectiveStatus === 'Draft' ? '—' : formatDisplayDate(inv.dueDate)}
-                    </span>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[#E5EAF0]/70 dark:border-[#1F2A37]">
-                    <button
-                      type="button"
-                      onClick={() => setViewingInvoiceId(inv.id)}
-                      className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F8FAFC] dark:bg-[#0D131C] text-[#111827] dark:text-[#F3F6FA] inline-flex items-center gap-1"
-                    >
-                      <Eye className="w-3.5 h-3.5 text-[#2B82C9] dark:text-[#6FB7EE]" /> Preview
-                    </button>
-                    <button
-                      type="button"
-                      disabled={pdfBusyId === inv.id}
-                      onClick={() => void handleDownloadPdf(inv)}
-                      className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F8FAFC] dark:bg-[#0D131C] text-[#111827] dark:text-[#F3F6FA] inline-flex items-center gap-1 disabled:opacity-40"
-                    >
-                      {pdfBusyId === inv.id ? <InlineSpinner className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5 text-[#2B82C9] dark:text-[#6FB7EE]" />}
-                      PDF
-                    </button>
-                    {effectiveStatus !== 'Cancelled' && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingInvoice(inv);
-                          setEditorDocType(rowIsQuote ? 'quote' : 'invoice');
-                          setEditorOpen(true);
-                        }}
-                        className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F8FAFC] dark:bg-[#0D131C] text-[#111827] dark:text-[#F3F6FA] inline-flex items-center gap-1"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" /> Edit
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => void duplicateInvoice(inv.id)}
-                      className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F8FAFC] dark:bg-[#0D131C] text-[#475569] dark:text-[#CBD5E1] inline-flex items-center gap-1"
-                    >
-                      <Copy className="w-3.5 h-3.5" /> Copy
-                    </button>
-                    {effectiveStatus === 'Draft' && (
-                      <button
-                        type="button"
-                        onClick={() => void updateInvoiceStatus(inv.id, 'Sent')}
-                        className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg bg-[#E5F1FA] dark:bg-[#17304A] text-[#1E6091] dark:text-[#6FB7EE] inline-flex items-center gap-1"
-                      >
-                        <Send className="w-3.5 h-3.5" /> Mark Sent
-                      </button>
-                    )}
-                    {rowIsQuote && (effectiveStatus === 'Sent' || effectiveStatus === 'Viewed') && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => void updateInvoiceStatus(inv.id, 'Accepted')}
-                          className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-[#1D8A4E] dark:text-emerald-400 inline-flex items-center gap-1"
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5" /> Accept
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void updateInvoiceStatus(inv.id, 'Declined')}
-                          className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg bg-rose-50 dark:bg-rose-500/15 text-[#C83A3A] dark:text-rose-400 inline-flex items-center gap-1"
-                        >
-                          <XCircle className="w-3.5 h-3.5" /> Decline
-                        </button>
-                      </>
-                    )}
-                    {rowIsQuote && effectiveStatus !== 'Cancelled' && (
-                      <button
-                        type="button"
-                        disabled={convertingId === inv.id}
-                        onClick={() => void handleConvertToInvoice(inv.id)}
-                        className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg bg-[#E5F1FA] dark:bg-[#17304A] text-[#1E6091] dark:text-[#6FB7EE] inline-flex items-center gap-1 disabled:opacity-40"
-                      >
-                        <ArrowRightLeft className="w-3.5 h-3.5" /> To Invoice
-                      </button>
-                    )}
-                    {!rowIsQuote &&
-                      effectiveStatus !== 'Draft' &&
-                      effectiveStatus !== 'Paid' &&
-                      effectiveStatus !== 'Cancelled' && (
-                        <button
-                          type="button"
-                          onClick={() => openPaymentModal(inv)}
-                          className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-[#1D8A4E] dark:text-emerald-400 inline-flex items-center gap-1"
-                        >
-                          <CreditCard className="w-3.5 h-3.5" /> Pay
-                        </button>
-                      )}
-                    {latestPay && (
-                      <button
-                        type="button"
-                        onClick={() => setReceiptPayment(latestPay)}
-                        className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-[#1D8A4E] dark:text-emerald-400 inline-flex items-center gap-1"
-                      >
-                        <Receipt className="w-3.5 h-3.5" /> Receipt
-                      </button>
-                    )}
-                    {canDeleteRow ? (
-                      <button
-                        type="button"
-                        aria-label={`Delete ${inv.invoiceNumber}`}
-                        onClick={() => setDeleteConfirmId(inv.id)}
-                        className="ml-auto p-1.5 rounded-lg text-[#64748B] hover:text-rose-600 hover:bg-[#EEF2F6] dark:hover:bg-[#16202C]"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    ) : (
-                      effectiveStatus !== 'Cancelled' && (
-                        <button
-                          type="button"
-                          aria-label={`Cancel ${inv.invoiceNumber}`}
-                          onClick={() => setCancelConfirmId(inv.id)}
-                          className="ml-auto p-1.5 rounded-lg text-[#64748B] hover:text-rose-600 hover:bg-[#EEF2F6] dark:hover:bg-[#16202C]"
-                        >
-                          <Ban className="w-3.5 h-3.5" />
-                        </button>
-                      )
-                    )}
-                  </div>
-                </div>
-              );
-            })}
+        {/* Documents Table / Empty */}
+        {paged.length === 0 ? (
+          <div className="py-6">
+            <EmptyState
+              title={docFilter === 'quote' ? 'No quotes match' : 'No invoices match'}
+              description={
+                docFilter === 'quote'
+                  ? 'Create a price quote for a client and convert it into an invoice once approved.'
+                  : 'Create your first invoice or adjust your search and filter criteria.'
+              }
+              actionLabel={docFilter === 'quote' ? 'Create Quote' : 'Create Invoice'}
+              onAction={() => {
+                setEditingInvoice(null);
+                setEditorDocType(docFilter);
+                setEditorOpen(true);
+              }}
+              icon={<FileText className="w-8 h-8" />}
+            />
           </div>
+        ) : (
+          <>
+            {/* Mobile & Tablet Document Cards */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 lg:hidden">
+              {paged.map(({ inv, effectiveStatus }) => {
+                const rowIsQuote = isQuoteDocument(inv);
+                const latestPay = !rowIsQuote ? latestPaymentByInvoice.get(inv.id) : undefined;
+                const canDeleteRow =
+                  effectiveStatus === 'Draft' ||
+                  (rowIsQuote && (effectiveStatus === 'Declined' || effectiveStatus === 'Expired'));
 
-          <div className="hidden md:block overflow-x-auto">
-            <table className="w-full text-left border-collapse text-sm">
-              <thead>
-                <tr className="border-b border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F4F7FA] dark:bg-[#16202C] text-xs font-medium text-[#64748B] dark:text-[#94A3B8]">
-                  <th className="py-3 px-4 font-medium">
-                    {docFilter === 'quote' ? 'Quote' : 'Invoice'}
-                  </th>
-                  <th className="py-3 px-4 font-medium">Client</th>
-                  <th className="py-3 px-4 text-right font-medium">Amount</th>
-                  <th className="py-3 px-4 font-medium">Issued</th>
-                  <th className="py-3 px-4 font-medium">
-                    {docFilter === 'quote' ? 'Valid Until' : 'Due'}
-                  </th>
-                  <th className="py-3 px-4 font-medium">Status</th>
-                  <th className="py-3 px-4 text-right font-medium">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#E5EAF0] dark:divide-[#1F2A37]">
-                {paged.map(({ inv, effectiveStatus }) => {
-                  const rowIsQuote = isQuoteDocument(inv);
-                  const latestPay = !rowIsQuote ? latestPaymentByInvoice.get(inv.id) : undefined;
-                  const canDeleteRow =
-                    effectiveStatus === 'Draft' ||
-                    (rowIsQuote && (effectiveStatus === 'Declined' || effectiveStatus === 'Expired'));
-
-                  return (
-                  <tr
+                return (
+                  <div
                     key={inv.id}
-                    className="hover:bg-[#F8FAFC] dark:hover:bg-[#16202C]/60 transition-colors"
+                    className="p-3.5 sm:p-4 rounded-[14px] border border-[var(--line)] bg-[var(--c2)]/35 space-y-3 flex flex-col justify-between min-w-0"
                   >
-                    <td className="py-3.5 px-4 whitespace-nowrap">
+                    <div className="space-y-2.5">
+                      <div className="flex items-start justify-between gap-3">
+                        <button
+                          type="button"
+                          onClick={() => setViewingInvoiceId(inv.id)}
+                          className="text-left min-w-0"
+                        >
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-inter-num text-sm font-medium text-[var(--ink)]">
+                              {inv.invoiceNumber}
+                            </span>
+                            <StatusBadge status={effectiveStatus} />
+                          </div>
+                          <p className="text-xs text-[var(--mute)] truncate mt-1">
+                            {inv.clientSnapshot.company || inv.clientSnapshot.name}
+                          </p>
+                        </button>
+                        <div className="text-right shrink-0">
+                          <p className="font-inter-num text-sm font-medium text-[var(--ink)]">
+                            {formatMoney(inv.grandTotal, inv.currency)}
+                          </p>
+                          {!rowIsQuote && inv.outstandingBalance > 0 && inv.amountPaid > 0 && (
+                            <p className="font-inter-num text-[11px] text-[var(--mute)]">
+                              Bal: {formatMoney(inv.outstandingBalance, inv.currency)}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--mute)] font-inter-num">
+                        <span>Issued: {effectiveStatus === 'Draft' ? '—' : formatDisplayDate(inv.issueDate)}</span>
+                        <span>
+                          {rowIsQuote ? 'Valid:' : 'Due:'}{' '}
+                          {effectiveStatus === 'Draft' ? '—' : formatDisplayDate(inv.dueDate)}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
                       <button
                         type="button"
                         onClick={() => setViewingInvoiceId(inv.id)}
-                        className="font-inter-num text-[13px] font-semibold text-[#111827] dark:text-[#F3F6FA] hover:text-[#2B82C9] dark:hover:text-[#6FB7EE]"
+                        className="min-h-[34px] sm:min-h-[32px] px-2.5 py-1.5 text-[11px] font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] inline-flex items-center gap-1"
                       >
-                        {inv.invoiceNumber}
+                        <Eye className="w-3.5 h-3.5 text-[var(--pri)]" /> Preview
                       </button>
-                    </td>
-                    <td className="py-3.5 px-4 text-[13px] text-[#334155] dark:text-[#CBD5E1]">
-                      {inv.clientSnapshot.company || inv.clientSnapshot.name}
-                    </td>
-                    <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                      <span className="font-inter-num text-[13px] font-semibold text-[#111827] dark:text-[#F3F6FA]">
-                        {formatMoney(inv.grandTotal, inv.currency)}
-                      </span>
-                      {!rowIsQuote && inv.outstandingBalance > 0 && inv.amountPaid > 0 && (
-                        <p className="font-inter-num text-[11px] text-[#64748B] dark:text-[#94A3B8]">
-                          Bal: {formatMoney(inv.outstandingBalance, inv.currency)}
-                        </p>
+                      <button
+                        type="button"
+                        disabled={pdfBusyId === inv.id}
+                        onClick={() => void handleDownloadPdf(inv)}
+                        className="min-h-[34px] sm:min-h-[32px] px-2.5 py-1.5 text-[11px] font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] inline-flex items-center gap-1 disabled:opacity-40"
+                      >
+                        {pdfBusyId === inv.id ? <InlineSpinner className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5 text-[var(--pri)]" />}
+                        PDF
+                      </button>
+                      {effectiveStatus !== 'Cancelled' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingInvoice(inv);
+                            setEditorDocType(rowIsQuote ? 'quote' : 'invoice');
+                            setEditorOpen(true);
+                          }}
+                          className="min-h-[34px] sm:min-h-[32px] px-2.5 py-1.5 text-[11px] font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] inline-flex items-center gap-1"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" /> Edit
+                        </button>
                       )}
-                    </td>
-                    <td className="py-3.5 px-4 text-[13px] font-inter-num text-[#475569] dark:text-[#94A3B8] whitespace-nowrap">
-                      {effectiveStatus === 'Draft' ? '—' : formatDisplayDate(inv.issueDate)}
-                    </td>
-                    <td className="py-3.5 px-4 text-[13px] font-inter-num text-[#475569] dark:text-[#94A3B8] whitespace-nowrap">
-                      {effectiveStatus === 'Draft' ? '—' : formatDisplayDate(inv.dueDate)}
-                    </td>
-                    <td className="py-3.5 px-4">
-                      <StatusBadge status={effectiveStatus} />
-                    </td>
-                    <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() => void duplicateInvoice(inv.id)}
+                        className="min-h-[34px] sm:min-h-[32px] px-2.5 py-1.5 text-[11px] font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--mute)] inline-flex items-center gap-1"
+                      >
+                        <Copy className="w-3.5 h-3.5" /> Copy
+                      </button>
+                      {effectiveStatus === 'Draft' && (
                         <button
                           type="button"
-                          title="Preview & Templates"
-                          aria-label={`View ${inv.invoiceNumber}`}
-                          onClick={() => setViewingInvoiceId(inv.id)}
-                          className="p-1.5 rounded-md text-[#64748B] hover:text-[#2B82C9] dark:hover:text-[#6FB7EE] hover:bg-[#EEF2F6] dark:hover:bg-[#16202C]"
+                          onClick={() => void updateInvoiceStatus(inv.id, 'Sent')}
+                          className="min-h-[34px] sm:min-h-[32px] px-2.5 py-1.5 text-[11px] font-medium rounded-full bg-[color-mix(in_srgb,var(--pri)_15%,transparent)] text-[var(--pri)] inline-flex items-center gap-1"
                         >
-                          <Eye className="w-3.5 h-3.5" />
+                          <Send className="w-3.5 h-3.5" /> Mark Sent
                         </button>
+                      )}
+                      {rowIsQuote && (effectiveStatus === 'Sent' || effectiveStatus === 'Viewed') && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => void updateInvoiceStatus(inv.id, 'Accepted')}
+                            className="min-h-[34px] sm:min-h-[32px] px-2.5 py-1.5 text-[11px] font-medium rounded-full bg-[#12a36a]/15 text-[var(--ok)] inline-flex items-center gap-1"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" /> Accept
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void updateInvoiceStatus(inv.id, 'Declined')}
+                            className="min-h-[34px] sm:min-h-[32px] px-2.5 py-1.5 text-[11px] font-medium rounded-full bg-[#e5484d]/15 text-[var(--bad)] inline-flex items-center gap-1"
+                          >
+                            <XCircle className="w-3.5 h-3.5" /> Decline
+                          </button>
+                        </>
+                      )}
+                      {rowIsQuote && effectiveStatus !== 'Cancelled' && (
                         <button
                           type="button"
-                          title="Download PDF"
-                          disabled={pdfBusyId === inv.id}
-                          aria-label={`Download PDF for ${inv.invoiceNumber}`}
-                          onClick={() => void handleDownloadPdf(inv)}
-                          className="p-1.5 rounded-md text-[#64748B] hover:text-[#2B82C9] dark:hover:text-[#6FB7EE] hover:bg-[#EEF2F6] dark:hover:bg-[#16202C] disabled:opacity-40"
+                          disabled={convertingId === inv.id}
+                          onClick={() => void handleConvertToInvoice(inv.id)}
+                          className="min-h-[34px] sm:min-h-[32px] px-2.5 py-1.5 text-[11px] font-medium rounded-full bg-[color-mix(in_srgb,var(--pri)_15%,transparent)] text-[var(--pri)] inline-flex items-center gap-1 disabled:opacity-40"
                         >
-                          {pdfBusyId === inv.id ? <InlineSpinner className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5" />}
+                          <ArrowRightLeft className="w-3.5 h-3.5" /> To Invoice
                         </button>
-                        {effectiveStatus !== 'Cancelled' && (
+                      )}
+                      {!rowIsQuote &&
+                        effectiveStatus !== 'Draft' &&
+                        effectiveStatus !== 'Paid' &&
+                        effectiveStatus !== 'Cancelled' && (
                           <button
                             type="button"
-                            title={rowIsQuote ? 'Edit Quote' : 'Edit Invoice'}
-                            aria-label={`Edit ${inv.invoiceNumber}`}
-                            onClick={() => {
-                              setEditingInvoice(inv);
-                              setEditorDocType(rowIsQuote ? 'quote' : 'invoice');
-                              setEditorOpen(true);
-                            }}
-                            className="p-1.5 rounded-md text-[#64748B] hover:text-[#111827] dark:hover:text-[#F3F6FA] hover:bg-[#EEF2F6] dark:hover:bg-[#16202C]"
+                            onClick={() => openPaymentModal(inv)}
+                            className="min-h-[34px] sm:min-h-[32px] px-2.5 py-1.5 text-[11px] font-medium rounded-full bg-[#12a36a]/15 text-[var(--ok)] inline-flex items-center gap-1"
                           >
-                            <Edit3 className="w-3.5 h-3.5" />
+                            <CreditCard className="w-3.5 h-3.5" /> Pay
                           </button>
                         )}
+                      {latestPay && (
                         <button
                           type="button"
-                          title={rowIsQuote ? 'Duplicate Quote' : 'Duplicate Invoice'}
-                          aria-label={`Duplicate ${inv.invoiceNumber}`}
-                          onClick={() => void duplicateInvoice(inv.id)}
-                          className="p-1.5 rounded-md text-[#64748B] hover:text-[#111827] dark:hover:text-[#F3F6FA] hover:bg-[#EEF2F6] dark:hover:bg-[#16202C]"
+                          onClick={() => setReceiptPayment(latestPay)}
+                          className="min-h-[34px] sm:min-h-[32px] px-2.5 py-1.5 text-[11px] font-medium rounded-full bg-[#12a36a]/15 text-[var(--ok)] inline-flex items-center gap-1"
                         >
-                          <Copy className="w-3.5 h-3.5" />
+                          <Receipt className="w-3.5 h-3.5" /> Receipt
                         </button>
-                        {effectiveStatus === 'Draft' && (
+                      )}
+                      {canDeleteRow ? (
+                        <button
+                          type="button"
+                          aria-label={`Delete ${inv.invoiceNumber}`}
+                          onClick={() => setDeleteConfirmId(inv.id)}
+                          className="ml-auto min-w-[34px] min-h-[34px] grid place-items-center rounded-full text-[var(--mute)] hover:text-[var(--bad)]"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      ) : (
+                        effectiveStatus !== 'Cancelled' && (
                           <button
                             type="button"
-                            title="Mark as Sent"
-                            aria-label={`Mark ${inv.invoiceNumber} as sent`}
-                            onClick={() => void updateInvoiceStatus(inv.id, 'Sent')}
-                            className="p-1.5 rounded-md text-[#2B82C9] dark:text-[#6FB7EE] hover:bg-[#EEF2F6] dark:hover:bg-[#16202C]"
+                            aria-label={`Cancel ${inv.invoiceNumber}`}
+                            onClick={() => setCancelConfirmId(inv.id)}
+                            className="ml-auto min-w-[34px] min-h-[34px] grid place-items-center rounded-full text-[var(--mute)] hover:text-[var(--bad)]"
                           >
-                            <Send className="w-3.5 h-3.5" />
+                            <Ban className="w-3.5 h-3.5" />
                           </button>
-                        )}
-                        {rowIsQuote && (effectiveStatus === 'Sent' || effectiveStatus === 'Viewed') && (
-                          <>
-                            <button
-                              type="button"
-                              title="Mark Accepted"
-                              aria-label={`Mark ${inv.invoiceNumber} as accepted`}
-                              onClick={() => void updateInvoiceStatus(inv.id, 'Accepted')}
-                              className="p-1.5 rounded-md text-[#1D8A4E] dark:text-emerald-400 hover:bg-[#EEF2F6] dark:hover:bg-[#16202C]"
-                            >
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              title="Mark Declined"
-                              aria-label={`Mark ${inv.invoiceNumber} as declined`}
-                              onClick={() => void updateInvoiceStatus(inv.id, 'Declined')}
-                              className="p-1.5 rounded-md text-[#C83A3A] dark:text-rose-400 hover:bg-[#EEF2F6] dark:hover:bg-[#16202C]"
-                            >
-                              <XCircle className="w-3.5 h-3.5" />
-                            </button>
-                          </>
-                        )}
-                        {rowIsQuote && effectiveStatus !== 'Cancelled' && (
-                          <button
-                            type="button"
-                            title="Convert to Invoice"
-                            disabled={convertingId === inv.id}
-                            aria-label={`Convert ${inv.invoiceNumber} to invoice`}
-                            onClick={() => void handleConvertToInvoice(inv.id)}
-                            className="p-1.5 rounded-md text-[#2B82C9] dark:text-[#6FB7EE] hover:bg-[#EEF2F6] dark:hover:bg-[#16202C] disabled:opacity-40"
-                          >
-                            {convertingId === inv.id ? (
-                              <InlineSpinner className="w-3.5 h-3.5" />
-                            ) : (
-                              <ArrowRightLeft className="w-3.5 h-3.5" />
-                            )}
-                          </button>
-                        )}
-                        {!rowIsQuote &&
-                          effectiveStatus !== 'Draft' &&
-                          effectiveStatus !== 'Paid' &&
-                          effectiveStatus !== 'Cancelled' && (
-                            <button
-                              type="button"
-                              title="Record Payment"
-                              aria-label={`Record payment for ${inv.invoiceNumber}`}
-                              onClick={() => openPaymentModal(inv)}
-                              className="p-1.5 rounded-md text-[#1D8A4E] dark:text-emerald-400 hover:bg-[#EEF2F6] dark:hover:bg-[#16202C]"
-                            >
-                              <CreditCard className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        {latestPay && (
-                          <button
-                            type="button"
-                            title="View Payment Receipt"
-                            aria-label={`View payment receipt for ${inv.invoiceNumber}`}
-                            onClick={() => setReceiptPayment(latestPay)}
-                            className="p-1.5 rounded-md text-[#1D8A4E] dark:text-emerald-400 hover:bg-[#EEF2F6] dark:hover:bg-[#16202C]"
-                          >
-                            <Receipt className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                        {canDeleteRow ? (
-                          <button
-                            type="button"
-                            title={rowIsQuote ? 'Delete Quote' : 'Delete Draft'}
-                            aria-label={`Delete ${inv.invoiceNumber}`}
-                            onClick={() => setDeleteConfirmId(inv.id)}
-                            className="p-1.5 rounded-md text-[#64748B] hover:text-rose-600 hover:bg-[#EEF2F6] dark:hover:bg-[#16202C]"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        ) : (
-                          effectiveStatus !== 'Cancelled' && (
-                            <button
-                              type="button"
-                              title={rowIsQuote ? 'Cancel Quote' : 'Cancel Invoice'}
-                              aria-label={`Cancel ${inv.invoiceNumber}`}
-                              onClick={() => setCancelConfirmId(inv.id)}
-                              className="p-1.5 rounded-md text-[#64748B] hover:text-rose-600 hover:bg-[#EEF2F6] dark:hover:bg-[#16202C]"
-                            >
-                              <Ban className="w-3.5 h-3.5" />
-                            </button>
-                          )
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          {totalPages > 1 && (
-            <div className="px-4 py-3 border-t border-[#E5EAF0] dark:border-[#1F2A37] flex items-center justify-between text-xs text-[#64748B] dark:text-[#94A3B8]">
-              <span>
-                Page {page} of {totalPages} ({filtered.length}{' '}
-                {docFilter === 'quote' ? 'quotes' : 'invoices'})
-              </span>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  disabled={page <= 1}
-                  onClick={() => setPage((p) => p - 1)}
-                  className="px-3 py-1 rounded-md border border-[#E5EAF0] dark:border-[#1F2A37] disabled:opacity-40"
-                >
-                  Previous
-                </button>
-                <button
-                  type="button"
-                  disabled={page >= totalPages}
-                  onClick={() => setPage((p) => p + 1)}
-                  className="px-3 py-1 rounded-md border border-[#E5EAF0] dark:border-[#1F2A37] disabled:opacity-40"
-                >
-                  Next
-                </button>
-              </div>
+                        )
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
-          )}
-        </div>
-      )}
+
+            {/* Desktop Borderless Table */}
+            <div className="hidden lg:block overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="text-xs font-medium text-[var(--mute)]">
+                    <th className="px-2.5 xl:px-3 pb-3 font-medium">
+                      {docFilter === 'quote' ? 'Quote' : 'Invoice'}
+                    </th>
+                    <th className="px-2.5 xl:px-3 pb-3 font-medium">Client</th>
+                    <th className="px-2.5 xl:px-3 pb-3 font-medium">Issued</th>
+                    <th className="px-2.5 xl:px-3 pb-3 font-medium">
+                      {docFilter === 'quote' ? 'Valid Until' : 'Due'}
+                    </th>
+                    <th className="px-2.5 xl:px-3 pb-3 text-right font-medium">Amount</th>
+                    <th className="px-2.5 xl:px-3 pb-3 text-right font-medium">Status</th>
+                    <th className="px-2.5 xl:px-3 pb-3 text-right font-medium">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {paged.map(({ inv, effectiveStatus }) => {
+                    const rowIsQuote = isQuoteDocument(inv);
+                    const latestPay = !rowIsQuote ? latestPaymentByInvoice.get(inv.id) : undefined;
+                    const canDeleteRow =
+                      effectiveStatus === 'Draft' ||
+                      (rowIsQuote && (effectiveStatus === 'Declined' || effectiveStatus === 'Expired'));
+
+                    return (
+                      <tr
+                        key={inv.id}
+                        tabIndex={0}
+                        onClick={() => setViewingInvoiceId(inv.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') setViewingInvoiceId(inv.id);
+                        }}
+                        className="cursor-pointer hover:bg-[color-mix(in_srgb,var(--c2)_75%,transparent)] transition-colors"
+                      >
+                        <td className="px-2.5 xl:px-3 py-3.5 border-t border-[var(--line)] whitespace-nowrap">
+                          <span className="font-inter-num font-medium text-[var(--ink)]">
+                            {inv.invoiceNumber}
+                          </span>
+                        </td>
+                        <td className="px-2.5 xl:px-3 py-3.5 border-t border-[var(--line)] text-[var(--ink)] truncate max-w-[140px] xl:max-w-[200px]">
+                          {inv.clientSnapshot.company || inv.clientSnapshot.name}
+                        </td>
+                        <td className="px-2.5 xl:px-3 py-3.5 border-t border-[var(--line)] font-inter-num text-[var(--mute)] whitespace-nowrap">
+                          {effectiveStatus === 'Draft' ? '—' : formatDisplayDate(inv.issueDate)}
+                        </td>
+                        <td className="px-2.5 xl:px-3 py-3.5 border-t border-[var(--line)] font-inter-num text-[var(--mute)] whitespace-nowrap">
+                          {effectiveStatus === 'Draft' ? '—' : formatDisplayDate(inv.dueDate)}
+                        </td>
+                        <td className="px-2.5 xl:px-3 py-3.5 border-t border-[var(--line)] text-right whitespace-nowrap">
+                          <span className="font-inter-num font-medium text-[var(--ink)]">
+                            {formatMoney(inv.grandTotal, inv.currency)}
+                          </span>
+                          {!rowIsQuote && inv.outstandingBalance > 0 && inv.amountPaid > 0 && (
+                            <p className="font-inter-num text-[11px] text-[var(--mute)]">
+                              Bal: {formatMoney(inv.outstandingBalance, inv.currency)}
+                            </p>
+                          )}
+                        </td>
+                        <td className="px-2.5 xl:px-3 py-3.5 border-t border-[var(--line)] text-right whitespace-nowrap">
+                          <StatusBadge status={effectiveStatus} />
+                        </td>
+                        <td
+                          className="px-2.5 xl:px-3 py-3.5 border-t border-[var(--line)] text-right whitespace-nowrap"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <div className="inline-flex items-center gap-0.5">
+                            <button
+                              type="button"
+                              title="Preview & Templates"
+                              aria-label={`View ${inv.invoiceNumber}`}
+                              onClick={() => setViewingInvoiceId(inv.id)}
+                              className="p-1.5 rounded-lg text-[var(--mute)] hover:text-[var(--pri)] hover:bg-[var(--c2)]"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              title="Download PDF"
+                              disabled={pdfBusyId === inv.id}
+                              aria-label={`Download PDF for ${inv.invoiceNumber}`}
+                              onClick={() => void handleDownloadPdf(inv)}
+                              className="p-1.5 rounded-lg text-[var(--mute)] hover:text-[var(--pri)] hover:bg-[var(--c2)] disabled:opacity-40"
+                            >
+                              {pdfBusyId === inv.id ? <InlineSpinner className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5" />}
+                            </button>
+                            {effectiveStatus !== 'Cancelled' && (
+                              <button
+                                type="button"
+                                title={rowIsQuote ? 'Edit Quote' : 'Edit Invoice'}
+                                aria-label={`Edit ${inv.invoiceNumber}`}
+                                onClick={() => {
+                                  setEditingInvoice(inv);
+                                  setEditorDocType(rowIsQuote ? 'quote' : 'invoice');
+                                  setEditorOpen(true);
+                                }}
+                                className="p-1.5 rounded-lg text-[var(--mute)] hover:text-[var(--ink)] hover:bg-[var(--c2)]"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              title={rowIsQuote ? 'Duplicate Quote' : 'Duplicate Invoice'}
+                              aria-label={`Duplicate ${inv.invoiceNumber}`}
+                              onClick={() => void duplicateInvoice(inv.id)}
+                              className="p-1.5 rounded-lg text-[var(--mute)] hover:text-[var(--ink)] hover:bg-[var(--c2)]"
+                            >
+                              <Copy className="w-3.5 h-3.5" />
+                            </button>
+                            {effectiveStatus === 'Draft' && (
+                              <button
+                                type="button"
+                                title="Mark as Sent"
+                                aria-label={`Mark ${inv.invoiceNumber} as sent`}
+                                onClick={() => void updateInvoiceStatus(inv.id, 'Sent')}
+                                className="p-1.5 rounded-lg text-[var(--pri)] hover:bg-[var(--c2)]"
+                              >
+                                <Send className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            {rowIsQuote && (effectiveStatus === 'Sent' || effectiveStatus === 'Viewed') && (
+                              <>
+                                <button
+                                  type="button"
+                                  title="Mark Accepted"
+                                  aria-label={`Mark ${inv.invoiceNumber} as accepted`}
+                                  onClick={() => void updateInvoiceStatus(inv.id, 'Accepted')}
+                                  className="p-1.5 rounded-lg text-[var(--ok)] hover:bg-[var(--c2)]"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  title="Mark Declined"
+                                  aria-label={`Mark ${inv.invoiceNumber} as declined`}
+                                  onClick={() => void updateInvoiceStatus(inv.id, 'Declined')}
+                                  className="p-1.5 rounded-lg text-[var(--bad)] hover:bg-[var(--c2)]"
+                                >
+                                  <XCircle className="w-3.5 h-3.5" />
+                                </button>
+                              </>
+                            )}
+                            {rowIsQuote && effectiveStatus !== 'Cancelled' && (
+                              <button
+                                type="button"
+                                title="Convert to Invoice"
+                                disabled={convertingId === inv.id}
+                                aria-label={`Convert ${inv.invoiceNumber} to invoice`}
+                                onClick={() => void handleConvertToInvoice(inv.id)}
+                                className="p-1.5 rounded-lg text-[var(--pri)] hover:bg-[var(--c2)] disabled:opacity-40"
+                              >
+                                {convertingId === inv.id ? (
+                                  <InlineSpinner className="w-3.5 h-3.5" />
+                                ) : (
+                                  <ArrowRightLeft className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            )}
+                            {!rowIsQuote &&
+                              effectiveStatus !== 'Draft' &&
+                              effectiveStatus !== 'Paid' &&
+                              effectiveStatus !== 'Cancelled' && (
+                                <button
+                                  type="button"
+                                  title="Record Payment"
+                                  aria-label={`Record payment for ${inv.invoiceNumber}`}
+                                  onClick={() => openPaymentModal(inv)}
+                                  className="p-1.5 rounded-lg text-[var(--ok)] hover:bg-[var(--c2)]"
+                                >
+                                  <CreditCard className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            {latestPay && (
+                              <button
+                                type="button"
+                                title="View Payment Receipt"
+                                aria-label={`View payment receipt for ${inv.invoiceNumber}`}
+                                onClick={() => setReceiptPayment(latestPay)}
+                                className="p-1.5 rounded-lg text-[var(--ok)] hover:bg-[var(--c2)]"
+                              >
+                                <Receipt className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            {canDeleteRow ? (
+                              <button
+                                type="button"
+                                title={rowIsQuote ? 'Delete Quote' : 'Delete Draft'}
+                                aria-label={`Delete ${inv.invoiceNumber}`}
+                                onClick={() => setDeleteConfirmId(inv.id)}
+                                className="p-1.5 rounded-lg text-[var(--mute)] hover:text-[var(--bad)] hover:bg-[var(--c2)]"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            ) : (
+                              effectiveStatus !== 'Cancelled' && (
+                                <button
+                                  type="button"
+                                  title={rowIsQuote ? 'Cancel Quote' : 'Cancel Invoice'}
+                                  aria-label={`Cancel ${inv.invoiceNumber}`}
+                                  onClick={() => setCancelConfirmId(inv.id)}
+                                  className="p-1.5 rounded-lg text-[var(--mute)] hover:text-[var(--bad)] hover:bg-[var(--c2)]"
+                                >
+                                  <Ban className="w-3.5 h-3.5" />
+                                </button>
+                              )
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {totalPages > 1 && (
+              <div className="pt-4 border-t border-[var(--line)] flex items-center justify-between text-xs text-[var(--mute)]">
+                <span className="font-inter-num">
+                  Page {currentPage} of {totalPages} ({filtered.length}{' '}
+                  {docFilter === 'quote' ? 'quotes' : 'invoices'})
+                </span>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={currentPage <= 1}
+                    onClick={() => setPage((p) => Math.max(1, Math.min(p, totalPages) - 1))}
+                    className="px-3.5 py-1.5 rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] disabled:opacity-40 hover:border-[var(--pri)] transition-colors"
+                  >
+                    Previous
+                  </button>
+                  <button
+                    type="button"
+                    disabled={currentPage >= totalPages}
+                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                    className="px-3.5 py-1.5 rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] disabled:opacity-40 hover:border-[var(--pri)] transition-colors"
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </div>
 
       {/* Invoice Document Viewer + Template & Color Theme Switcher Modal */}
       {viewingInvoice && (() => {
+        const viewerTplId = normalizeTemplateId(viewingInvoice.templateId);
         const activeViewerTheme = resolveInvoiceTheme(
-          viewingInvoice.templateId,
+          viewerTplId,
           viewingInvoice.colorTheme,
           viewingInvoice.accentColor
         );
-        const tplDefTheme = TEMPLATE_DEFAULT_THEMES[viewingInvoice.templateId];
+        const tplDefTheme = TEMPLATE_DEFAULT_THEMES[viewerTplId];
         const isDefaultViewerTheme =
           activeViewerTheme.primary === tplDefTheme.primary &&
           activeViewerTheme.tableHeader === tplDefTheme.tableHeader &&
           activeViewerTheme.totalHighlight === tplDefTheme.totalHighlight;
 
         return (
-        <ModalPortal>
-          <div
-            className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex flex-col overflow-hidden"
-            role="dialog"
-            aria-modal="true"
-            aria-label={`Preview ${viewingInvoice.invoiceNumber}`}
-          >
-          <div className="no-print px-3.5 py-2.5 sm:px-6 sm:py-3.5 bg-white dark:bg-[#111923] border-b border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
-            <div className="flex items-center gap-2.5 sm:gap-3">
-              <button
-                type="button"
-                aria-label="Close invoice preview"
-                onClick={() => setViewingInvoiceId(null)}
-                className="p-1.5 rounded-lg text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C]"
-              >
-                <X className="w-5 h-5" />
-              </button>
-              <span className="font-inter-num text-sm font-semibold">
-                {viewingInvoice.invoiceNumber}
-              </span>
-              <StatusBadge status={getEffectiveInvoiceStatus(viewingInvoice)} />
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 w-full sm:w-auto">
-              {/* Mobile Color Theme Toggle */}
-              <button
-                type="button"
-                onClick={() => setViewerColorsOpen((v) => !v)}
-                aria-expanded={viewerColorsOpen}
-                aria-label="Toggle color themes"
-                className={`md:hidden px-2.5 py-1.5 text-xs font-medium rounded-lg border inline-flex items-center gap-1.5 ${
-                  viewerColorsOpen
-                    ? 'bg-[#E5F1FA] dark:bg-[#17304A] border-[#7FB6E3] dark:border-[#3B96DF] text-[#1E6091] dark:text-[#6FB7EE]'
-                    : 'bg-[#F8FAFC] dark:bg-[#0D131C] border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA]'
-                }`}
-              >
-                <Palette className="w-3.5 h-3.5" />
-                <span>Color</span>
-              </button>
-
-              {/* Inline Multi-Token Color Theme Picker */}
-              <div
-                className={`${
-                  viewerColorsOpen ? 'flex w-full order-last' : 'hidden'
-                } md:flex md:w-auto md:order-none items-center gap-1.5 px-2.5 py-1.5 md:py-1 rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37] overflow-x-auto`}
-              >
-                {INVOICE_THEME_PRESETS.slice(0, 7).map((preset) => {
-                  const active =
-                    activeViewerTheme.presetId === preset.presetId ||
-                    (activeViewerTheme.primary === preset.primary &&
-                      activeViewerTheme.tableHeader === preset.tableHeader);
-                  return (
-                    <button
-                      key={preset.presetId}
-                      type="button"
-                      title={preset.name}
-                      aria-label={`Apply color theme ${preset.name}`}
-                      onClick={() =>
-                        void updateInvoiceAppearance(viewingInvoice.id, {
-                          colorTheme: preset,
-                        })
-                      }
-                      className={`w-5 h-5 md:w-4 md:h-4 shrink-0 rounded-full border ${
-                        active
-                          ? 'ring-2 ring-offset-1 ring-[#2B82C9] dark:ring-[#3B96DF] border-white'
-                          : 'border-black/15'
-                      }`}
-                      style={{ backgroundColor: preset.primary }}
-                    />
-                  );
-                })}
-                {(settings.customThemes ?? []).slice(0, 3).map((saved) => {
-                  const active =
-                    activeViewerTheme.name === saved.theme.name &&
-                    activeViewerTheme.primary === saved.theme.primary;
-                  return (
-                    <button
-                      key={saved.id}
-                      type="button"
-                      title={`Saved: ${saved.theme.name}`}
-                      aria-label={`Apply saved theme ${saved.theme.name}`}
-                      onClick={() =>
-                        void updateInvoiceAppearance(viewingInvoice.id, {
-                          colorTheme: saved.theme,
-                        })
-                      }
-                      className={`w-5 h-5 md:w-4 md:h-4 shrink-0 rounded-xs border ${
-                        active
-                          ? 'ring-2 ring-offset-1 ring-[#2B82C9] border-white'
-                          : 'border-black/20'
-                      }`}
-                      style={{ backgroundColor: saved.theme.primary }}
-                    />
-                  );
-                })}
-                <input
-                  type="color"
-                  aria-label="Custom viewer theme primary color"
-                  value={activeViewerTheme.primary}
-                  onChange={(e) =>
-                    void updateInvoiceAppearance(viewingInvoice.id, {
-                      colorTheme: buildThemeFromPrimary(
-                        e.target.value.toUpperCase(),
-                        'Custom Theme'
-                      ),
-                    })
-                  }
-                  className="w-6 h-6 md:w-5 md:h-5 p-0 border-0 rounded cursor-pointer bg-transparent shrink-0"
-                />
-                {!isDefaultViewerTheme && (
+          <ModalPortal>
+            <div
+              className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex flex-col overflow-hidden"
+              role="dialog"
+              aria-modal="true"
+              aria-label={`Preview ${viewingInvoice.invoiceNumber}`}
+            >
+              <div className="no-print px-3.5 py-2.5 sm:px-6 sm:py-3.5 bg-[var(--card)] border-b border-[var(--line)] text-[var(--ink)] flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
+                <div className="flex items-center gap-2.5 sm:gap-3">
                   <button
                     type="button"
-                    title="Reset to template default theme"
-                    onClick={() =>
-                      void updateInvoiceAppearance(viewingInvoice.id, {
-                        colorTheme: TEMPLATE_DEFAULT_THEMES[viewingInvoice.templateId],
-                      })
+                    aria-label="Close invoice preview"
+                    onClick={() => setViewingInvoiceId(null)}
+                    className="w-10 h-10 sm:w-8 sm:h-8 rounded-full border border-[var(--line)] bg-[var(--c2)] grid place-items-center text-[var(--mute)] hover:text-[var(--ink)]"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                  <span className="font-inter-num text-sm font-medium">
+                    {viewingInvoice.invoiceNumber}
+                  </span>
+                  <StatusBadge status={getEffectiveInvoiceStatus(viewingInvoice)} />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 w-full sm:w-auto">
+                  <button
+                    type="button"
+                    onClick={() => setViewerColorsOpen((v) => !v)}
+                    aria-expanded={viewerColorsOpen}
+                    aria-label="Toggle color themes"
+                    className={`md:hidden min-h-[38px] px-3 py-1.5 text-xs font-medium rounded-full border inline-flex items-center gap-1.5 ${
+                      viewerColorsOpen
+                        ? 'border-[var(--pri)] text-[var(--pri)] bg-[color-mix(in_srgb,var(--pri)_12%,transparent)]'
+                        : 'bg-[var(--c2)] border-[var(--line)] text-[var(--ink)]'
+                    }`}
+                  >
+                    <Palette className="w-3.5 h-3.5" />
+                    <span>Color</span>
+                  </button>
+
+                  {/* Inline Multi-Token Color Theme Picker */}
+                  <div
+                    className={`${
+                      viewerColorsOpen ? 'flex w-full order-last' : 'hidden'
+                    } md:flex md:w-auto md:order-none items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--c2)] border border-[var(--line)] overflow-x-auto`}
+                  >
+                    {INVOICE_THEME_PRESETS.slice(0, 7).map((preset) => {
+                      const active =
+                        activeViewerTheme.presetId === preset.presetId ||
+                        (activeViewerTheme.primary === preset.primary &&
+                          activeViewerTheme.tableHeader === preset.tableHeader);
+                      return (
+                        <button
+                          key={preset.presetId}
+                          type="button"
+                          title={preset.name}
+                          aria-label={`Apply color theme ${preset.name}`}
+                          onClick={() =>
+                            void updateInvoiceAppearance(viewingInvoice.id, {
+                              colorTheme: preset,
+                            })
+                          }
+                          className={`w-5 h-5 md:w-4 md:h-4 shrink-0 rounded-full border ${
+                            active
+                              ? 'ring-2 ring-offset-1 ring-[var(--pri)] border-white'
+                              : 'border-black/15'
+                          }`}
+                          style={{ backgroundColor: preset.primary }}
+                        />
+                      );
+                    })}
+                    {(settings.customThemes ?? []).slice(0, 3).map((saved) => {
+                      const active =
+                        activeViewerTheme.name === saved.theme.name &&
+                        activeViewerTheme.primary === saved.theme.primary;
+                      return (
+                        <button
+                          key={saved.id}
+                          type="button"
+                          title={`Saved: ${saved.theme.name}`}
+                          aria-label={`Apply saved theme ${saved.theme.name}`}
+                          onClick={() =>
+                            void updateInvoiceAppearance(viewingInvoice.id, {
+                              colorTheme: saved.theme,
+                            })
+                          }
+                          className={`w-5 h-5 md:w-4 md:h-4 shrink-0 rounded-full border ${
+                            active
+                              ? 'ring-2 ring-offset-1 ring-[var(--pri)] border-white'
+                              : 'border-black/20'
+                          }`}
+                          style={{ backgroundColor: saved.theme.primary }}
+                        />
+                      );
+                    })}
+                    <input
+                      type="color"
+                      aria-label="Custom viewer theme primary color"
+                      value={activeViewerTheme.primary}
+                      onChange={(e) =>
+                        void updateInvoiceAppearance(viewingInvoice.id, {
+                          colorTheme: buildThemeFromPrimary(
+                            e.target.value.toUpperCase(),
+                            'Custom Theme'
+                          ),
+                        })
+                      }
+                      className="w-6 h-6 md:w-5 md:h-5 p-0 border-0 rounded cursor-pointer bg-transparent shrink-0"
+                    />
+                    {!isDefaultViewerTheme && (
+                      <button
+                        type="button"
+                        title="Reset to template default theme"
+                        onClick={() =>
+                          void updateInvoiceAppearance(viewingInvoice.id, {
+                            colorTheme: TEMPLATE_DEFAULT_THEMES[viewerTplId],
+                          })
+                        }
+                        className="text-[11px] text-[var(--pri)] hover:underline ml-0.5 shrink-0"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5 md:w-3 md:h-3" />
+                      </button>
+                    )}
+                  </div>
+
+                  <select
+                    aria-label="Switch invoice template"
+                    value={viewerTplId}
+                    onChange={(e) =>
+                      void updateInvoiceTemplate(
+                        viewingInvoice.id,
+                        e.target.value as InvoiceTemplateId
+                      )
                     }
-                    className="text-[11px] text-[#2B82C9] dark:text-[#60A5FA] hover:underline ml-0.5 shrink-0"
+                    className="flex-1 sm:flex-initial min-w-[130px] min-h-[38px] sm:min-h-0 px-3 py-1.5 text-xs rounded-full bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)]"
                   >
-                    <RotateCcw className="w-3.5 h-3.5 md:w-3 md:h-3" />
-                  </button>
-                )}
-              </div>
+                    {TEMPLATE_CATALOG.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.code}: {t.name}
+                      </option>
+                    ))}
+                  </select>
 
-              <select
-                aria-label="Switch invoice template"
-                value={viewingInvoice.templateId}
-                onChange={(e) =>
-                  void updateInvoiceTemplate(
-                    viewingInvoice.id,
-                    e.target.value as InvoiceTemplateId
-                  )
-                }
-                className="flex-1 sm:flex-initial min-w-[130px] px-2.5 sm:px-3 py-1.5 text-xs rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA]"
-              >
-                {TEMPLATE_CATALOG.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.code}: {t.name}
-                  </option>
-                ))}
-              </select>
-
-              <button
-                type="button"
-                disabled={pdfBusyId === viewingInvoice.id}
-                onClick={() => void handleDownloadPdf(viewingInvoice)}
-                className="px-3 sm:px-3.5 py-1.5 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center gap-1.5 disabled:opacity-60"
-              >
-                {pdfBusyId === viewingInvoice.id ? <InlineSpinner className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5" />}
-                {pdfBusyId === viewingInvoice.id ? 'Exporting...' : 'Download PDF'}
-              </button>
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="px-3 py-1.5 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#16202C] hover:bg-[#F4F7FA] dark:hover:bg-[#1C2836] inline-flex items-center gap-1.5"
-              >
-                <Printer className="w-3.5 h-3.5" /> Print
-              </button>
-              {isQuoteDocument(viewingInvoice) ? (
-                getEffectiveInvoiceStatus(viewingInvoice) !== 'Cancelled' && (
                   <button
                     type="button"
-                    disabled={convertingId === viewingInvoice.id}
-                    onClick={() => void handleConvertToInvoice(viewingInvoice.id)}
-                    className="px-3 py-1.5 text-xs font-medium rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white inline-flex items-center gap-1.5 disabled:opacity-60"
+                    disabled={pdfBusyId === viewingInvoice.id}
+                    onClick={() => void handleDownloadPdf(viewingInvoice)}
+                    className="min-h-[38px] sm:min-h-0 px-4 py-1.5 text-xs font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center gap-1.5 disabled:opacity-60"
                   >
-                    <ArrowRightLeft className="w-3.5 h-3.5" />
-                    {convertingId === viewingInvoice.id ? 'Converting...' : 'Convert to Invoice'}
+                    {pdfBusyId === viewingInvoice.id ? <InlineSpinner className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5" />}
+                    {pdfBusyId === viewingInvoice.id ? 'Exporting...' : 'Download PDF'}
                   </button>
-                )
-              ) : (
-                <>
-                  {latestPaymentByInvoice.get(viewingInvoice.id) && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setReceiptPayment(latestPaymentByInvoice.get(viewingInvoice.id) || null)
-                      }
-                      className="px-3 py-1.5 text-xs font-medium rounded-lg border border-emerald-500/40 bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 hover:opacity-90 inline-flex items-center gap-1.5"
-                    >
-                      <Receipt className="w-3.5 h-3.5" /> View Receipt
-                    </button>
-                  )}
-                  {getEffectiveInvoiceStatus(viewingInvoice) !== 'Paid' &&
-                    getEffectiveInvoiceStatus(viewingInvoice) !== 'Draft' &&
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="min-h-[38px] sm:min-h-0 px-3.5 py-1.5 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] hover:border-[var(--pri)] inline-flex items-center gap-1.5"
+                  >
+                    <Printer className="w-3.5 h-3.5" /> Print
+                  </button>
+                  {isQuoteDocument(viewingInvoice) ? (
                     getEffectiveInvoiceStatus(viewingInvoice) !== 'Cancelled' && (
                       <button
                         type="button"
-                        onClick={() => openPaymentModal(viewingInvoice)}
-                        className="px-3 py-1.5 text-xs font-medium rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white inline-flex items-center gap-1.5"
+                        disabled={convertingId === viewingInvoice.id}
+                        onClick={() => void handleConvertToInvoice(viewingInvoice.id)}
+                        className="min-h-[38px] sm:min-h-0 px-3.5 py-1.5 text-xs font-medium rounded-full bg-[var(--ok)] text-white inline-flex items-center gap-1.5 disabled:opacity-60"
                       >
-                        <CreditCard className="w-3.5 h-3.5" /> Record Payment
+                        <ArrowRightLeft className="w-3.5 h-3.5" />
+                        {convertingId === viewingInvoice.id ? 'Converting...' : 'Convert to Invoice'}
                       </button>
-                    )}
-                </>
-              )}
-            </div>
-          </div>
+                    )
+                  ) : (
+                    <>
+                      {latestPaymentByInvoice.get(viewingInvoice.id) && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setReceiptPayment(latestPaymentByInvoice.get(viewingInvoice.id) || null)
+                          }
+                          className="min-h-[38px] sm:min-h-0 px-3.5 py-1.5 text-xs font-medium rounded-full bg-[#12a36a]/15 text-[var(--ok)] inline-flex items-center gap-1.5"
+                        >
+                          <Receipt className="w-3.5 h-3.5" /> View Receipt
+                        </button>
+                      )}
+                      {getEffectiveInvoiceStatus(viewingInvoice) !== 'Paid' &&
+                        getEffectiveInvoiceStatus(viewingInvoice) !== 'Draft' &&
+                        getEffectiveInvoiceStatus(viewingInvoice) !== 'Cancelled' && (
+                          <button
+                            type="button"
+                            onClick={() => openPaymentModal(viewingInvoice)}
+                            className="min-h-[38px] sm:min-h-0 px-3.5 py-1.5 text-xs font-medium rounded-full bg-[var(--ok)] text-white inline-flex items-center gap-1.5"
+                          >
+                            <CreditCard className="w-3.5 h-3.5" /> Record Payment
+                          </button>
+                        )}
+                    </>
+                  )}
+                </div>
+              </div>
 
-            <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-10 bg-[#F1F5F9] dark:bg-[#0A0F16]">
-              <div className="max-w-[800px] mx-auto">
-                <InvoiceTemplateRenderer invoice={viewingInvoice} />
+              <div className="flex-1 min-h-0 overflow-y-auto p-2.5 sm:p-6 md:p-10 bg-[var(--bg)]">
+                <div className="max-w-[800px] mx-auto overflow-x-auto">
+                  <InvoiceTemplateRenderer invoice={viewingInvoice} />
+                </div>
               </div>
             </div>
-          </div>
-        </ModalPortal>
+          </ModalPortal>
         );
       })()}
 
@@ -1234,124 +1282,109 @@ export const InvoicesView: React.FC<{
           >
             <form
               onSubmit={handleRecordPayment}
-              className="my-auto w-full max-w-md bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-5 sm:p-6 shadow-xl space-y-4 text-[#111827] dark:text-[#F3F6FA]"
+              className="my-auto w-full max-w-md bg-[var(--card)] border border-[var(--line)] rounded-[20px] p-5 sm:p-6 shadow-[var(--sh)] space-y-4 text-[var(--ink)]"
             >
-            <h2 id="record-pay-title" className="text-base font-semibold font-inter-num">
-              Record Payment · {payingInvoice.invoiceNumber}
-            </h2>
-            <p className="text-xs font-normal text-[#64748B] dark:text-[#94A3B8] font-inter-num">
-              Outstanding balance:{' '}
-              <span className="font-semibold text-[#111827] dark:text-[#F3F6FA]">
-                {formatMoney(payingInvoice.outstandingBalance, payingInvoice.currency)}
-              </span>
-            </p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <h2 id="record-pay-title" className="font-display text-lg font-normal font-inter-num">
+                Record Payment · {payingInvoice.invoiceNumber}
+              </h2>
+              <p className="text-xs text-[var(--mute)] font-inter-num">
+                Outstanding balance:{' '}
+                <span className="font-medium text-[var(--ink)]">
+                  {formatMoney(payingInvoice.outstandingBalance, payingInvoice.currency)}
+                </span>
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="pay-amt" className={labelCls}>
+                    Amount ({payingInvoice.currency})
+                  </label>
+                  <input
+                    id="pay-amt"
+                    type="number"
+                    required
+                    min="0.01"
+                    max={payingInvoice.outstandingBalance}
+                    step="0.01"
+                    value={payAmount}
+                    onChange={(e) => setPayAmount(e.target.value)}
+                    className={`${inputCls} font-inter-num font-medium`}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="pay-dt" className={labelCls}>
+                    Payment Date
+                  </label>
+                  <input
+                    id="pay-dt"
+                    type="date"
+                    required
+                    value={payDate}
+                    onChange={(e) => setPayDate(e.target.value)}
+                    className={`${inputCls} font-inter-num`}
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="pay-method" className={labelCls}>
+                    Method
+                  </label>
+                  <select
+                    id="pay-method"
+                    value={payMethod}
+                    onChange={(e) => setPayMethod(e.target.value as PaymentMethod)}
+                    className={inputCls}
+                  >
+                    {PAYMENT_METHODS.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="pay-ref" className={labelCls}>
+                    Reference #
+                  </label>
+                  <input
+                    id="pay-ref"
+                    value={payRef}
+                    onChange={(e) => setPayRef(e.target.value)}
+                    placeholder="Optional txn ref"
+                    className={`${inputCls} font-inter-num`}
+                  />
+                </div>
+              </div>
               <div>
-                <label
-                  htmlFor="pay-amt"
-                  className="block text-xs font-medium text-[#64748B] dark:text-[#94A3B8] mb-1"
-                >
-                  Amount ({payingInvoice.currency})
+                <label htmlFor="pay-notes" className={labelCls}>
+                  Notes
                 </label>
-                <input
-                  id="pay-amt"
-                  type="number"
-                  required
-                  min="0.01"
-                  max={payingInvoice.outstandingBalance}
-                  step="0.01"
-                  value={payAmount}
-                  onChange={(e) => setPayAmount(e.target.value)}
-                  className="w-full px-3 py-2 text-sm font-inter-num font-semibold rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37] focus:outline-none focus:border-[#2B82C9] dark:focus:border-[#3B96DF]"
+                <textarea
+                  id="pay-notes"
+                  rows={2}
+                  value={payNotes}
+                  onChange={(e) => setPayNotes(e.target.value)}
+                  className={inputCls}
                 />
               </div>
-              <div>
-                <label
-                  htmlFor="pay-dt"
-                  className="block text-xs font-medium text-[#64748B] dark:text-[#94A3B8] mb-1"
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  disabled={payBusy}
+                  onClick={() => setPayingInvoice(null)}
+                  className="min-h-[42px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] hover:border-[var(--pri)]"
                 >
-                  Payment Date
-                </label>
-                <input
-                  id="pay-dt"
-                  type="date"
-                  required
-                  value={payDate}
-                  onChange={(e) => setPayDate(e.target.value)}
-                  className="w-full px-3 py-2 text-sm font-inter-num font-normal rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37] focus:outline-none focus:border-[#2B82C9] dark:focus:border-[#3B96DF]"
-                />
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={payBusy}
+                  className="min-h-[42px] sm:min-h-0 px-5 py-2 text-xs font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center gap-1.5 disabled:opacity-60"
+                >
+                  {payBusy && <InlineSpinner />}
+                  {payBusy ? 'Recording...' : 'Confirm Payment'}
+                </button>
               </div>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label
-                  htmlFor="pay-method"
-                  className="block text-xs font-medium text-[#64748B] dark:text-[#94A3B8] mb-1"
-                >
-                  Method
-                </label>
-                <select
-                  id="pay-method"
-                  value={payMethod}
-                  onChange={(e) => setPayMethod(e.target.value as PaymentMethod)}
-                  className="w-full px-3 py-2 text-sm font-normal rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37] focus:outline-none focus:border-[#2B82C9] dark:focus:border-[#3B96DF]"
-                >
-                  {PAYMENT_METHODS.map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label
-                  htmlFor="pay-ref"
-                  className="block text-xs font-medium text-[#64748B] dark:text-[#94A3B8] mb-1"
-                >
-                  Reference #
-                </label>
-                <input
-                  id="pay-ref"
-                  value={payRef}
-                  onChange={(e) => setPayRef(e.target.value)}
-                  placeholder="Optional txn ref"
-                  className="w-full px-3 py-2 text-sm font-inter-num font-normal rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37] focus:outline-none focus:border-[#2B82C9] dark:focus:border-[#3B96DF]"
-                />
-              </div>
-            </div>
-            <div>
-              <label
-                htmlFor="pay-notes"
-                className="block text-xs font-medium text-[#64748B] dark:text-[#94A3B8] mb-1"
-              >
-                Notes
-              </label>
-              <textarea
-                id="pay-notes"
-                rows={2}
-                value={payNotes}
-                onChange={(e) => setPayNotes(e.target.value)}
-                className="w-full px-3 py-2 text-sm font-normal rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37] focus:outline-none focus:border-[#2B82C9] dark:focus:border-[#3B96DF]"
-              />
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                disabled={payBusy}
-                onClick={() => setPayingInvoice(null)}
-                className="px-4 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C]"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={payBusy}
-                className="px-4 py-2 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center gap-1.5 disabled:opacity-60"
-              >
-                {payBusy && <InlineSpinner />}
-                {payBusy ? 'Recording...' : 'Confirm Payment'}
-              </button>
-            </div>
             </form>
           </div>
         </ModalPortal>

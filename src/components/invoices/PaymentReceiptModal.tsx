@@ -25,6 +25,8 @@ export const PaymentReceiptModal: React.FC<Props> = ({
   colorTheme,
   onClose,
 }) => {
+  const resolvedLogoUrl = useResolvedAssetUrl(businessProfile.logoDataUrl);
+
   if (!payment) return null;
 
   const receiptNumber = getPaymentReceiptNumber(payment);
@@ -55,8 +57,6 @@ export const PaymentReceiptModal: React.FC<Props> = ({
   const clientAddress = invoice?.clientSnapshot.billingAddress || client?.billingAddress;
   const clientTax = invoice?.clientSnapshot.taxNumber || client?.taxNumber;
 
-  const resolvedLogoUrl = useResolvedAssetUrl(businessProfile.logoDataUrl);
-
   const handleDownload = () => {
     void generatePaymentReceiptPdf({
       payment,
@@ -76,13 +76,13 @@ export const PaymentReceiptModal: React.FC<Props> = ({
         aria-label={`Payment Receipt ${receiptNumber}`}
       >
         {/* Top Action Bar */}
-        <div className="no-print px-3.5 py-2.5 sm:px-6 sm:py-3.5 bg-white dark:bg-[#111923] border-b border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
+        <div className="no-print px-3.5 py-2.5 sm:px-6 sm:py-3 bg-[var(--card)] border-b border-[var(--line)] text-[var(--ink)] flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
               aria-label="Close payment receipt preview"
               onClick={onClose}
-              className="p-2 sm:p-1.5 rounded-lg text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] shrink-0"
+              className="w-10 h-10 sm:w-8 sm:h-8 grid place-items-center rounded-full text-[var(--mute)] hover:text-[var(--ink)] hover:bg-[var(--c2)] shrink-0"
             >
               <X className="w-5 h-5" />
             </button>
@@ -94,7 +94,7 @@ export const PaymentReceiptModal: React.FC<Props> = ({
             <button
               type="button"
               onClick={handleDownload}
-              className="flex-1 sm:flex-initial justify-center min-h-[36px] sm:min-h-0 px-3.5 py-1.5 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center gap-1.5"
+              className="flex-1 sm:flex-initial min-h-[38px] sm:min-h-0 justify-center px-4 py-2 text-xs font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center gap-1.5 transition-colors"
             >
               <Download className="w-3.5 h-3.5" />
               Download PDF
@@ -102,7 +102,7 @@ export const PaymentReceiptModal: React.FC<Props> = ({
             <button
               type="button"
               onClick={() => window.print()}
-              className="min-h-[36px] sm:min-h-0 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#16202C] hover:bg-[#F4F7FA] dark:hover:bg-[#1C2836] inline-flex items-center gap-1.5"
+              className="min-h-[38px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-1.5 transition-colors"
             >
               <Printer className="w-3.5 h-3.5" /> Print
             </button>
@@ -110,12 +110,12 @@ export const PaymentReceiptModal: React.FC<Props> = ({
         </div>
 
         {/* White-Paper A4 Receipt Canvas */}
-        <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-10 bg-[#F1F5F9] dark:bg-[#0A0F16]">
+        <div className="flex-1 min-h-0 overflow-y-auto p-2.5 sm:p-6 md:p-10 bg-[var(--bg)]">
           <div className="max-w-[780px] mx-auto">
             <div className="font-sans bg-white text-slate-900 shadow-sm border border-slate-200 print-only-sheet overflow-hidden">
               {/* Banner */}
               <div
-                className="px-5 py-5 sm:px-8 sm:py-7 border-b-4"
+                className="px-4 py-5 sm:px-8 sm:py-7 border-b-4"
                 style={{
                   backgroundColor: theme.darkPrimary,
                   color: headerContrastText,
@@ -167,7 +167,7 @@ export const PaymentReceiptModal: React.FC<Props> = ({
               </div>
 
               {/* Body */}
-              <div className="p-5 sm:p-8 space-y-5 sm:space-y-6">
+              <div className="p-4 sm:p-8 space-y-5 sm:space-y-6">
                 {/* Amount Highlight Card */}
                 <div
                   className="border rounded-lg p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 sm:gap-4"
@@ -244,7 +244,7 @@ export const PaymentReceiptModal: React.FC<Props> = ({
                 </div>
 
                 {/* Payment Summary Table */}
-                <div className="border rounded-lg overflow-hidden" style={{ borderColor: theme.border }}>
+                <div className="border rounded-lg overflow-x-auto" style={{ borderColor: theme.border }}>
                   <table className="w-full text-left border-collapse">
                     <thead>
                       <tr className="text-[10px] font-bold tracking-wider bg-slate-900 text-white" style={{ backgroundColor: theme.tableHeader }}>

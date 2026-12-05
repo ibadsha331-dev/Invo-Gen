@@ -1,5 +1,5 @@
 import type { User } from '@supabase/supabase-js';
-import { INVOICE_THEME_PRESETS } from './invoiceColors';
+import { INVOICE_THEME_PRESETS, normalizeTemplateId } from './invoiceColors';
 import { createSeedWorkspace, type WorkspaceDataset } from './seedData';
 import { formatSupabaseError, getSupabaseClient } from './supabase';
 import type {
@@ -111,7 +111,7 @@ export function mapSettingsRow(row: Record<string, unknown>): ApplicationSetting
     upiStaticQrDataUrl: row.upi_static_qr_data_url ? String(row.upi_static_qr_data_url) : '',
     upiInstructions: row.upi_instructions ? String(row.upi_instructions) : '',
     paymentLink: String(row.payment_link || ''),
-    defaultTemplate: (row.default_template as InvoiceTemplateId) || 'minimal-editorial',
+    defaultTemplate: normalizeTemplateId(row.default_template ? String(row.default_template) : undefined),
     defaultAccentColor: row.default_accent_color ? String(row.default_accent_color) : '',
     defaultColorTheme:
       (row.default_color_theme as InvoiceColorTheme | null) || INVOICE_THEME_PRESETS[0],
@@ -241,7 +241,7 @@ export function mapInvoiceRow(
     clientId: String(row.client_id),
     documentType: row.document_type === 'quote' ? 'quote' : 'invoice',
     invoiceNumber: String(row.invoice_number),
-    templateId: (row.template_id as InvoiceTemplateId) || 'minimal-editorial',
+    templateId: normalizeTemplateId(row.template_id ? String(row.template_id) : undefined),
     accentColor: row.accent_color ? String(row.accent_color) : '',
     colorTheme: (row.color_theme as InvoiceColorTheme | null) ?? undefined,
     status: row.status as InvoiceStatus,

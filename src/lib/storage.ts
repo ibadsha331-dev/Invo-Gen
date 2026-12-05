@@ -230,8 +230,14 @@ export function useResolvedAssetUrl(value?: string | null): string {
       setResolved(isSafeRenderableAssetUrl(value) ? value : '');
       return;
     }
+    const cached = signedUrlCache.get(path);
+    if (cached && cached.expiresAt > Date.now() + 60_000) {
+      setResolved(cached.url);
+    } else {
+      setResolved(dataUrlCache.get(value) || '');
+    }
     void resolveStorageAssetUrl(value).then((url) => {
-      if (!cancelled && url) setResolved(url);
+      if (!cancelled) setResolved(url || '');
     });
     return () => {
       cancelled = true;

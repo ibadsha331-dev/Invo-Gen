@@ -8,7 +8,7 @@ import type {
   Payment,
   Transaction,
 } from '../types/models';
-import { INVOICE_THEME_PRESETS } from './invoiceColors';
+import { INVOICE_THEME_PRESETS, TEMPLATE_DEFAULT_THEMES } from './invoiceColors';
 
 export interface WorkspaceDataset {
   businessProfile: BusinessProfile;
@@ -59,7 +59,7 @@ export function createSeedWorkspace(ownerId = 'sandbox_user'): WorkspaceDataset 
     defaultAccentColor: '',
     defaultColorTheme: INVOICE_THEME_PRESETS[0],
     customThemes: [],
-    theme: 'light',
+    theme: 'dark',
   };
 
   const clients: Client[] = [
@@ -374,9 +374,9 @@ export function createSeedWorkspace(ownerId = 'sandbox_user'): WorkspaceDataset 
       ownerId,
       clientId: kaveri.id,
       invoiceNumber: 'INV-1004',
-      templateId: 'creative-agency',
-      accentColor: '#1E4D3B',
-      colorTheme: INVOICE_THEME_PRESETS[4],
+      templateId: 'editorial-split',
+      accentColor: TEMPLATE_DEFAULT_THEMES['editorial-split'].primary,
+      colorTheme: TEMPLATE_DEFAULT_THEMES['editorial-split'],
       status: 'Paid',
       issueDate: '2026-10-03',
       dueDate: '2026-10-18',
@@ -616,9 +616,9 @@ export function createSeedWorkspace(ownerId = 'sandbox_user'): WorkspaceDataset 
       ownerId,
       clientId: kaveri.id,
       invoiceNumber: 'INV-1008',
-      templateId: 'creative-agency',
-      accentColor: '#1E4D3B',
-      colorTheme: INVOICE_THEME_PRESETS[4],
+      templateId: 'gradient-studio',
+      accentColor: TEMPLATE_DEFAULT_THEMES['gradient-studio'].primary,
+      colorTheme: TEMPLATE_DEFAULT_THEMES['gradient-studio'],
       status: 'Overdue',
       issueDate: '2026-11-01',
       dueDate: '2026-11-16',
@@ -894,9 +894,9 @@ export function createSeedWorkspace(ownerId = 'sandbox_user'): WorkspaceDataset 
       ownerId,
       clientId: horizon.id,
       invoiceNumber: 'INV-1013',
-      templateId: 'creative-agency',
-      accentColor: '#1E4D3B',
-      colorTheme: INVOICE_THEME_PRESETS[4],
+      templateId: 'framed-qr',
+      accentColor: TEMPLATE_DEFAULT_THEMES['framed-qr'].primary,
+      colorTheme: TEMPLATE_DEFAULT_THEMES['framed-qr'],
       status: 'Draft',
       issueDate: '2026-12-03',
       dueDate: '2026-12-18',

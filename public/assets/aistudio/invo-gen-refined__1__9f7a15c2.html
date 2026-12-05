@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Invo Gen – Invoices that fill themselves in</title>
+<meta name="description" content="Create, send and track invoices in minutes. Made for freelancers.">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&family=Outfit:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f7f9fb;--card:#fff;--c2:#eef2f6;--line:#e2e8f0;--ink:#111827;--mute:#64748b;--pri:#1e78b4;--on:#fff;--g:30,120,180;--sh:0 30px 60px -30px rgba(15,60,100,.35);--b:'Inter',system-ui,sans-serif;--h:'Outfit','Inter',sans-serif;--e:cubic-bezier(.2,.8,.2,1)}
+:root[data-theme=dark]{--bg:#05070b;--card:#0a0e15;--c2:#101620;--line:#1a2130;--ink:#f2f5fa;--mute:#7d889b;--pri:#5ea6ff;--on:#04101f;--g:94,166,255;--sh:0 30px 70px -36px #000}
+*{box-sizing:border-box;margin:0}
+html{scroll-padding-top:90px}
+body{background:var(--bg);color:var(--ink);font:400 16px/1.55 var(--b);overflow-x:hidden;padding-top:env(safe-area-inset-top,0)}
+a{color:inherit;text-decoration:none}
+:focus-visible{outline:2px solid var(--pri);outline-offset:3px}
+.w{max-width:1080px;margin:0 auto;padding:0 24px}
+/* ambient light that drifts with the scroll */
+.amb{position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden}
+.amb:before{content:"";position:absolute;left:0;right:0;top:0;height:90vh;background:radial-gradient(60% 70% at 50% 0,rgba(var(--g),.08),transparent);translate:0 calc(var(--gy,0)*-14vh)}
+.prog{position:fixed;top:0;left:0;width:100%;height:3px;z-index:60;transform-origin:0 50%;transform:scaleX(0);background:var(--pri)}
+/* nav */
+nav{position:fixed;top:calc(12px + env(safe-area-inset-top,0px));left:50%;translate:-50% 0;width:min(1040px,calc(100% - 24px));z-index:30;display:flex;align-items:center;gap:16px;padding:8px 8px 8px 16px;border:1px solid var(--line);border-radius:16px;background:color-mix(in srgb,var(--card) 80%,transparent);backdrop-filter:blur(14px);transition:transform .55s var(--e)}
+nav.hd{transform:translateY(-160%)}
+.logo{font:500 15px var(--h);letter-spacing:.05em;display:flex;align-items:center;gap:8px}
+.logo i{width:20px;height:20px;border-radius:6px;background:var(--pri)}
+.nl{display:flex;gap:6px;margin:0 auto;font-size:14px;color:var(--mute)}
+.nl a{padding:6px 12px;border-radius:8px;transition:.2s}.nl a:hover,.nl a.act{color:var(--ink);background:var(--c2)}
+#th{height:34px;width:34px;border:1px solid var(--line);background:var(--c2);color:var(--ink);border-radius:9px;cursor:pointer}
+.btn{display:inline-flex;align-items:center;gap:8px;padding:11px 22px;border-radius:12px;font:500 15px var(--b);border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer;transition:transform .25s var(--e),box-shadow .25s}
+.btn:hover{transform:translateY(-2px)}
+.btn.p{background:var(--pri);border-color:var(--pri);color:var(--on)}
+.btn.p:not(.sm):after{content:"→";transition:transform .3s var(--e)}.btn.p:not(.sm):hover:after{transform:translateX(4px)}
+.sm{padding:8px 14px;font-size:14px}
+/* type */
+h1,h2{font-family:var(--h);font-weight:400;letter-spacing:-.03em;line-height:1.08}
+h1{font-size:clamp(38px,6vw,68px)}h2{font-size:clamp(28px,4vw,48px)}
+.a{color:var(--pri)}
+.lead{color:var(--mute);max-width:460px}
+.sh .wd{display:inline-block;overflow:hidden;vertical-align:top;padding-bottom:.14em;margin-bottom:-.14em}
+.sh .wd i{display:inline-block;font-style:normal;transform:translateY(112%) rotate(4deg);transition:transform .95s var(--e)}
+.sh.in .wd i{transform:none}
+.rv{opacity:0;transform:translateY(26px)}.hero .rv{transition:opacity .9s,transform .9s var(--e)}.rv.in{opacity:1;transform:none}.sc .wd i{transition:none}
+.badge{display:inline-flex;gap:8px;align-items:center;padding:6px 14px;border:1px solid var(--line);background:var(--card);border-radius:10px;font-size:13px;margin-bottom:24px}
+.badge i{width:6px;height:6px;border-radius:50%;background:var(--pri)}
+.cta{display:flex;gap:10px;flex-wrap:wrap;margin-top:28px}
+/* shared arc: the motif that opens and closes the page */
+.arc{position:absolute;left:50%;width:1700px;height:1700px;margin-left:-850px;border-radius:50%;border-top:1px solid rgba(var(--g),.55);background:radial-gradient(circle at 50% 0,rgba(var(--g),.07),transparent 34%);-webkit-mask-image:linear-gradient(90deg,transparent 8%,#000 35%,#000 65%,transparent 92%);mask-image:linear-gradient(90deg,transparent 8%,#000 35%,#000 65%,transparent 92%);pointer-events:none}
+/* hero */
+.hero{position:relative;overflow:hidden;text-align:center;padding:150px 0 90px}
+.hero .arc{top:440px}.hero .lead{margin:20px auto 0}.hero .cta{justify-content:center}
+.dw{position:relative;margin:70px auto 0;max-width:980px;padding:0 24px;perspective:1800px;text-align:left}
+.dash{background:var(--card);border:1px solid var(--line);border-radius:20px;box-shadow:var(--sh);overflow:hidden;display:grid;grid-template-columns:150px 1fr;font-size:12px;transform:rotateX(var(--rx,16deg)) scale(var(--sc,.93));transform-origin:50% 0}
+.side{background:var(--c2);padding:14px 10px;display:grid;gap:2px;align-content:start;color:var(--mute)}
+.side b{font:500 12px var(--h);letter-spacing:.08em;color:var(--ink);padding:2px 8px 12px}
+.side span{padding:7px 8px;border-radius:8px}.side .on{background:rgba(var(--g),.16);color:var(--pri)}
+.main{padding:18px;display:grid;gap:12px}.main h4{font:400 20px var(--h)}
+.kp{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.kp div,.pn{border:1px solid var(--line);border-radius:12px;padding:11px;color:var(--mute);background:var(--card)}
+.kp b{display:block;color:var(--ink);font:400 20px var(--h);margin-top:2px}
+.row2{display:grid;grid-template-columns:1.5fr 1fr;gap:8px}
+svg.ch{width:100%;height:150px;display:block;margin-top:8px;overflow:visible}
+.ln2{stroke-dasharray:1;stroke-dashoffset:1}
+.tr{display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-top:1px solid var(--line)}
+.pill{display:inline-block;padding:2px 9px;border-radius:99px;font-size:11px;background:rgba(var(--g),.16);color:var(--pri);transition:.4s}
+.pill.paid{background:rgba(34,197,94,.16);color:#22c55e}.pill.pend{background:rgba(245,158,11,.16);color:#f59e0b}.pill.od{background:rgba(239,68,68,.16);color:#ef4444}.pill.dr{background:var(--c2);color:var(--mute)}.pill.gh{background:rgba(139,92,246,.16);color:#8b5cf6}
+.fl{position:absolute;z-index:3;left:-2%;bottom:14%;background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--sh);padding:12px 14px;font-size:12px;color:var(--mute);animation:fy 6s ease-in-out infinite}
+.fl b{display:block;font:400 20px var(--h);color:var(--ink)}
+@keyframes fy{50%{transform:translateY(-12px)}}
+.mq{padding:10px 0 40px;text-align:center;color:var(--mute);font-size:12px;letter-spacing:.14em;text-transform:uppercase}
+.mt{overflow:hidden;margin-top:22px;mask-image:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent);-webkit-mask-image:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent)}
+.mr{display:flex;width:max-content;will-change:transform}
+.mr span{margin-right:14px;padding:9px 20px;border:1px solid var(--line);border-radius:99px;background:var(--card);color:var(--ink);font-size:14px;letter-spacing:0;text-transform:none;white-space:nowrap}
+/* scene: sticky, scroll-scrubbed invoice */
+.scene{height:420vh;position:relative}
+.stick{position:sticky;top:0;height:100vh;display:flex;align-items:center}
+.sg{display:grid;grid-template-columns:1fr 1.05fr;gap:64px;align-items:center;width:100%}
+.stp{list-style:none;padding:0;margin-top:34px;position:relative}
+.stp:before,.stp .pl{content:"";position:absolute;left:21px;top:22px;bottom:22px;width:2px;background:var(--line)}
+.stp .pl{bottom:auto;height:0;background:var(--pri)}
+.stp li{position:relative;display:grid;grid-template-columns:44px 1fr;gap:18px;padding:12px 0;opacity:.35;transition:opacity .5s}
+.stp li.on{opacity:1}
+.stp .n{width:44px;height:44px;border-radius:50%;background:var(--bg);border:2px solid var(--line);display:grid;place-items:center;font:400 16px var(--h);transition:.4s;position:relative;z-index:1}
+.stp li.on .n{background:var(--pri);border-color:var(--pri);color:var(--on);box-shadow:0 0 0 6px rgba(var(--g),.12)}
+.stp h3{font:400 20px var(--h)}.stp p{color:var(--mute);font-size:14px}
+.inv{position:relative;border:1px solid var(--line);border-radius:20px;padding:26px;background:var(--card);box-shadow:var(--sh);overflow:hidden}
+.ih{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}.ih b{font:400 22px var(--h);letter-spacing:.14em}.ih .pill{font-size:12px;padding:3px 12px}
+.ic{padding:12px 0;border-top:1px solid var(--line)}.ic small{display:block;margin-bottom:4px;color:var(--mute);font-size:12px}
+.ty{display:block;min-height:1.5em;font:400 18px var(--h)}
+.ty:after{content:"";display:inline-block;width:2px;height:1em;margin-left:2px;vertical-align:-2px;background:var(--pri);animation:bl 1s steps(2) infinite}@keyframes bl{50%{opacity:0}}
+.ir{display:flex;justify-content:space-between;padding:12px 0;border-top:1px solid var(--line);color:var(--mute);opacity:0}.ir b{font:400 16px var(--b);color:var(--ink)}
+.it{display:flex;justify-content:space-between;align-items:baseline;padding-top:16px;border-top:2px solid var(--line);color:var(--mute)}
+.it b{font:400 38px var(--h);color:var(--pri)}
+.ft{display:flex;align-items:center;gap:16px;margin-top:16px;min-height:76px}
+.qq{flex:none;width:76px;height:76px;padding:7px;border-radius:12px;background:var(--c2);border:1px solid var(--line);color:var(--ink);opacity:0}.qq svg{width:100%;height:100%;display:block}
+.ts{padding:9px 14px;border-radius:12px;background:var(--c2);border:1px solid var(--line);font-size:13px;color:var(--mute);opacity:0}
+/* features */
+.blk{padding:110px 0}
+.bento{display:grid;grid-template-columns:repeat(12,1fr);gap:14px;margin-top:48px}
+.bc{grid-column:span 6;border:1px solid var(--line);background:var(--card);border-radius:20px;padding:28px;min-height:340px;display:flex;flex-direction:column;overflow:hidden}
+.bc:nth-child(1),.bc:nth-child(4){grid-column:span 7}.bc:nth-child(2),.bc:nth-child(3){grid-column:span 5}
+.bc h3{font:400 24px/1.1 var(--h);margin-bottom:8px}.bc p{color:var(--mute);font-size:14px}
+.flow{margin-top:auto;display:flex;flex-wrap:wrap;gap:10px}
+.flow .pill{font-size:14px;padding:7px 16px;opacity:calc((var(--k,0) - var(--i)*.12)*4);transform:translateY(calc((1 - clamp(0,(var(--k,0) - var(--i)*.12)*4,1))*16px))}
+.cur{margin:auto;height:90px;overflow:hidden;font:300 76px/90px var(--h);color:var(--pri)}
+.cr{animation:cr 7s cubic-bezier(.7,0,.3,1) infinite}.cr span{display:block;height:90px;text-align:center}
+@keyframes cr{0%,18%{transform:none}25%,43%{transform:translateY(-90px)}50%,68%{transform:translateY(-180px)}75%,93%{transform:translateY(-270px)}100%{transform:translateY(-360px)}}
+.tp{margin:auto;position:relative;width:150px;height:130px}
+.tp i{position:absolute;inset:0;border-radius:12px;border:1px solid var(--line);background:linear-gradient(var(--pri) 0 22px,transparent 22px),var(--card)}
+.tp i:nth-child(1){transform:rotate(calc(var(--k,0)*-14deg)) translateX(calc(var(--k,0)*-70px));opacity:.6}.tp i:nth-child(2){transform:translateY(calc(var(--k,0)*-8px))}.tp i:nth-child(3){transform:rotate(calc(var(--k,0)*14deg)) translateX(calc(var(--k,0)*70px))}
+/* conversion sections */
+.hint{margin-top:16px;font-size:14px;color:var(--mute)}
+.pg{--sp:0;display:grid;grid-template-columns:1fr 1fr;gap:56px;align-items:center}
+.chat{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:22px;display:grid;gap:10px;box-shadow:var(--sh)}
+.bub,.gp,.seen{--o:calc((var(--sp) - var(--i)*.11)*6);opacity:var(--o);transform:translateY(calc((1 - clamp(0,var(--o),1))*14px))}
+.bub{max-width:84%;padding:10px 14px;border-radius:16px;font-size:14px}
+.bub.me{justify-self:end;background:var(--pri);color:var(--on);border-bottom-right-radius:4px}
+.bub.cl{background:var(--c2);border-bottom-left-radius:4px}
+.gp{justify-self:center;font-size:12px;color:var(--mute)}.seen{justify-self:end;font-size:11px;color:var(--mute)}
+.fix{margin-top:26px;padding:16px 18px;border:1px solid var(--line);border-radius:14px;background:var(--card);font-size:14px;color:var(--mute);opacity:calc((var(--sp) - .8)*6)}
+.fix b{color:var(--ink);font-weight:500}
+.calc{display:grid;grid-template-columns:1.1fr 1fr;gap:14px;margin-top:44px}
+.cc{border:1px solid var(--line);background:var(--card);border-radius:20px;padding:30px}
+.fld{display:grid;gap:10px;margin-bottom:26px}.fld:last-child{margin:0}
+.fld label{display:flex;justify-content:space-between;align-items:baseline;font-size:14px;color:var(--mute)}
+.fld output{color:var(--ink);font:400 20px var(--h)}
+input[type=range]{accent-color:var(--pri);width:100%;height:24px;cursor:pointer}
+.res{display:flex;flex-direction:column;justify-content:center}
+.res small{color:var(--mute);font-size:14px}
+.rn{font:300 clamp(44px,7vw,76px)/1.05 var(--h);letter-spacing:-.04em;margin:6px 0}
+.meter{height:8px;border-radius:99px;background:var(--c2);overflow:hidden;margin:20px 0}.meter i{display:block;height:100%;width:0;background:var(--pri);transition:width .5s var(--e)}
+.res p{color:var(--mute);font-size:14px;margin-bottom:22px}.res p b{color:var(--ink);font-weight:500}
+.bc{background-image:radial-gradient(320px circle at var(--mx,50%) var(--my,-40%),rgba(var(--g),.07),transparent 60%)}
+.tm{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:44px}
+.tm figure{border:1px solid var(--line);background:var(--card);border-radius:20px;padding:28px;display:flex;flex-direction:column;gap:26px;justify-content:space-between}
+.tm blockquote{font:400 19px/1.45 var(--h);letter-spacing:-.01em}
+.tm figcaption{display:flex;align-items:center;gap:12px;font-size:14px}.tm small{display:block;color:var(--mute);font-size:13px}
+.av{width:38px;height:38px;border-radius:50%;background:var(--c2);border:1px solid var(--line);display:grid;place-items:center;font:500 13px var(--h);font-style:normal}
+.faq{display:grid;grid-template-columns:1fr 1.5fr;gap:56px;align-items:start}
+.q{border-bottom:1px solid var(--line)}.fq .q:first-child{border-top:1px solid var(--line)}
+.q button{all:unset;box-sizing:border-box;width:100%;display:flex;justify-content:space-between;align-items:center;gap:16px;padding:20px 0;font:400 18px var(--h);cursor:pointer}
+.q button:focus-visible{outline:2px solid var(--pri);outline-offset:3px}
+.q i{flex:none;width:14px;height:14px;position:relative}
+.q i:before,.q i:after{content:"";position:absolute;left:0;right:0;top:6px;height:2px;border-radius:2px;background:var(--mute);transition:transform .35s var(--e)}
+.q i:after{transform:rotate(90deg)}.q.open i:after{transform:rotate(0)}
+.ans{display:grid;grid-template-rows:0fr;transition:grid-template-rows .4s var(--e)}.ans>div{overflow:hidden}
+.ans p{color:var(--mute);padding:0 0 20px;max-width:34em}.q.open .ans{grid-template-rows:1fr}
+.stk{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom,0px));translate:-50% 0;z-index:25;display:flex;align-items:center;gap:16px;padding:8px 8px 8px 20px;border:1px solid var(--line);border-radius:16px;background:color-mix(in srgb,var(--card) 88%,transparent);backdrop-filter:blur(14px);font-size:14px;white-space:nowrap;transform:translateY(170%);transition:transform .5s var(--e);box-shadow:var(--sh)}
+.stk.on{transform:none}
+@media(max-width:900px){.pg,.calc,.faq,.tm{grid-template-columns:1fr}.faq,.pg{gap:28px}.stk span{display:none}.stk{padding:8px}}
+/* closing */
+.fin{position:relative;overflow:hidden;text-align:center;padding:160px 0 130px}
+.fin .arc{bottom:-1560px}.fin h2{font-size:clamp(34px,5.2vw,64px);max-width:700px;margin:0 auto;position:relative}
+.fin .cta{position:relative;justify-content:center}
+footer{border-top:1px solid var(--line);padding:28px 0 0;font-size:14px;color:var(--mute);overflow:hidden}
+footer .w{display:flex;flex-wrap:wrap;gap:18px;justify-content:space-between;align-items:center}
+.fk{display:flex;gap:20px}
+.big{margin-top:30px;text-align:center;font:500 clamp(60px,17vw,230px)/.9 var(--h);letter-spacing:-.05em;color:transparent;-webkit-text-stroke:1px var(--line);user-select:none}
+/* cinematic fintech pass */
+h1,h2{font-weight:300;letter-spacing:-.035em}
+.dm{color:var(--mute)}
+nav{border-radius:999px;padding:8px 8px 8px 22px}
+.btn{border-radius:999px}
+.btn.p:not(.sm):after{display:grid;place-items:center;width:26px;height:26px;margin:-6px -14px -6px 4px;border-radius:50%;background:var(--on);color:var(--pri);font-size:13px}
+.kp div:nth-child(2){background:var(--pri);border-color:var(--pri);color:rgba(4,16,31,.72)}.kp div:nth-child(2) b{color:var(--on)}
+.gd{position:absolute;left:0;right:0;top:-34px;bottom:-30px;border:1px solid rgba(255,255,255,.07);-webkit-mask-image:linear-gradient(#000 55%,transparent);mask-image:linear-gradient(#000 55%,transparent);pointer-events:none}
+.gd:before,.gd:after{content:"";position:absolute;top:-4px;width:7px;height:7px;border-radius:50%;background:var(--pri);box-shadow:0 0 0 4px rgba(var(--g),.14)}
+.gd:before{left:-4px}.gd:after{right:-4px}
+[data-theme=light] .gd{border-color:var(--line)}
+[data-theme=dark] .amb:before{background:radial-gradient(60% 70% at 50% 0,rgba(var(--g),.13),transparent)}
+[data-theme=dark] .arc{border-top:1px solid rgba(205,228,255,.85);box-shadow:0 -22px 70px -14px rgba(var(--g),.5);background:radial-gradient(circle at 50% 0,rgba(var(--g),.09),transparent 30%)}
+[data-theme=dark] .btn:not(.p),[data-theme=dark] #th{background:rgba(255,255,255,.05);border-color:rgba(255,255,255,.1)}
+[data-theme=dark] .bc,[data-theme=dark] .cc,[data-theme=dark] .tm figure,[data-theme=dark] .chat,[data-theme=dark] .fix,[data-theme=dark] .mr span,[data-theme=dark] .badge{background-color:rgba(255,255,255,.028);border-color:rgba(255,255,255,.08);box-shadow:inset 0 1px 0 rgba(255,255,255,.05)}
+[data-theme=dark] .dash,[data-theme=dark] .inv{background:#0a0e15;border-color:rgba(255,255,255,.09);box-shadow:inset 0 1px 0 rgba(255,255,255,.06),var(--sh)}
+[data-theme=dark] .fl{background:rgba(14,20,30,.72);backdrop-filter:blur(14px);border-color:rgba(255,255,255,.1);border-radius:18px}
+[data-theme=dark] nav,[data-theme=dark] .stk{background:rgba(10,14,21,.7);border-color:rgba(255,255,255,.09)}
+@media(max-width:900px){.gd{display:none}}
+@media(max-width:900px){.nl,.side,.fl{display:none}.row2,.sg{grid-template-columns:1fr}.dash{grid-template-columns:1fr}.kp{grid-template-columns:1fr 1fr}
+ .sg{gap:22px}.scene .lead{display:none}.stp{margin-top:16px}.stp:before,.stp .pl{display:none}.stp li:not(.on){display:none}.inv{padding:18px}.ft{min-height:60px;margin-top:10px}.qq{width:60px;height:60px}.ty{font-size:16px}.it b{font-size:30px}
+ .bc,.bc:nth-child(n){grid-column:1/-1;min-height:300px}.hero .arc{top:520px}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.rv{opacity:1;transform:none}.sh .wd i{transform:none}.ln2{stroke-dashoffset:0}.flow .pill{opacity:1;transform:none}.tp i:nth-child(1){transform:rotate(-14deg) translateX(-70px)}.tp i:nth-child(3){transform:rotate(14deg) translateX(70px)}.bc{--k:1}.pg{--sp:1}.stk{transition:none}.scene{height:auto}.stick{position:static;height:auto;padding:90px 0}.stp li{opacity:1}.stp li:not(.on){display:grid}}
+</style>
+</head>
+<body>
+<div class="amb"></div><div class="prog" id="prog"></div>
+<nav>
+ <a class="logo" href="#top"><i></i>INVO GEN</a>
+ <div class="nl"><a href="#how">How it works</a><a href="#features">Features</a><a href="#faq">FAQ</a></div>
+ <button id="th" aria-label="Toggle theme">◐</button>
+ <a class="btn p sm" href="/create">Create Your Invoice</a>
+</nav>
+
+<main id="top">
+<header class="hero"><div class="arc" id="arc1"></div>
+ <div class="w" id="hw" style="position:relative">
+  <i class="gd" aria-hidden="true"></i>
+  <div class="badge rv"><i></i>Invoicing, simplified</div>
+  <h1>Invoices that <span class="a">fill themselves in,</span><br>so you get <span class="a">paid faster</span></h1>
+  <p class="lead rv">Create, send and track invoices in minutes. Made for freelancers.</p>
+  <div class="cta rv"><a class="btn p" href="/create">Create Your Invoice</a><a class="btn" href="#features">Explore Features</a></div>
+  <p class="hint rv">No spreadsheet. No chasing. Just a link and a QR.</p>
+ </div>
+ <div class="dw rv" id="dw">
+  <div class="dash" id="dash">
+   <div class="side"><b>INVO GEN</b><span class="on">Overview</span><span>Invoices</span><span>Clients</span><span>Projects</span><span>Payments</span><span>Reports</span><span>Settings</span></div>
+   <div class="main"><h4>Overview</h4>
+    <div class="kp"><div>Total revenue<b data-n="6000">₹6,000</b></div><div>Paid<b data-n="4000">₹4,000</b></div><div>Pending<b data-n="1200">₹1,200</b></div><div>Overdue<b data-n="800">₹800</b></div></div>
+    <div class="row2">
+     <div class="pn">Revenue overview<svg class="ch" viewBox="0 0 600 200" data-c="20,34,28,46,40,62,54,78,70,92"></svg></div>
+     <div class="pn">Recent invoices
+      <div class="tr"><span>INV-0043</span><i class="pill">Sent</i></div><div class="tr"><span>INV-0042</span><i class="pill paid">Paid</i></div><div class="tr"><span>INV-0041</span><i class="pill od">Overdue</i></div><div class="tr"><span>INV-0040</span><i class="pill pend">Pending</i></div></div>
+    </div>
+   </div>
+  </div>
+  <div class="fl" id="fl"><span>Payment received · UPI</span><b data-n="2000">₹2,000</b></div>
+ </div>
+</header>
+
+<section class="mq"><p>Built for people who bill by the project</p><div class="mt"><div class="mr"><span>Video editors</span><span>Motion designers</span><span>Developers</span><span>Illustrators</span><span>Copywriters</span><span>Photographers</span><span>Consultants</span><span>Tutors</span></div></div></section>
+
+<section class="blk" id="pain"><div class="w pg sp">
+ <div class="rv"><h2>Every freelancer knows <span class="a">this thread</span></h2><p class="lead" style="margin-top:16px">You did the work. Now you are writing the follow-up nobody likes to send.</p>
+  <div class="fix"><b>Invo Gen ends the thread.</b> Every invoice carries its own status and a UPI QR, so there is nothing to explain and nothing to resend.</div></div>
+ <div class="chat" aria-label="Example of a client conversation about an unpaid invoice">
+  <div class="bub me" style="--i:0">Hi Riya, the invoice for the reel edit is attached.</div>
+  <div class="bub cl" style="--i:1">Thanks! Will check.</div>
+  <div class="gp" style="--i:2">3 days later</div>
+  <div class="bub me" style="--i:3">Just checking you got it?</div>
+  <div class="bub cl" style="--i:4">Which one? Can you resend?</div>
+  <div class="gp" style="--i:5">A week later</div>
+  <div class="bub me" style="--i:6">Following up on the payment, whenever you can.</div>
+  <div class="seen" style="--i:7">Seen</div>
+ </div>
+</div></section>
+
+<section class="scene" id="how" aria-label="How an invoice goes from blank to paid"><div class="stick"><div class="w sg">
+ <div>
+  <h2><span class="dm">From blank page to</span> <span class="a">paid</span></h2>
+  <p class="lead" style="margin-top:16px">Scroll to follow one invoice from the first keystroke to the final payment.</p>
+  <ol class="stp" id="stp"><div class="pl" id="pl"></div>
+   <li><div class="n">1</div><div><h3>Create</h3><p>Pick a client and the details fall into place.</p></div></li>
+   <li><div class="n">2</div><div><h3>Add the work</h3><p>Items add up on their own. Turn GST on only when you need it.</p></div></li>
+   <li><div class="n">3</div><div><h3>Send</h3><p>Share it with a UPI QR clients can scan.</p></div></li>
+   <li><div class="n">4</div><div><h3>Get paid</h3><p>The status updates the moment money lands.</p></div></li>
+  </ol>
+ </div>
+ <div class="inv" id="inv">
+  <div class="ih"><b>INVOICE</b><span class="pill dr" id="ist">Draft</span></div>
+  <div class="ic"><small>Billed to</small><span class="ty" id="ty"></span></div>
+  <div class="ir"><span>Logo animation</span><b>₹2,500</b></div>
+  <div class="ir"><span>Reel edit · 3 videos</span><b>₹1,800</b></div>
+  <div class="ir"><span>Motion graphics pack</span><b>₹1,700</b></div>
+  <div class="ir"><span>GST · 18%</span><b>₹1,080</b></div>
+  <div class="it"><span>Total</span><b id="tot">₹0</b></div>
+  <div class="ft"><div class="qq" id="qq"><svg id="qr" viewBox="0 0 11 11" shape-rendering="crispEdges"></svg></div><div class="ts" id="ts"></div></div>
+ </div>
+</div></div></section>
+
+<section class="blk" id="cost" style="padding-top:20px"><div class="w">
+ <h2 class="rv">What does <span class="a">waiting</span> cost you?</h2>
+ <p class="lead rv" style="margin-top:16px">Move the sliders to see how much of your income is sitting in other people’s inboxes.</p>
+ <div class="calc">
+  <div class="cc rv">
+   <div class="fld"><label for="cI">Invoices per month <output id="oI">8</output></label><input id="cI" type="range" min="1" max="30" value="8"></div>
+   <div class="fld"><label for="cV">Average invoice <output id="oV">₹15,000</output></label><input id="cV" type="range" min="1000" max="100000" step="1000" value="15000"></div>
+   <div class="fld"><label for="cD">Days clients take to pay <output id="oD">30 days</output></label><input id="cD" type="range" min="7" max="90" value="30"></div>
+  </div>
+  <div class="cc res rv"><small>Waiting on clients at any moment, on average</small><div class="rn" id="cR">₹0</div>
+   <div class="meter"><i id="cM"></i></div>
+   <p>Every extra day a client takes keeps <b id="cP">₹0</b> out of your account. Clear invoices with a QR make paying the easy thing to do.</p>
+   <div><a class="btn p" href="/create">Create Your Invoice</a></div></div>
+ </div>
+</div></section>
+
+<section class="blk" id="features"><div class="w">
+ <h2 class="rv"><span class="dm">Everything after the</span> <span class="a">send button</span></h2>
+ <div class="bento">
+  <div class="bc rv"><h3>Payment tracking</h3><p>Six statuses, so you always know where each invoice stands.</p><div class="flow"><i class="pill dr" style="--i:0">Draft</i><i class="pill" style="--i:1">Sent</i><i class="pill pend" style="--i:2">Pending</i><i class="pill paid" style="--i:3">Paid</i><i class="pill od" style="--i:4">Overdue</i><i class="pill gh" style="--i:5">Ghosted</i></div></div>
+  <div class="bc rv"><h3>Revenue reports</h3><p>See what you earned, month by month.</p><svg class="ch" style="margin-top:auto;height:160px" viewBox="0 0 600 200" data-c="30,26,44,38,58,50,72,66,88,80"></svg></div>
+  <div class="bc rv"><h3>Multi-currency</h3><p>Bill international clients in their own currency.</p><div class="cur"><div class="cr"><span>₹</span><span>$</span><span>€</span><span>£</span><span>₹</span></div></div></div>
+  <div class="bc rv"><h3>Templates</h3><p>Switch the look of any invoice in one click.</p><div class="tp"><i></i><i></i><i></i></div></div>
+ </div>
+</div></section>
+
+<section class="blk" id="voices"><div class="w">
+ <h2 class="rv">Billing that gets out of <span class="a">your way</span></h2>
+ <!-- Sample quotes: replace with real customer testimonials before launch -->
+ <div class="tm">
+  <figure class="rv"><blockquote>I used to rebuild last month’s invoice in a doc. Now I pick the client and it is done.</blockquote><figcaption><i class="av">AK</i><span>Aarav K.<small>Video editor</small></span></figcaption></figure>
+  <figure class="rv"><blockquote>The QR makes paying effortless for my clients, and I see every status at a glance.</blockquote><figcaption><i class="av">MS</i><span>Meera S.<small>Motion designer</small></span></figcaption></figure>
+  <figure class="rv"><blockquote>Billing a client abroad used to be a mess. Now it is one dropdown.</blockquote><figcaption><i class="av">DP</i><span>Dev P.<small>Developer</small></span></figcaption></figure>
+ </div>
+</div></section>
+
+<section class="blk" id="faq" style="padding-top:20px"><div class="w faq">
+ <div class="rv"><h2>Questions, <span class="a">answered</span></h2></div>
+ <div class="fq rv">
+  <div class="q"><button aria-expanded="false">Do I have to charge GST?<i></i></button><div class="ans"><div><p>No. GST is optional. Turn it on only for the invoices that need it.</p></div></div></div>
+  <div class="q"><button aria-expanded="false">Can my clients pay by UPI?<i></i></button><div class="ans"><div><p>Yes. Each invoice can carry a UPI QR code, so clients scan it and pay.</p></div></div></div>
+  <div class="q"><button aria-expanded="false">Can I bill in other currencies?<i></i></button><div class="ans"><div><p>Yes. Bill in ₹, $, € and more.</p></div></div></div>
+  <div class="q"><button aria-expanded="false">How do I know who has paid?<i></i></button><div class="ans"><div><p>Every invoice has a status: draft, sent, pending, paid, overdue or ghosted. Your dashboard shows them all in one place.</p></div></div></div>
+  <div class="q"><button aria-expanded="false">Can I change how an invoice looks?<i></i></button><div class="ans"><div><p>Yes. Switch templates in one click and preview the invoice live before you send it.</p></div></div></div>
+ </div>
+</div></section>
+
+<section class="fin"><div class="arc"></div><div class="w"><h2><span class="dm">Start your next invoice,</span> <span class="a">in two minutes</span></h2><div class="cta rv"><a class="btn p" href="/create">Create Your Invoice</a></div><p class="hint rv" style="position:relative">Made for freelancers. Takes about two minutes.</p></div></section>
+</main>
+
+<footer><div class="w"><a class="logo" href="#top"><i></i>INVO GEN</a><div class="fk"><a href="#how">How it works</a><a href="#features">Features</a><a href="#faq">FAQ</a><a href="/create">Create</a></div><span>© 2026 Invo Gen</span></div><div class="big" aria-hidden="true">INVO GEN</div></footer>
+
+<div class="stk" id="stk"><span>Ready to send your next invoice?</span><a class="btn p sm" href="/create">Create Your Invoice</a></div>
+<script src="https://cdn.jsdelivr.net/npm/lenis@1.1.18/dist/lenis.min.js"></script>
+<script>
+(function(){
+ var R=document.documentElement,rm=matchMedia('(prefers-reduced-motion:reduce)').matches,$=function(q){return[].slice.call(document.querySelectorAll(q))};
+ var cl=function(v){return Math.max(0,Math.min(1,v))},sg=function(p,a,b){return cl((p-a)/(b-a))},ez=function(k){return 1-Math.pow(1-k,3)};
+ var inr=function(n){return '\u20b9'+Math.round(n).toLocaleString('en-IN')};
+ try{R.dataset.theme=localStorage.getItem('ig-theme')||'dark'}catch(e){}
+ document.getElementById('th').onclick=function(){R.dataset.theme=R.dataset.theme==='dark'?'light':'dark';try{localStorage.setItem('ig-theme',R.dataset.theme)}catch(e){}};
+ /* charts */
+ $('svg[data-c]').forEach(function(s,k){var d=s.dataset.c.split(',').map(Number),W=600,H=200,m=Math.max.apply(0,d),
+  l=d.map(function(v,i){return(i?'L':'M')+(i*W/(d.length-1)).toFixed(1)+' '+(H-14-v/m*(H-50)).toFixed(1)}).join(''),id='g'+k;
+  s.setAttribute('preserveAspectRatio','none');
+  s.innerHTML='<defs><linearGradient id="'+id+'" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--pri)" stop-opacity=".22"/><stop offset="1" stop-color="var(--pri)" stop-opacity="0"/></linearGradient></defs><path class="ar" d="'+l+'L600 200L0 200Z" fill="url(#'+id+')"/><path class="ln2" d="'+l+'" fill="none" stroke="var(--pri)" stroke-width="2" pathLength="1" vector-effect="non-scaling-stroke"/>'});
+ /* qr */
+ (function(){var h='',x=7,s=document.getElementById('qr');function r(){x=(x*9301+49297)%233280;return x/233280}
+  function f(a,b){return'<rect x="'+a+'" y="'+b+'" width="3" height="3" fill="currentColor"/><rect x="'+(a+.6)+'" y="'+(b+.6)+'" width="1.8" height="1.8" fill="var(--c2)"/><rect x="'+(a+1)+'" y="'+(b+1)+'" width="1" height="1" fill="currentColor"/>'}
+  for(var i=0;i<11;i++)for(var j=0;j<11;j++){var c=(i<4&&j<4)||(i>6&&j<4)||(i<4&&j>6);if(!c&&r()>.5)h+='<rect x="'+i+'" y="'+j+'" width="1" height="1" fill="currentColor"/>'}
+  s.innerHTML=h+f(0,0)+f(8,0)+f(0,8)})();
+ /* split headings into words */
+ function split(el){var n=0;(function w(node){[].slice.call(node.childNodes).forEach(function(c){
+  if(c.nodeType===3){var f=document.createDocumentFragment();c.textContent.split(/(\s+)/).forEach(function(p){if(!p)return;
+   if(/^\s+$/.test(p)){f.appendChild(document.createTextNode(' '))}else{var o=document.createElement('span'),i=document.createElement('i');o.className='wd';i.textContent=p;i.style.transitionDelay=(n++*70)+'ms';o.appendChild(i);f.appendChild(o)}});c.replaceWith(f)}
+  else if(c.nodeType===1&&c.tagName!=='BR')w(c)})})(el)}
+ $('h1,h2').forEach(function(h){h.classList.add('sh');split(h)});
+ var hero=document.querySelector('.hero');
+ /* hero plays once on load; everything else is driven by scroll position, so it reverses on the way back up */
+ setTimeout(function(){$('.hero .sh,.hero .rv').forEach(function(el,i){if(el.classList.contains('rv'))el.style.transitionDelay=(i*90+300)+'ms';el.classList.add('in')})},60);
+ var heads=$('.sh').filter(function(h){return!hero.contains(h)}).map(function(h){h.classList.add('sc');return{el:h,w:[].slice.call(h.querySelectorAll('.wd i'))}});
+ var items=$('.rv').filter(function(e){return!hero.contains(e)}).map(function(e){var sib=[].slice.call(e.parentNode.children).filter(function(c){return c.classList.contains('rv')});return{el:e,i:Math.max(0,sib.indexOf(e)),tr:0}});
+ var paths=$('.ln2').map(function(p){return{p:p,a:p.previousElementSibling,host:p.closest('.rv')}});
+ var kpis=$('[data-n]'),mr=document.querySelector('.mr');mr.innerHTML+=mr.innerHTML;
+ /* the scene: one scroll value drives the whole invoice */
+ var scene=document.getElementById('how'),ty=document.getElementById('ty'),ir=$('.ir'),tot=document.getElementById('tot'),ist=document.getElementById('ist'),
+  qq=document.getElementById('qq'),ts=document.getElementById('ts'),li=$('#stp li'),pl=document.getElementById('pl'),
+  name='Riya Sharma \u00b7 Studio North',amt=[2500,1800,1700],ROW=[[.22,.3],[.31,.39],[.4,.48],[.5,.58]];
+ function render(p){
+  ty.textContent=name.slice(0,Math.round(name.length*sg(p,.02,.18)));
+  var sub=0;ir.forEach(function(r,i){var k=ez(sg(p,ROW[i][0],ROW[i][1]));r.style.opacity=k;r.style.transform='translateX('+(1-k)*-22+'px)';sub+=(i<3?amt[i]:1080)*k});
+  tot.textContent=inr(sub);
+  var sent=p>=.66,paid=p>=.84;
+  ist.textContent=paid?'Paid':sent?'Sent':'Draft';ist.className='pill '+(paid?'paid':sent?'':'dr');
+  var q=ez(sg(p,.64,.74));qq.style.opacity=q;qq.style.transform='scale('+(.8+.2*q)+')';
+  ts.textContent=paid?'Payment received \u00b7 UPI \u20b97,080':'Sent to riya@studionorth.in';
+  ts.style.opacity=p<.66?0:paid?ez(sg(p,.84,.9)):ez(sg(p,.66,.72));
+  var a=p<.2?0:p<.6?1:p<.8?2:3;li.forEach(function(e,i){e.classList.toggle('on',i===a)});
+  pl.style.height=(sg(p,.02,.92)*(li[0].parentNode.offsetHeight-44))+'px'}
+ if(rm)render(1);
+ /* calculator */
+ var cI=document.getElementById('cI'),cV=document.getElementById('cV'),cD=document.getElementById('cD'),cR=document.getElementById('cR'),cM=document.getElementById('cM'),cP=document.getElementById('cP'),shown=0,want=0,raf=0;
+ function calc(){var n=+cI.value,v=+cV.value,d=+cD.value;
+  document.getElementById('oI').textContent=n;document.getElementById('oV').textContent=inr(v);document.getElementById('oD').textContent=d+' days';
+  want=n*v*d/30;cM.style.width=(d/90*100)+'%';cP.textContent=inr(n*v/30);
+  if(rm){cR.textContent=inr(want);return}
+  cancelAnimationFrame(raf);(function f(){shown+=(want-shown)*.18;if(Math.abs(want-shown)<1)shown=want;cR.textContent=inr(shown);if(shown!==want)raf=requestAnimationFrame(f)})()}
+ [cI,cV,cD].forEach(function(e){e.addEventListener('input',calc)});calc();
+ /* faq */
+ $('.q button').forEach(function(b){b.addEventListener('click',function(){var q=b.parentNode,o=!q.classList.contains('open');q.classList.toggle('open',o);b.setAttribute('aria-expanded',o)})});
+ /* card spotlight follows the pointer */
+ $('.bc').forEach(function(c){c.addEventListener('pointermove',function(e){var r=c.getBoundingClientRect();c.style.setProperty('--mx',e.clientX-r.left+'px');c.style.setProperty('--my',e.clientY-r.top+'px')})});
+ var sps=$('.sp'),stk=document.getElementById('stk');
+ /* nav highlight */
+ var nl=$('.nl a'),so=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting)nl.forEach(function(a){a.classList.toggle('act',a.getAttribute('href')==='#'+e.target.id)})})},{rootMargin:'-45% 0px -50% 0px'});
+ ['how','features','faq'].forEach(function(id){so.observe(document.getElementById(id))});
+ /* one scroll loop */
+ var nav=document.querySelector('nav'),pr=document.getElementById('prog'),hw=document.getElementById('hw'),dw=document.getElementById('dw'),dash=document.getElementById('dash'),
+  fl=document.getElementById('fl'),a1=document.getElementById('arc1'),fin=document.querySelector('.fin'),a2=fin.querySelector('.arc'),
+  foot=document.querySelector('footer'),big=document.querySelector('.big'),ly=0;
+ function tk(){var y=scrollY,ih=innerHeight,h=R.scrollHeight-ih;
+  pr.style.transform='scaleX('+(h>0?y/h:0)+')';R.style.setProperty('--gy',h>0?y/h:0);
+  if(Math.abs(y-ly)>6){nav.classList.toggle('hd',y>ly&&y>200);ly=y}
+  stk.classList.toggle('on',y>ih*.9&&fin.getBoundingClientRect().top>ih*.6);
+  if(rm)return;
+  sps.forEach(function(e){e.style.setProperty('--sp',cl((ih*.9-e.getBoundingClientRect().top)/(ih*.7)))});
+  /* hero */
+  hw.style.translate='0 '+y*.14+'px';hw.style.opacity=Math.max(0,1-y/760);a1.style.translate='0 '+y*.12+'px';
+  var r=dw.getBoundingClientRect(),k=cl(1-(r.top-ih*.15)/(ih*.7)),kk=ez(cl((ih*.92-r.top)/(ih*.55)));
+  dash.style.setProperty('--rx',16*(1-k)+'deg');dash.style.setProperty('--sc',.93+.07*k);fl.style.translate='0 '+(-k*50)+'px';dw._k=kk;
+  kpis.forEach(function(b){b.textContent=inr(+b.dataset.n*kk)});
+  /* marquee follows the scroll */
+  var half=mr.scrollWidth/2;mr.style.transform='translateX('+(-((y*.5)%half))+'px)';
+  /* invoice scene */
+  var sr=scene.getBoundingClientRect();render(cl(-sr.top/(sr.height-ih)));
+  /* headings, word by word */
+  heads.forEach(function(o){var b=(ih*.92-o.el.getBoundingClientRect().top)/(ih*.28),n=o.w.length;
+   o.w.forEach(function(w,i){var v=ez(cl(b*(1+n*.15)-i*.15));w.style.transform='translateY('+(1-v)*112+'%) rotate('+(1-v)*4+'deg)'})});
+  /* cards and blocks rise into place */
+  items.forEach(function(o){var top=o.el.getBoundingClientRect().top-o.tr,v=ez(cl((ih*.97-top)/(ih*.34)-o.i*.16));
+   o.tr=(1-v)*40;o.el._k=v;o.el.style.opacity=v;o.el.style.transform='translateY('+o.tr+'px)';o.el.style.setProperty('--k',v)});
+  /* charts draw with their card */
+  paths.forEach(function(o){var d=1-cl(((o.host&&o.host._k)||0)*1.25);o.p.style.strokeDashoffset=d;if(o.a)o.a.style.opacity=1-d});
+  /* closing arc rises, wordmark lifts */
+  var fr=fin.getBoundingClientRect();a2.style.translate='0 '+(-cl(1-fr.top/ih)*120)+'px';
+  var ft=foot.getBoundingClientRect(),kf=ez(cl((ih-ft.top-40)/(ft.height*.8)));big.style.opacity=.2+.8*kf;big.style.transform='translateY('+(1-kf)*50+'px)'}
+ addEventListener('scroll',tk,{passive:true});addEventListener('resize',tk);tk();
+ if(!rm&&window.Lenis){var ln=new Lenis({lerp:.085});(function raf(t){ln.raf(t);requestAnimationFrame(raf)})(0);
+  $('a[href^="#"]').forEach(function(a){a.addEventListener('click',function(e){var h=a.getAttribute('href');if(h.length>1&&document.querySelector(h)){e.preventDefault();ln.scrollTo(h,{offset:-80})}})})}
+ else R.style.scrollBehavior='smooth';
+})();
+</script>
+</body>
+</html>

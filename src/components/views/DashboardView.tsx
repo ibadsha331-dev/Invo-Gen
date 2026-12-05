@@ -1,10 +1,18 @@
-import React, { useMemo, useState } from 'react';
-import { ArrowRight } from 'lucide-react';
+import React, { useId, useMemo, useState } from 'react';
+import {
+  ArrowRight,
+  BarChart3,
+  CreditCard,
+  FileText,
+  Plus,
+  Users,
+} from 'lucide-react';
 import { useAppData } from '../../context/AppDataContext';
-import { formatMoney } from '../../lib/currencies';
+import { CURRENCIES, formatMoney } from '../../lib/currencies';
 import { computeDashboardMetrics, computeRevenueTimeSeries } from '../../lib/analytics';
 import { getEffectiveInvoiceStatus, isQuoteDocument } from '../../lib/finance';
-import { DashboardSkeleton, Reveal } from '../ui/MotionPrimitives';
+import { ClientAvatar } from '../ui/DataViz';
+import { DashboardSkeleton } from '../ui/MotionPrimitives';
 import { StatusBadge } from '../ui/SharedUi';
 import type { CurrencyCode } from '../../types/models';
 
@@ -21,7 +29,68 @@ function formatShortDate(iso?: string): string {
   if (!iso) return '—';
   const dt = new Date(`${iso}T00:00:00`);
   if (Number.isNaN(dt.getTime())) return iso;
-  return dt.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
+  return dt.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+}
+
+function formatAxisTick(value: number, currency: CurrencyCode): string {
+  const sym = CURRENCIES[currency]?.symbol || `${currency} `;
+  if (value <= 0) return `${sym}0`;
+  if (currency === 'INR') {
+    if (value >= 1e5) return `${sym}${(value / 1e5).toFixed(value % 1e5 === 0 ? 0 : 1)}L`;
+    if (value >= 1e3) return `${sym}${Math.round(value / 1e3)}k`;
+    return `${sym}${Math.round(value)}`;
+  }
+  if (value >= 1e6) return `${sym}${(value / 1e6).toFixed(1)}M`;
+  if (value >= 1e3) return `${sym}${Math.round(value / 1e3)}k`;
+  return `${sym}${Math.round(value)}`;
+}
+
+function buildSmoothBezierPath(points: [number, number][]): string {
+  const n = points.length;
+  if (n === 0) return '';
+  if (n === 1) return `M${points[0][0].toFixed(2)} ${points[0][1].toFixed(2)}`;
+  if (n === 2) {
+    return `M${points[0][0].toFixed(2)} ${points[0][1].toFixed(2)} L${points[1][0].toFixed(2)} ${points[1][1].toFixed(2)}`;
+  }
+
+  // Fritsch-Carlson monotone cubic spline so the line stays smooth without overshooting or kinking
+  const dx: number[] = [];
+  const dy: number[] = [];
+  const slopes: number[] = [];
+  for (let i = 0; i < n - 1; i++) {
+    const ddx = points[i + 1][0] - points[i][0];
+    const ddy = points[i + 1][1] - points[i][1];
+    dx.push(ddx);
+    dy.push(ddy);
+    slopes.push(ddx !== 0 ? ddy / ddx : 0);
+  }
+
+  const tangents: number[] = new Array(n).fill(0);
+  tangents[0] = slopes[0];
+  tangents[n - 1] = slopes[n - 2];
+
+  for (let i = 1; i < n - 1; i++) {
+    const s0 = slopes[i - 1];
+    const s1 = slopes[i];
+    if (s0 * s1 <= 0) {
+      tangents[i] = 0;
+    } else {
+      const w1 = 2 * dx[i] + dx[i - 1];
+      const w2 = dx[i] + 2 * dx[i - 1];
+      tangents[i] = (w1 + w2) / (w1 / s0 + w2 / s1);
+    }
+  }
+
+  let d = `M${points[0][0].toFixed(2)} ${points[0][1].toFixed(2)}`;
+  for (let i = 0; i < n - 1; i++) {
+    const third = dx[i] / 3;
+    const cp1x = points[i][0] + third;
+    const cp1y = Math.max(0, Math.min(100, points[i][1] + tangents[i] * third));
+    const cp2x = points[i + 1][0] - third;
+    const cp2y = Math.max(0, Math.min(100, points[i + 1][1] - tangents[i + 1] * third));
+    d += ` C${cp1x.toFixed(2)} ${cp1y.toFixed(2)} ${cp2x.toFixed(2)} ${cp2y.toFixed(2)} ${points[i + 1][0].toFixed(2)} ${points[i + 1][1].toFixed(2)}`;
+  }
+  return d;
 }
 
 export const DashboardView: React.FC<{
@@ -40,8 +109,9 @@ export const DashboardView: React.FC<{
   } = useAppData();
 
   const selectedCurrency = controlledCurrency ?? settings.defaultCurrency;
-  const [hoveredBarIdx, setHoveredBarIdx] = useState<number | null>(null);
   const [chartMonths, setChartMonths] = useState<6 | 12>(6);
+  const [activeChartIdx, setActiveChartIdx] = useState<number | null>(null);
+  const gradId = useId();
 
   const metrics = useMemo(
     () =>
@@ -71,11 +141,14 @@ export const DashboardView: React.FC<{
   );
 
   const recentPayments = useMemo(
-    () => [...payments].sort((a, b) => (b.paymentDate || '').localeCompare(a.paymentDate || '')).slice(0, 4),
+    () =>
+      [...payments]
+        .sort((a, b) => (b.paymentDate || '').localeCompare(a.paymentDate || ''))
+        .slice(0, 4),
     [payments]
   );
 
-  const meaningfulActivity = useMemo(() => activityLogs.slice(0, 5), [activityLogs]);
+  const meaningfulActivity = useMemo(() => activityLogs.slice(0, 4), [activityLogs]);
 
   // Build N-month revenue series anchored to the latest invoice/payment or current month
   const monthlySeries = useMemo(() => {
@@ -88,9 +161,7 @@ export const DashboardView: React.FC<{
     const byKey = new Map(raw.map((p) => [p.key, p]));
 
     const latestKey =
-      raw.length > 0
-        ? raw[raw.length - 1].key
-        : new Date().toISOString().slice(0, 7);
+      raw.length > 0 ? raw[raw.length - 1].key : new Date().toISOString().slice(0, 7);
     const [yrStr, moStr] = latestKey.split('-');
     const anchor = new Date(Number(yrStr) || 2026, (Number(moStr) || 1) - 1, 1);
 
@@ -110,64 +181,106 @@ export const DashboardView: React.FC<{
     return points;
   }, [invoices, payments, selectedCurrency, chartMonths]);
 
-  const maxBarValue = useMemo(() => {
-    const m = Math.max(...monthlySeries.map((p) => Math.max(p.billed, p.collected)), 0);
-    return m > 0 ? m : 1000;
+  const chartMeta = useMemo(() => {
+    const values = monthlySeries.map((p) => Math.max(p.billed, p.collected));
+    const maxVal = Math.max(...values, 0);
+    const step = maxVal > 100000 ? 50000 : maxVal > 10000 ? 10000 : 1000;
+    const top = maxVal > 0 ? Math.ceil((maxVal * 1.08) / step) * step : 50000;
+    const n = Math.max(monthlySeries.length, 2);
+    const coords: [number, number][] = monthlySeries.map((p, idx) => {
+      const v = Math.max(p.billed, p.collected);
+      const x = (idx / (n - 1)) * 100;
+      const y = 100 - (v / top) * 100;
+      return [x, y];
+    });
+    const peakIdx = values.indexOf(maxVal);
+    return {
+      top,
+      coords,
+      path: buildSmoothBezierPath(coords),
+      peakIdx: peakIdx >= 0 ? peakIdx : monthlySeries.length - 1,
+    };
   }, [monthlySeries]);
+
+  const selectedPointIdx = useMemo(() => {
+    if (activeChartIdx !== null && activeChartIdx >= 0 && activeChartIdx < monthlySeries.length) {
+      return activeChartIdx;
+    }
+    return chartMeta.peakIdx;
+  }, [activeChartIdx, monthlySeries.length, chartMeta.peakIdx]);
 
   if (refreshingDashboard) {
     return <DashboardSkeleton />;
   }
 
-  const cardCls =
-    'bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl shadow-[0_1px_2px_rgba(15,23,42,0.03)]';
-
   const pendingInvoiceCount = metrics.unpaidInvoices + metrics.partiallyPaidInvoices;
+  const totalBilled = metrics.primaryTotals.totalBilled;
+  const totalReceived = metrics.primaryTotals.totalReceived;
+  const collectionPct = totalBilled > 0 ? Math.min(100, (totalReceived / totalBilled) * 100) : 0;
+  const pendingPct =
+    totalBilled > 0 ? Math.min(100, (metrics.primaryTotals.pendingAmount / totalBilled) * 100) : 0;
 
   const kpiCards = [
     {
       label: 'Total revenue',
-      value: formatMoney(metrics.primaryTotals.totalBilled, selectedCurrency),
+      value: formatMoney(totalBilled, selectedCurrency),
+      badge: `${selectedCurrency}`,
       sub: `Across ${metrics.totalInvoices} ${metrics.totalInvoices === 1 ? 'invoice' : 'invoices'}`,
-      highlight: true,
+      accent: true,
+      dangerBadge: false,
     },
     {
       label: 'Paid',
-      value: formatMoney(metrics.primaryTotals.totalReceived, selectedCurrency),
+      value: formatMoney(totalReceived, selectedCurrency),
+      badge: `${collectionPct.toFixed(0)}% rate`,
       sub: `${metrics.paidInvoices} ${metrics.paidInvoices === 1 ? 'invoice' : 'invoices'}`,
-      highlight: false,
+      accent: false,
+      dangerBadge: false,
     },
     {
       label: 'Pending',
       value: formatMoney(metrics.primaryTotals.pendingAmount, selectedCurrency),
+      badge: `${pendingPct.toFixed(0)}% open`,
       sub: `${pendingInvoiceCount} ${pendingInvoiceCount === 1 ? 'invoice' : 'invoices'}`,
-      highlight: false,
+      accent: false,
+      dangerBadge: false,
     },
     {
       label: 'Overdue',
       value: formatMoney(metrics.primaryTotals.overdueAmount, selectedCurrency),
+      badge: metrics.overdueInvoices > 0 ? `${metrics.overdueInvoices} past due` : 'On track',
       sub: `${metrics.overdueInvoices} ${metrics.overdueInvoices === 1 ? 'invoice' : 'invoices'}`,
-      highlight: false,
+      accent: false,
+      dangerBadge: metrics.overdueInvoices > 0,
     },
   ];
 
+  const handleChartPointer = (clientX: number, rect: DOMRect) => {
+    if (monthlySeries.length <= 1) return;
+    const ratio = (clientX - rect.left) / rect.width;
+    const idx = Math.max(0, Math.min(monthlySeries.length - 1, Math.round(ratio * (monthlySeries.length - 1))));
+    setActiveChartIdx(idx);
+  };
+
+  const activePoint = monthlySeries[selectedPointIdx];
+  const activeCoord = chartMeta.coords[selectedPointIdx] ?? [0, 100];
+  const clampedY = Math.max(0, Math.min(100, activeCoord[1]));
+
   return (
-    <div className="space-y-6">
-      {/* Page Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
+    <div className="space-y-3.5">
+      {/* Page Header (.ph) */}
+      <div className="flex flex-wrap items-end justify-between gap-3.5 sm:gap-4 mb-4 sm:mb-6">
         <div>
-          <h1 className="font-display text-[26px] sm:text-[28px] font-bold tracking-tight text-[#111827] dark:text-[#F3F6FA] leading-tight">
+          <h1 className="font-display font-light text-[28px] sm:text-[36px] leading-[1.1] tracking-[-0.03em] text-[var(--ink)]">
             Overview
           </h1>
-          <p className="text-[13px] text-[#64748B] dark:text-[#94A3B8] mt-1">
-            Your invoicing at a glance
-          </p>
+          <p className="text-[var(--mute)] mt-1.5 text-sm">Your invoicing at a glance</p>
         </div>
 
-        {availableCurrencies.length > 1 && (
-          <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
+          {availableCurrencies.length > 1 && (
             <div
-              className="flex items-center gap-1 p-1 rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37]"
+              className="inline-flex items-center gap-1 p-1 rounded-full bg-[var(--c2)] border border-[var(--line)] overflow-x-auto max-w-full"
               role="group"
               aria-label="Dashboard currency filter"
             >
@@ -176,342 +289,435 @@ export const DashboardView: React.FC<{
                   key={code}
                   type="button"
                   onClick={() => onCurrencyChange?.(code)}
-                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
+                  className={`px-3 py-1.5 sm:py-1 text-xs font-medium rounded-full transition-colors whitespace-nowrap ${
                     selectedCurrency === code
-                      ? 'bg-[#E5F1FA] dark:bg-[#17304A] text-[#2573B0] dark:text-[#6FB7EE]'
-                      : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA]'
+                      ? 'bg-[var(--ink)] text-[var(--bg)]'
+                      : 'text-[var(--mute)] hover:text-[var(--ink)]'
                   }`}
                 >
                   {code}
                 </button>
               ))}
             </div>
-          </div>
-        )}
+          )}
+          <button
+            type="button"
+            onClick={() => onNavigate({ page: 'invoices', action: 'new' })}
+            className="flex-1 sm:flex-initial justify-center inline-flex items-center gap-2 px-[18px] py-2.5 min-h-[44px] sm:min-h-0 rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] text-sm font-medium transition-all hover:-translate-y-0.5 whitespace-nowrap"
+          >
+            <Plus className="w-[18px] h-[18px]" />
+            Create invoice
+          </button>
+        </div>
       </div>
 
       {/* 1. 4-Column KPI Row */}
-      <Reveal>
-        <section
-          aria-label="Financial Overview"
-          data-testid="overview-summary-strip"
-          className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4"
-        >
-          {kpiCards.map((kpi) => (
-            <div
-              key={kpi.label}
-              className={`${cardCls} p-3.5 sm:p-5 flex flex-col justify-between gap-1.5 sm:gap-2 box-hover ${
-                kpi.highlight ? 'border-[#BFDDF4] dark:border-[#244E75]' : ''
-              }`}
-            >
-              <span className="text-[11px] sm:text-xs font-medium text-[#64748B] dark:text-[#94A3B8]">
-                {kpi.label}
-              </span>
-              <p className="font-display font-inter-num text-[19px] sm:text-[26px] font-bold tracking-tight text-[#111827] dark:text-[#F3F6FA] leading-tight break-words">
-                {kpi.value}
-              </p>
-              <span className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
-                {kpi.sub}
+      <section
+        aria-label="Financial Overview"
+        data-testid="overview-summary-strip"
+        className="grid grid-cols-1 min-[460px]:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-3.5"
+      >
+        {kpiCards.map((kpi) => (
+          <div
+            key={kpi.label}
+            className={`ig-card p-4 xl:p-[22px] min-w-0 flex flex-col justify-between ${
+              kpi.accent ? 'ig-kpi-accent' : ''
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 text-[var(--mute)] ig-kpi-muted">
+              <small className="text-xs font-normal truncate">{kpi.label}</small>
+              <span
+                className={`ig-kpi-delta inline-flex px-2.5 py-0.5 rounded-full text-[11px] sm:text-xs font-medium font-inter-num shrink-0 ${
+                  kpi.dangerBadge
+                    ? 'bg-[#e5484d]/15 text-[var(--bad)]'
+                    : 'bg-[#12a36a]/15 text-[var(--ok)]'
+                }`}
+              >
+                {kpi.badge}
               </span>
             </div>
-          ))}
-        </section>
-      </Reveal>
+            <b className="block font-display font-light text-[24px] min-[460px]:text-[22px] sm:text-[25px] lg:text-[21px] xl:text-[29px] leading-[1.15] tracking-[-0.03em] tabular-nums mt-3 mb-1 whitespace-nowrap">
+              {kpi.value}
+            </b>
+            <span className="text-xs text-[var(--mute)] ig-kpi-muted">{kpi.sub}</span>
+          </div>
+        ))}
+      </section>
 
-      {/* 2. Revenue Overview Chart (2/3) + Quick Actions (1/3) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-        <Reveal delayMs={40} className="lg:col-span-8 h-full">
-          <section className={`${cardCls} p-5 sm:p-6 h-full flex flex-col justify-between`}>
-            <div className="flex items-center justify-between gap-3 mb-5">
-              <h2 className="text-[15px] font-semibold text-[#111827] dark:text-[#F3F6FA]">
+      {/* 2. Revenue Overview Chart (2/3) + Quick Actions & Meter (1/3) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-stretch">
+        <section className="lg:col-span-8 ig-card p-4 xl:p-[22px] min-w-0 h-full flex flex-col justify-between">
+            <div className="flex items-center justify-between gap-3 mb-4 sm:mb-[18px]">
+              <h2 className="font-display text-[17px] sm:text-[18px] font-normal tracking-[-0.01em] text-[var(--ink)]">
                 Revenue overview
               </h2>
               <button
                 type="button"
-                onClick={() => setChartMonths((m) => (m === 6 ? 12 : 6))}
-                className="px-3 py-1 text-xs font-medium rounded-full bg-[#E5F1FA] dark:bg-[#17304A] border border-[#BFDDF4] dark:border-[#244E75] text-[#2573B0] dark:text-[#6FB7EE] hover:opacity-90 transition-opacity"
+                onClick={() => {
+                  setActiveChartIdx(null);
+                  setChartMonths((m) => (m === 6 ? 12 : 6));
+                }}
+                className="px-3 py-1.5 sm:py-1 text-xs font-medium rounded-full bg-[color-mix(in_srgb,var(--pri)_14%,transparent)] text-[var(--pri)] hover:opacity-85 transition-opacity"
               >
                 {chartMonths} months
               </button>
             </div>
 
-            <div className="overflow-x-auto pb-1 -mx-1 px-1">
+            <div className="pl-[40px] sm:pl-[44px] pr-2 sm:pr-5">
               <div
-                className={`relative h-48 flex items-end gap-2.5 sm:gap-4 pt-14 ${
-                  chartMonths === 12 ? 'min-w-[460px] sm:min-w-0' : ''
-                }`}
+                className="relative h-[210px] sm:h-[250px] cursor-crosshair select-none touch-pan-y"
+                onPointerDown={(e) => handleChartPointer(e.clientX, e.currentTarget.getBoundingClientRect())}
+                onPointerMove={(e) => handleChartPointer(e.clientX, e.currentTarget.getBoundingClientRect())}
+                onClick={(e) => handleChartPointer(e.clientX, e.currentTarget.getBoundingClientRect())}
               >
-                {monthlySeries.map((pt, idx) => {
-                  const value = Math.max(pt.collected, pt.billed);
-                  const heightPct = value > 0 ? Math.max(14, Math.round((value / maxBarValue) * 100)) : 10;
-                  const isLatest = idx === monthlySeries.length - 1;
-                  const tooltipPos =
-                    idx === 0
-                      ? 'left-0'
-                      : idx === monthlySeries.length - 1
-                        ? 'right-0'
-                        : 'left-1/2 -translate-x-1/2';
-                  return (
+                {/* 5 horizontal dashed gridlines */}
+                {[0, 1, 2, 3, 4].map((k) => (
+                  <div
+                    key={k}
+                    className="absolute left-0 right-0 border-t border-dashed border-[var(--line)] pointer-events-none"
+                    style={{ top: `${k * 25}%` }}
+                  >
+                    <span className="absolute -left-[44px] -top-[9px] text-[11px] font-inter-num text-[var(--mute)]">
+                      {formatAxisTick((chartMeta.top * (4 - k)) / 4, selectedCurrency)}
+                    </span>
+                  </div>
+                ))}
+
+                {/* Smooth Bezier Area + Line SVG */}
+                <svg
+                  key={`${selectedCurrency}-${chartMonths}`}
+                  viewBox="0 0 100 100"
+                  preserveAspectRatio="none"
+                  className="absolute inset-0 w-full h-full overflow-visible"
+                  aria-hidden="true"
+                >
+                  <defs>
+                    <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="var(--pri)" stopOpacity="0.28" />
+                      <stop offset="100%" stopColor="var(--pri)" stopOpacity="0" />
+                    </linearGradient>
+                  </defs>
+                  <path
+                    className="ig-chart-ar"
+                    d={`${chartMeta.path} L100 100 L0 100 Z`}
+                    fill={`url(#${gradId})`}
+                  />
+                  <path
+                    className="ig-chart-ln"
+                    d={chartMeta.path}
+                    pathLength={1}
+                    vectorEffect="non-scaling-stroke"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+
+                {/* Crosshair, Active Dot & Floating Tooltip */}
+                {activePoint && (
+                  <>
                     <div
-                      key={pt.key}
-                      onMouseEnter={() => setHoveredBarIdx(idx)}
-                      onMouseLeave={() => setHoveredBarIdx(null)}
-                      onClick={() => setHoveredBarIdx((prev) => (prev === idx ? null : idx))}
-                      className="flex-1 flex flex-col items-center justify-end h-full relative group cursor-pointer"
+                      className="absolute top-0 bottom-0 w-px bg-gradient-to-b from-[var(--ink)] to-transparent opacity-35 pointer-events-none transition-[left] duration-200"
+                      style={{ left: `${activeCoord[0]}%` }}
+                    />
+                    <i
+                      aria-hidden="true"
+                      className="absolute w-3 h-3 -ml-1.5 -mt-1.5 rounded-full bg-[var(--card)] border-[3px] border-[var(--pri)] shadow-[0_0_0_5px_rgba(var(--g),0.18)] pointer-events-none transition-[left,top] duration-200"
+                      style={{ left: `${activeCoord[0]}%`, top: `${clampedY}%` }}
+                    />
+                    <div
+                      className={`absolute px-2.5 sm:px-3 py-1.5 rounded-[12px] bg-[var(--c2)] border border-[var(--line)] text-xs text-[var(--mute)] whitespace-nowrap pointer-events-none shadow-[var(--sh)] transition-[left,top] duration-200 z-10 ${
+                        activeCoord[0] > 66
+                          ? '-translate-x-[88%]'
+                          : activeCoord[0] < 24
+                            ? '-translate-x-[12%]'
+                            : '-translate-x-1/2'
+                      } ${clampedY < 34 ? 'translate-y-4' : '-translate-y-[145%]'}`}
+                      style={{ left: `${activeCoord[0]}%`, top: `${clampedY}%` }}
                     >
-                      {hoveredBarIdx === idx && (
-                        <div
-                          className={`absolute top-0 ${tooltipPos} z-20 bg-white dark:bg-[#16202C] text-[#111827] dark:text-[#F3F6FA] border border-[#E5EAF0] dark:border-[#334155] rounded-lg px-2.5 py-1.5 text-[11px] shadow-md whitespace-nowrap pointer-events-none`}
-                        >
-                          <p className="font-semibold">{pt.label}</p>
-                          <p className="font-inter-num text-[#64748B] dark:text-[#94A3B8]">
-                            Billed: {formatMoney(pt.billed, selectedCurrency)}
-                          </p>
-                          <p className="font-inter-num text-[#2B82C9] dark:text-[#6FB7EE]">
-                            Collected: {formatMoney(pt.collected, selectedCurrency)}
-                          </p>
-                        </div>
-                      )}
-                      <div className="w-full flex items-end justify-center h-[108px]">
-                        <div
-                          style={{ height: `${heightPct}%` }}
-                          className={`w-full rounded-t-md transition-all duration-200 ${
-                            isLatest
-                              ? 'bg-[#3B96DF] dark:bg-[#3B96DF]'
-                              : value > 0
-                                ? 'bg-[#BFE0F5] dark:bg-[#1E4366] group-hover:bg-[#93C8EA] dark:group-hover:bg-[#2A5D8C]'
-                                : 'bg-[#EEF2F6] dark:bg-[#16202C]'
-                          }`}
-                        />
-                      </div>
-                      <span className="mt-2.5 text-[11px] text-[#64748B] dark:text-[#94A3B8] whitespace-nowrap">
-                        {pt.label}
+                      <span>{activePoint.label}</span>
+                      <b className="block text-sm font-medium text-[var(--ink)] font-inter-num">
+                        {formatMoney(Math.max(activePoint.billed, activePoint.collected), selectedCurrency)}
+                      </b>
+                      <span className="text-[11px] font-inter-num text-[var(--pri)]">
+                        Collected: {formatMoney(activePoint.collected, selectedCurrency)}
                       </span>
                     </div>
+                  </>
+                )}
+              </div>
+
+              {/* X-Axis Labels */}
+              <div className="flex justify-between mt-3.5">
+                {monthlySeries.map((pt, idx) => {
+                  const isActive = idx === selectedPointIdx;
+                  const hideOnPhone = chartMonths === 12 && idx % 2 === 1 && !isActive;
+                  return (
+                    <span
+                      key={pt.key}
+                      className={`w-0 justify-center ${
+                        hideOnPhone ? 'hidden sm:flex' : 'flex'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setActiveChartIdx(idx)}
+                        className={`px-1.5 sm:px-2.5 py-1 rounded-full text-[11px] sm:text-xs whitespace-nowrap transition-colors ${
+                          isActive
+                            ? 'bg-[var(--ink)] text-[var(--bg)] font-medium'
+                            : 'text-[var(--mute)] hover:text-[var(--ink)]'
+                        }`}
+                      >
+                        {pt.label}
+                      </button>
+                    </span>
                   );
                 })}
               </div>
             </div>
           </section>
-        </Reveal>
 
-        <Reveal delayMs={70} className="lg:col-span-4 h-full">
-          <section className={`${cardCls} p-4 sm:p-6 h-full flex flex-col justify-between`}>
-            <h2 className="text-[15px] font-semibold text-[#111827] dark:text-[#F3F6FA] mb-3.5 sm:mb-4">
-              Quick actions
-            </h2>
-            <div className="grid grid-cols-2 lg:grid-cols-1 gap-2.5 flex-1 content-center">
+        <section className="lg:col-span-4 ig-card p-4 xl:p-[22px] min-w-0 h-full flex flex-col justify-between">
+          <div>
+            <div className="flex items-center justify-between gap-3 mb-4 sm:mb-[18px]">
+              <h2 className="font-display text-[17px] sm:text-[18px] font-normal tracking-[-0.01em] text-[var(--ink)]">
+                Quick actions
+              </h2>
+            </div>
+
+            <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-2 gap-2.5">
               <button
                 type="button"
                 onClick={() => onNavigate({ page: 'invoices', action: 'new' })}
-                className="w-full min-h-[42px] lg:min-h-0 py-2.5 px-3 sm:px-4 text-[13px] font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#16202C]/60 text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F8FAFC] dark:hover:bg-[#16202C] transition-colors text-center"
+                className="p-3 xl:p-3.5 rounded-[16px] border border-[var(--pri)] bg-[var(--pri)] text-[var(--on)] text-left grid gap-2.5 xl:gap-3 font-medium text-[13px] xl:text-[13.5px] transition-all hover:-translate-y-[3px]"
               >
-                Create invoice
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigate({ page: 'invoices', action: 'new-quote' })}
-                className="w-full min-h-[42px] lg:min-h-0 py-2.5 px-3 sm:px-4 text-[13px] font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#16202C]/60 text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F8FAFC] dark:hover:bg-[#16202C] transition-colors text-center"
-              >
-                Create quote
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigate({ page: 'payments', action: 'new' })}
-                className="w-full min-h-[42px] lg:min-h-0 py-2.5 px-3 sm:px-4 text-[13px] font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#16202C]/60 text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F8FAFC] dark:hover:bg-[#16202C] transition-colors text-center"
-              >
-                Record payment
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigate({ page: 'clients', action: 'new' })}
-                className="w-full min-h-[42px] lg:min-h-0 py-2.5 px-3 sm:px-4 text-[13px] font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#16202C]/60 text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F8FAFC] dark:hover:bg-[#16202C] transition-colors text-center"
-              >
-                Add client
-              </button>
+                  <i className="w-[30px] h-[30px] rounded-[10px] grid place-items-center bg-white/20 dark:bg-black/15">
+                    <FileText className="w-4 h-4" />
+                  </i>
+                  Create invoice
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate({ page: 'invoices', action: 'new-quote' })}
+                  className="p-3.5 rounded-[16px] border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] text-left grid gap-2.5 sm:gap-3 font-medium text-[13px] sm:text-[13.5px] transition-all hover:-translate-y-[3px] hover:border-[var(--pri)]"
+                >
+                  <i className="w-[30px] h-[30px] rounded-[10px] grid place-items-center bg-black/5 dark:bg-white/10">
+                    <BarChart3 className="w-4 h-4" />
+                  </i>
+                  Create quote
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate({ page: 'payments', action: 'new' })}
+                  className="p-3 xl:p-3.5 rounded-[16px] border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] text-left grid gap-2.5 xl:gap-3 font-medium text-[13px] xl:text-[13.5px] transition-all hover:-translate-y-[3px] hover:border-[var(--pri)]"
+                >
+                  <i className="w-[30px] h-[30px] rounded-[10px] grid place-items-center bg-black/5 dark:bg-white/10">
+                    <CreditCard className="w-4 h-4" />
+                  </i>
+                  Record payment
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate({ page: 'clients', action: 'new' })}
+                  className="p-3 xl:p-3.5 rounded-[16px] border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] text-left grid gap-2.5 xl:gap-3 font-medium text-[13px] xl:text-[13.5px] transition-all hover:-translate-y-[3px] hover:border-[var(--pri)]"
+                >
+                  <i className="w-[30px] h-[30px] rounded-[10px] grid place-items-center bg-black/5 dark:bg-white/10">
+                    <Users className="w-4 h-4" />
+                  </i>
+                  Add client
+                </button>
+              </div>
+            </div>
+
+            {/* Collected So Far Meter */}
+            <div className="mt-6 grid gap-2.5 text-[var(--mute)] text-sm">
+              <div className="flex items-baseline">
+                <span>Collected so far</span>
+                <b className="font-display font-light text-2xl text-[var(--ink)] ml-2 tabular-nums">
+                  {collectionPct.toFixed(1)}%
+                </b>
+              </div>
+              <div className="h-[7px] rounded-full bg-[var(--c2)] overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-[var(--pri)] ig-meter-bar"
+                  style={{ width: `${collectionPct}%` }}
+                />
+              </div>
             </div>
           </section>
-        </Reveal>
       </div>
 
       {/* 3. Recent Invoices (2/3) + Recent Payments (1/3) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        <Reveal delayMs={90} className="lg:col-span-8">
-          <section data-testid="overview-recent-invoices" className="space-y-3">
-            <div className="flex items-center justify-between gap-3">
-              <h2 className="text-[15px] font-semibold text-[#111827] dark:text-[#F3F6FA]">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
+        <section className="lg:col-span-8 ig-card p-4 xl:p-[22px] min-w-0" data-testid="overview-recent-invoices">
+            <div className="flex items-center justify-between gap-3 mb-4 sm:mb-[18px]">
+              <h2 className="font-display text-[17px] sm:text-[18px] font-normal tracking-[-0.01em] text-[var(--ink)]">
                 Recent invoices
               </h2>
               <button
                 type="button"
                 onClick={() => onNavigate({ page: 'invoices' })}
-                className="text-xs font-medium text-[#2B82C9] dark:text-[#6FB7EE] hover:underline inline-flex items-center gap-1"
+                className="text-[13px] text-[var(--pri)] inline-flex items-center gap-1.5 hover:underline"
               >
-                View all <ArrowRight className="w-3 h-3" />
+                View all <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
 
-            <div className={`${cardCls} overflow-hidden`}>
-              {recentInvoices.length === 0 ? (
-                <p className="text-xs text-[#64748B] dark:text-[#94A3B8] py-10 text-center">
-                  No invoices created yet.
-                </p>
-              ) : (
-                <>
-                  {/* Mobile Recent Invoices List */}
-                  <div className="md:hidden divide-y divide-[#E5EAF0] dark:divide-[#1F2A37]">
-                    {recentInvoices.map((inv) => (
-                      <button
-                        key={inv.id}
-                        type="button"
-                        onClick={() => onNavigate({ page: 'invoices', invoiceId: inv.id })}
-                        className="w-full p-3.5 text-left flex items-center justify-between gap-3 hover:bg-[#F8FAFC] dark:hover:bg-[#16202C]/60 transition-colors"
-                      >
-                        <div className="min-w-0">
-                          <p className="font-inter-num text-[13px] font-semibold text-[#111827] dark:text-[#F3F6FA]">
-                            {inv.invoiceNumber}
-                          </p>
-                          <p className="text-xs text-[#64748B] dark:text-[#94A3B8] truncate mt-0.5">
-                            {inv.clientSnapshot.company || inv.clientSnapshot.name}
-                          </p>
-                        </div>
-                        <div className="text-right shrink-0 space-y-1">
-                          <p className="font-inter-num text-[13px] font-semibold text-[#111827] dark:text-[#F3F6FA]">
-                            {formatMoney(inv.grandTotal, inv.currency)}
-                          </p>
-                          <StatusBadge status={getEffectiveInvoiceStatus(inv)} />
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-
-                  {/* Desktop Table */}
-                  <div className="hidden md:block overflow-x-auto">
-                    <table className="w-full text-left border-collapse text-sm">
-                      <thead>
-                        <tr className="bg-[#F4F7FA] dark:bg-[#16202C] border-b border-[#E5EAF0] dark:border-[#1F2A37] text-xs font-medium text-[#64748B] dark:text-[#94A3B8]">
-                          <th className="py-2.5 px-4 font-medium">Invoice</th>
-                          <th className="py-2.5 px-4 font-medium">Client</th>
-                          <th className="py-2.5 px-4 text-right font-medium">Amount</th>
-                          <th className="py-2.5 px-4 text-right font-medium">Status</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#E5EAF0] dark:divide-[#1F2A37]">
-                        {recentInvoices.map((inv) => (
-                          <tr
-                            key={inv.id}
-                            onClick={() => onNavigate({ page: 'invoices', invoiceId: inv.id })}
-                            className="cursor-pointer hover:bg-[#F8FAFC] dark:hover:bg-[#16202C]/60 transition-colors"
-                          >
-                            <td className="py-3 px-4 font-inter-num text-[13px] font-semibold text-[#111827] dark:text-[#F3F6FA] whitespace-nowrap">
-                              {inv.invoiceNumber}
-                            </td>
-                            <td className="py-3 px-4 text-[13px] text-[#334155] dark:text-[#CBD5E1] truncate max-w-[180px]">
-                              {inv.clientSnapshot.company || inv.clientSnapshot.name}
-                            </td>
-                            <td className="py-3 px-4 text-right font-inter-num text-[13px] font-medium text-[#111827] dark:text-[#F3F6FA] whitespace-nowrap">
-                              {formatMoney(inv.grandTotal, inv.currency)}
-                            </td>
-                            <td className="py-3 px-4 text-right">
-                              <StatusBadge status={getEffectiveInvoiceStatus(inv)} />
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </>
-              )}
-            </div>
-          </section>
-        </Reveal>
-
-        <Reveal delayMs={110} className="lg:col-span-4">
-          <section className={`${cardCls} p-5`} data-testid="overview-recent-payments">
-            <div className="flex items-center justify-between gap-3 mb-3">
-              <h2 className="text-[15px] font-semibold text-[#111827] dark:text-[#F3F6FA]">
-                Recent payments
-              </h2>
-              <button
-                type="button"
-                onClick={() => onNavigate({ page: 'payments' })}
-                className="text-xs font-medium text-[#2B82C9] dark:text-[#6FB7EE] hover:underline inline-flex items-center gap-1"
-              >
-                View all <ArrowRight className="w-3 h-3" />
-              </button>
-            </div>
-
-            {recentPayments.length === 0 ? (
-              <p className="text-xs text-[#64748B] dark:text-[#94A3B8] py-8 text-center">
-                No payments recorded yet.
-              </p>
+            {recentInvoices.length === 0 ? (
+              <p className="text-xs text-[var(--mute)] py-8 text-center">No invoices created yet.</p>
             ) : (
-              <div className="divide-y divide-[#E5EAF0] dark:divide-[#1F2A37]">
-                {recentPayments.map((pay) => (
-                  <div
-                    key={pay.id}
-                    className="py-3 first:pt-1 last:pb-0 flex items-center justify-between gap-3"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-[13px] font-semibold text-[#111827] dark:text-[#F3F6FA] truncate">
-                        {pay.clientName || pay.invoiceNumber || 'Payment'}
-                      </p>
-                      <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8] mt-0.5 truncate">
-                        {pay.method} · {formatShortDate(pay.paymentDate)}
-                      </p>
-                    </div>
-                    <span className="font-inter-num text-[13px] font-semibold text-[#111827] dark:text-[#F3F6FA] whitespace-nowrap shrink-0">
-                      {formatMoney(pay.amount, pay.currency)}
-                    </span>
-                  </div>
-                ))}
-              </div>
+              <>
+                {/* Mobile Cards */}
+                <div className="md:hidden divide-y divide-[var(--line)]">
+                  {recentInvoices.map((inv) => (
+                    <button
+                      key={inv.id}
+                      type="button"
+                      onClick={() => onNavigate({ page: 'invoices', invoiceId: inv.id })}
+                      className="w-full py-3 text-left flex items-center justify-between gap-3 hover:opacity-85 transition-opacity"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-inter-num text-sm font-medium text-[var(--ink)]">
+                          {inv.invoiceNumber}
+                        </p>
+                        <p className="text-xs text-[var(--mute)] truncate mt-0.5">
+                          {inv.clientSnapshot.company || inv.clientSnapshot.name}
+                        </p>
+                      </div>
+                      <div className="text-right shrink-0 space-y-1">
+                        <p className="font-inter-num text-sm font-medium text-[var(--ink)]">
+                          {formatMoney(inv.grandTotal, inv.currency)}
+                        </p>
+                        <StatusBadge status={getEffectiveInvoiceStatus(inv)} />
+                      </div>
+                    </button>
+                  ))}
+                </div>
+
+                {/* Desktop & Tablet Table */}
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="text-xs font-medium text-[var(--mute)]">
+                        <th className="px-2.5 sm:px-3 pb-3 font-medium">Invoice</th>
+                        <th className="px-2.5 sm:px-3 pb-3 font-medium">Client</th>
+                        <th className="px-2.5 sm:px-3 pb-3 text-right font-medium">Amount</th>
+                        <th className="px-2.5 sm:px-3 pb-3 text-right font-medium">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {recentInvoices.map((inv) => (
+                        <tr
+                          key={inv.id}
+                          tabIndex={0}
+                          onClick={() => onNavigate({ page: 'invoices', invoiceId: inv.id })}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              onNavigate({ page: 'invoices', invoiceId: inv.id });
+                            }
+                          }}
+                          className="cursor-pointer hover:bg-[color-mix(in_srgb,var(--c2)_75%,transparent)] transition-colors"
+                        >
+                          <td className="px-2.5 sm:px-3 py-3.5 border-t border-[var(--line)] font-inter-num font-medium text-[var(--ink)] whitespace-nowrap">
+                            {inv.invoiceNumber}
+                          </td>
+                          <td className="px-2.5 sm:px-3 py-3.5 border-t border-[var(--line)] text-[var(--ink)] truncate max-w-[200px]">
+                            {inv.clientSnapshot.company || inv.clientSnapshot.name}
+                          </td>
+                          <td className="px-2.5 sm:px-3 py-3.5 border-t border-[var(--line)] text-right font-inter-num text-[var(--ink)] whitespace-nowrap">
+                            {formatMoney(inv.grandTotal, inv.currency)}
+                          </td>
+                          <td className="px-2.5 sm:px-3 py-3.5 border-t border-[var(--line)] text-right whitespace-nowrap">
+                            <StatusBadge status={getEffectiveInvoiceStatus(inv)} />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )}
           </section>
-        </Reveal>
-      </div>
 
-      {/* 4. Recent Activity */}
-      <Reveal delayMs={130}>
-        <section className={`${cardCls} p-5 flex flex-col`} data-testid="overview-recent-activity">
-          <div className="flex items-center justify-between gap-3 pb-3 border-b border-[#E5EAF0] dark:border-[#1F2A37]">
-            <h2 className="text-[15px] font-semibold text-[#111827] dark:text-[#F3F6FA]">
-              Recent activity
+        <section className="lg:col-span-4 ig-card p-4 xl:p-[22px] min-w-0" data-testid="overview-recent-payments">
+          <div className="flex items-center justify-between gap-3 mb-4 sm:mb-[18px]">
+            <h2 className="font-display text-[17px] sm:text-[18px] font-normal tracking-[-0.01em] text-[var(--ink)]">
+              Recent payments
             </h2>
             <button
               type="button"
-              onClick={() => onNavigate({ page: 'reports' })}
-              className="text-xs font-medium text-[#2B82C9] dark:text-[#6FB7EE] hover:underline inline-flex items-center gap-1"
+              onClick={() => onNavigate({ page: 'payments' })}
+              className="text-[13px] text-[var(--pri)] inline-flex items-center gap-1.5 hover:underline"
             >
-              Reports <ArrowRight className="w-3 h-3" />
+              View all <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
 
-          {meaningfulActivity.length === 0 ? (
-            <p className="text-xs text-[#64748B] dark:text-[#94A3B8] py-8 text-center">
-              No activity logged yet.
-            </p>
+          {recentPayments.length === 0 ? (
+            <p className="text-xs text-[var(--mute)] py-8 text-center">No payments recorded yet.</p>
           ) : (
-            <ol className="relative border-l border-[#E5EAF0] dark:border-[#1F2A37] ml-2 mt-4 space-y-3.5">
-              {meaningfulActivity.map((act) => (
-                <li key={act.id} className="pl-4 relative">
-                  <span
-                    aria-hidden="true"
-                    className="w-2 h-2 rounded-full bg-[#2B82C9] dark:bg-[#3B96DF] absolute -left-[4.5px] top-1.5"
-                  />
-                  <p className="text-xs text-[#111827] dark:text-[#F3F6FA] leading-snug">
-                    {act.summary}
-                  </p>
-                  <p className="font-inter-num text-[11px] text-[#64748B] dark:text-[#94A3B8] mt-0.5">
-                    {act.entityLabel || act.entityType}
-                    {act.createdAt ? ` · ${act.createdAt.slice(0, 10)}` : ''}
-                  </p>
-                </li>
-              ))}
-            </ol>
+            <div>
+              {recentPayments.map((pay, idx) => {
+                const clientName = pay.clientName || pay.invoiceNumber || 'Payment';
+                return (
+                  <div
+                    key={pay.id}
+                    className={`flex items-center gap-2.5 xl:gap-3 ${
+                      idx === 0 ? 'pb-3' : 'py-3 border-t border-[var(--line)]'
+                    } last:pb-0`}
+                  >
+                    <ClientAvatar name={clientName} />
+                    <div className="flex-1 min-w-0">
+                      <b className="block text-[13px] xl:text-sm font-medium text-[var(--ink)] truncate">{clientName}</b>
+                      <small className="block text-xs text-[var(--mute)] truncate">
+                        {pay.method} · {formatShortDate(pay.paymentDate)}
+                      </small>
+                    </div>
+                    <span className="text-[13px] xl:text-sm font-medium font-inter-num text-[var(--ink)] whitespace-nowrap shrink-0">
+                      {formatMoney(pay.amount, pay.currency)}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
           )}
         </section>
-      </Reveal>
+      </div>
+
+      {/* 4. Recent Activity Timeline */}
+      <section className="ig-card p-4 xl:p-[22px]" data-testid="overview-recent-activity">
+        <div className="flex items-center justify-between gap-3 mb-4 sm:mb-[18px]">
+          <h2 className="font-display text-[17px] sm:text-[18px] font-normal tracking-[-0.01em] text-[var(--ink)]">
+            Recent activity
+          </h2>
+          <button
+            type="button"
+            onClick={() => onNavigate({ page: 'transactions' })}
+            className="text-[13px] text-[var(--pri)] inline-flex items-center gap-1.5 hover:underline"
+          >
+            All transactions <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        {meaningfulActivity.length === 0 ? (
+          <p className="text-xs text-[var(--mute)] py-6 text-center">No activity logged yet.</p>
+        ) : (
+          <div className="relative pl-6 before:content-[''] before:absolute before:left-[4px] before:top-[8px] before:bottom-[14px] before:w-px before:bg-[var(--line)]">
+            {meaningfulActivity.map((act) => (
+              <div key={act.id} className="relative pb-4 last:pb-0">
+                <span
+                  aria-hidden="true"
+                  className="absolute -left-6 top-1.5 w-[9px] h-[9px] rounded-full bg-[var(--pri)] shadow-[0_0_0_4px_rgba(var(--g),0.14)]"
+                />
+                <p className="text-[14px] text-[var(--ink)] leading-snug">{act.summary}</p>
+                <small className="block text-xs font-inter-num text-[var(--mute)] mt-0.5">
+                  {act.entityLabel || act.entityType}
+                  {act.createdAt ? ` · ${act.createdAt.slice(0, 10)}` : ''}
+                </small>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
     </div>
   );
 };

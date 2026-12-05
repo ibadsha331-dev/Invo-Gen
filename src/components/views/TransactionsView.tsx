@@ -4,7 +4,7 @@ import { useAppData } from '../../context/AppDataContext';
 import { CURRENCY_LIST, formatMoney } from '../../lib/currencies';
 import { buildCsv, downloadCsv } from '../../lib/csv';
 import { InlineSpinner } from '../ui/MotionPrimitives';
-import { ConfirmDialog, EmptyState, ModalPortal } from '../ui/SharedUi';
+import { ConfirmDialog, EmptyState, ModalPortal, StatusBadge } from '../ui/SharedUi';
 import type { CurrencyCode, PaymentMethod, TransactionType } from '../../types/models';
 
 const TX_TYPES: TransactionType[] = ['Income', 'Refund', 'Adjustment', 'Manual Entry'];
@@ -23,9 +23,8 @@ function formatDisplayDate(iso?: string): string {
   const dt = new Date(`${iso}T00:00:00`);
   if (Number.isNaN(dt.getTime())) return iso;
   return dt.toLocaleDateString('en-GB', {
-    day: '2-digit',
+    day: 'numeric',
     month: 'short',
-    year: 'numeric',
   });
 }
 
@@ -130,10 +129,10 @@ export const TransactionsView: React.FC = () => {
   };
 
   const controlCls =
-    'px-2.5 py-1.5 text-xs font-sans font-medium rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] focus:outline-none focus:border-[#2B82C9] dark:focus:border-[#3B96DF]';
+    'px-3 py-2 text-xs font-sans font-medium rounded-[12px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] focus:outline-none focus:border-[var(--pri)]';
   const inputCls =
-    'w-full px-3 py-2 text-sm font-sans font-normal rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] focus:outline-none focus:border-[#2B82C9] dark:focus:border-[#3B96DF]';
-  const labelCls = 'block text-xs font-medium text-[#64748B] dark:text-[#94A3B8] mb-1';
+    'w-full px-3.5 py-2.5 text-sm font-sans font-normal rounded-[12px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] focus:outline-none focus:border-[var(--pri)]';
+  const labelCls = 'block text-xs font-medium text-[var(--mute)] mb-1.5';
 
   const typeTabs: { value: string; label: string }[] = [
     { value: 'ALL', label: 'All' },
@@ -144,372 +143,403 @@ export const TransactionsView: React.FC = () => {
   ];
 
   return (
-    <div className="space-y-6 font-sans">
-      {/* Page Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
+    <div className="space-y-4 font-sans">
+      {/* Page Header (.ph) */}
+      <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
         <div>
-          <h1 className="text-[24px] font-semibold tracking-tight text-[#111827] dark:text-[#F3F6FA] leading-tight">
+          <h1 className="font-display font-light text-[30px] sm:text-[36px] leading-[1.1] tracking-[-0.03em] text-[var(--ink)]">
             Transactions
           </h1>
-          <p className="text-[13px] text-[#64748B] dark:text-[#94A3B8] mt-1">
+          <p className="text-[var(--mute)] mt-1.5 text-sm">
             Every movement of money in one ledger
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 w-full sm:w-auto">
           <button
             type="button"
             onClick={handleExportCsv}
-            className="flex-1 sm:flex-initial justify-center min-h-[38px] sm:min-h-0 px-3.5 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+            className="flex-1 sm:flex-initial min-h-[44px] sm:min-h-0 justify-center px-3.5 sm:px-4 py-2.5 text-[13px] font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-1.5 transition-all hover:-translate-y-0.5 whitespace-nowrap"
           >
-            <Download className="w-3.5 h-3.5" /> Export CSV
+            <Download className="w-3.5 h-3.5 text-[var(--mute)]" /> Export CSV
           </button>
           <button
             type="button"
             onClick={() => setModalOpen(true)}
-            className="flex-1 sm:flex-initial justify-center min-h-[38px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center gap-1.5 transition-colors shadow-xs whitespace-nowrap"
+            className="flex-1 sm:flex-initial min-h-[44px] sm:min-h-0 justify-center px-[18px] py-2.5 text-[14px] font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center gap-2 transition-all hover:-translate-y-0.5 whitespace-nowrap"
           >
-            <Plus className="w-4 h-4" /> Add entry
+            <Plus className="w-[18px] h-[18px]" /> Add entry
           </button>
         </div>
       </div>
 
-      {/* Filter Pills + Search & Date Range */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="w-full sm:w-auto flex flex-nowrap sm:flex-wrap items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 -mx-1 px-1 sm:mx-0 sm:px-0" role="group" aria-label="Filter transactions by type">
-          {typeTabs.map((tab) => {
-            const active = typeFilter === tab.value;
-            const count = typeCounts[tab.value] || 0;
-            return (
-              <button
-                key={tab.value}
-                type="button"
-                onClick={() => setTypeFilter(tab.value)}
-                className={`shrink-0 whitespace-nowrap px-3 py-1.5 text-xs font-medium rounded-full border transition-colors ${
-                  active
-                    ? 'bg-[#E5F1FA] dark:bg-[#17304A] border-[#7FB6E3] dark:border-[#3B96DF] text-[#1E6091] dark:text-[#6FB7EE]'
-                    : 'bg-white dark:bg-[#111923] border-[#E5EAF0] dark:border-[#1F2A37] text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA]'
-                }`}
-              >
-                {tab.label}
-                <span className="ml-1.5 text-[11px] opacity-75 font-inter-num">{count}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto">
-          <div className="relative col-span-2 sm:w-56">
-            <Search className="w-3.5 h-3.5 text-[#64748B] dark:text-[#94A3B8] absolute left-3 top-2.5" />
-            <input
-              type="search"
-              aria-label="Search transactions"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search"
-              className="w-full pl-8 pr-3 py-2 sm:py-1.5 text-xs font-normal rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] focus:outline-none focus:border-[#2B82C9] dark:focus:border-[#3B96DF]"
-            />
-          </div>
-          <input
-            type="date"
-            aria-label="Transaction date from"
-            value={dateFrom}
-            onChange={(e) => setDateFrom(e.target.value)}
-            className={`${controlCls} w-full sm:w-auto font-inter-num font-normal`}
-          />
-          <input
-            type="date"
-            aria-label="Transaction date to"
-            value={dateTo}
-            onChange={(e) => setDateTo(e.target.value)}
-            className={`${controlCls} w-full sm:w-auto font-inter-num font-normal`}
-          />
-        </div>
-      </div>
-
-      {filtered.length === 0 ? (
-        <EmptyState
-          title="No transactions match"
-          description="Record manual income, refunds, or adjustments, or log invoice payments."
-          actionLabel="Add Transaction"
-          onAction={() => setModalOpen(true)}
-          icon={<ArrowLeftRight className="w-8 h-8" />}
-        />
-      ) : (
-        <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl overflow-hidden">
-          {/* Mobile Transactions Cards */}
-          <div className="md:hidden divide-y divide-[#E5EAF0] dark:divide-[#1F2A37]">
-            {filtered.map((tx) => {
-              const isNegative = tx.type === 'Refund' || tx.amount < 0;
-              const refText = [tx.invoiceNumber, tx.clientName].filter(Boolean).join(' · ') || '—';
+      {/* Main Ledger Card */}
+      <div className="ig-card p-4 sm:p-[22px] space-y-4">
+        {/* Filter Tabs + Search & Date Range */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div
+            className="w-full max-w-full sm:w-auto flex flex-nowrap sm:flex-wrap items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0"
+            role="group"
+            aria-label="Filter transactions by type"
+          >
+            {typeTabs.map((tab) => {
+              const active = typeFilter === tab.value;
+              const count = typeCounts[tab.value] || 0;
               return (
-                <div key={tx.id} className="p-4 space-y-2">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0 flex-1">
-                      <p className="text-[13px] font-medium text-[#111827] dark:text-[#F3F6FA]">
-                        {tx.description}
-                      </p>
-                      <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8] mt-0.5">
-                        {tx.type} · {formatDisplayDate(tx.date)}
-                      </p>
-                    </div>
-                    <p
-                      className={`font-inter-num text-[13px] font-semibold whitespace-nowrap shrink-0 ${
-                        isNegative
-                          ? 'text-[#C83A3A] dark:text-rose-400'
-                          : 'text-[#1D8A4E] dark:text-emerald-400'
-                      }`}
-                    >
-                      {isNegative ? '-' : '+'}
-                      {formatMoney(Math.abs(tx.amount), tx.currency)}
-                    </p>
-                  </div>
-                  <div className="flex items-center justify-between gap-2 text-[11px]">
-                    <div className="min-w-0 truncate text-[#64748B] dark:text-[#94A3B8]">
-                      <span className="font-inter-num text-[#2B82C9] dark:text-[#60A5FA]">{refText}</span>
-                      {' · '}
-                      <span>{tx.method}</span>
-                    </div>
-                    {!tx.paymentId && (
-                      <button
-                        type="button"
-                        aria-label={`Delete transaction ${tx.description}`}
-                        onClick={() => setDeleteId(tx.id)}
-                        className="p-1.5 rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] text-[#64748B] dark:text-[#94A3B8] hover:text-rose-600 shrink-0"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                </div>
+                <button
+                  key={tab.value}
+                  type="button"
+                  onClick={() => setTypeFilter(tab.value)}
+                  className={`shrink-0 whitespace-nowrap px-3.5 py-[7px] text-[13px] rounded-full border transition-colors ${
+                    active
+                      ? 'bg-[var(--ink)] text-[var(--bg)] border-[var(--ink)] font-medium'
+                      : 'border-[var(--line)] text-[var(--mute)] hover:text-[var(--ink)]'
+                  }`}
+                >
+                  {tab.label}
+                  <em className="not-italic ml-1.5 opacity-65 font-inter-num">{count}</em>
+                </button>
               );
             })}
           </div>
 
-          <div className="hidden md:block overflow-x-auto">
-            <table className="w-full text-left border-collapse text-sm font-sans">
-              <thead>
-                <tr className="border-b border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F4F7FA] dark:bg-[#16202C] text-[12px] font-medium text-[#64748B] dark:text-[#94A3B8]">
-                  <th className="py-3 px-4">Date</th>
-                  <th className="py-3 px-4">Description</th>
-                  <th className="py-3 px-4">Reference</th>
-                  <th className="py-3 px-4">Method</th>
-                  <th className="py-3 px-4 text-right">Amount</th>
-                  <th className="py-3 px-4 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#E5EAF0] dark:divide-[#1F2A37]">
-                {filtered.map((tx) => {
-                  const isNegative = tx.type === 'Refund' || tx.amount < 0;
-                  const refText = [tx.invoiceNumber, tx.clientName].filter(Boolean).join(' · ') || '—';
-                  return (
-                    <tr
-                      key={tx.id}
-                      className="hover:bg-[#F8FAFC] dark:hover:bg-[#16202C]/60 transition-colors"
-                    >
-                      <td className="py-3.5 px-4 font-inter-num text-[13px] text-[#64748B] dark:text-[#94A3B8] whitespace-nowrap">
-                        {formatDisplayDate(tx.date)}
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <p className="text-[13px] font-medium text-[#111827] dark:text-[#F3F6FA]">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-end gap-2 w-full sm:w-auto">
+            <div className="relative col-span-2 sm:w-56">
+              <Search className="w-3.5 h-3.5 text-[var(--mute)] absolute left-3 top-2.5" />
+              <input
+                type="search"
+                aria-label="Search transactions"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search description or client..."
+                className="w-full pl-8 pr-3 py-2 text-xs rounded-[12px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] focus:outline-none focus:border-[var(--pri)]"
+              />
+            </div>
+            <div>
+              <span className="block sm:hidden text-[10px] text-[var(--mute)] mb-1">From</span>
+              <input
+                type="date"
+                aria-label="Transaction date from"
+                value={dateFrom}
+                onChange={(e) => setDateFrom(e.target.value)}
+                className={`${controlCls} w-full sm:w-auto font-inter-num font-normal`}
+              />
+            </div>
+            <div>
+              <span className="block sm:hidden text-[10px] text-[var(--mute)] mb-1">To</span>
+              <input
+                type="date"
+                aria-label="Transaction date to"
+                value={dateTo}
+                onChange={(e) => setDateTo(e.target.value)}
+                className={`${controlCls} w-full sm:w-auto font-inter-num font-normal`}
+              />
+            </div>
+            {(dateFrom || dateTo) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setDateFrom('');
+                  setDateTo('');
+                }}
+                className="col-span-2 sm:col-span-1 text-[11px] font-medium text-[var(--pri)] hover:underline py-1"
+              >
+                Clear dates
+              </button>
+            )}
+          </div>
+        </div>
+
+        {filtered.length === 0 ? (
+          <EmptyState
+            title="No transactions match"
+            description="Record manual income, refunds, or adjustments, or log invoice payments."
+            actionLabel="Add entry"
+            onAction={() => setModalOpen(true)}
+            icon={<ArrowLeftRight className="w-8 h-8" />}
+          />
+        ) : (
+          <>
+            {/* Mobile & Tablet Transactions Cards */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 lg:hidden">
+              {filtered.map((tx) => {
+                const isNegative = tx.type === 'Refund' || tx.amount < 0;
+                const refText = [tx.invoiceNumber, tx.clientName].filter(Boolean).join(' · ') || '—';
+                return (
+                  <div
+                    key={tx.id}
+                    className="p-3.5 rounded-[14px] border border-[var(--line)] bg-[var(--c2)]/35 space-y-2.5 flex flex-col justify-between min-w-0"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <StatusBadge status={tx.type} />
+                          <span className="text-[11px] font-inter-num text-[var(--mute)]">
+                            {formatDisplayDate(tx.date)}
+                          </span>
+                        </div>
+                        <p className="text-[13px] font-medium text-[var(--ink)]">
                           {tx.description}
                         </p>
-                        <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
-                          {tx.type}
-                        </p>
-                      </td>
-                      <td className="py-3.5 px-4 font-inter-num text-[13px] text-[#2B82C9] dark:text-[#60A5FA]">
-                        {refText}
-                      </td>
-                      <td className="py-3.5 px-4 text-[13px] text-[#64748B] dark:text-[#94A3B8] whitespace-nowrap">
-                        {tx.method}
-                      </td>
-                      <td
-                        className={`py-3.5 px-4 text-right font-inter-num text-[13px] font-semibold whitespace-nowrap ${
-                          isNegative
-                            ? 'text-[#C83A3A] dark:text-rose-400'
-                            : 'text-[#1D8A4E] dark:text-emerald-400'
+                      </div>
+                      <p
+                        className={`font-inter-num text-[13px] font-medium whitespace-nowrap shrink-0 ${
+                          isNegative ? 'text-[var(--bad)]' : 'text-[var(--ok)]'
                         }`}
                       >
                         {isNegative ? '-' : '+'}
                         {formatMoney(Math.abs(tx.amount), tx.currency)}
-                      </td>
-                      <td className="py-3.5 px-4 text-right">
-                        {!tx.paymentId && (
-                          <button
-                            type="button"
-                            aria-label={`Delete transaction ${tx.description}`}
-                            onClick={() => setDeleteId(tx.id)}
-                            className="p-1.5 rounded-lg text-[#64748B] dark:text-[#94A3B8] hover:text-rose-600 hover:bg-[#F4F7FA] dark:hover:bg-[#16202C]"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
+                      </p>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <div className="min-w-0 truncate text-[var(--mute)]">
+                        <span className="font-inter-num text-[var(--pri)]">{refText}</span>
+                        {' · '}
+                        <span>{tx.method}</span>
+                      </div>
+                      {!tx.paymentId && (
+                        <button
+                          type="button"
+                          aria-label={`Delete transaction ${tx.description}`}
+                          onClick={() => setDeleteId(tx.id)}
+                          className="min-w-[34px] min-h-[34px] grid place-items-center rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--mute)] hover:text-[var(--bad)] shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
 
+            {/* Desktop Ledger Table */}
+            <div className="hidden lg:block overflow-x-auto">
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="text-[12px] font-medium text-[var(--mute)]">
+                    <th className="px-3 pb-3 font-medium">Date</th>
+                    <th className="px-3 pb-3 font-medium">Type</th>
+                    <th className="px-3 pb-3 font-medium">Description &amp; Reference</th>
+                    <th className="px-3 pb-3 font-medium">Method</th>
+                    <th className="px-3 pb-3 font-medium text-right">Amount</th>
+                    <th className="px-3 pb-3 font-medium text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filtered.map((tx) => {
+                    const isNegative = tx.type === 'Refund' || tx.amount < 0;
+                    const refText = [tx.invoiceNumber, tx.clientName].filter(Boolean).join(' · ');
+                    return (
+                      <tr
+                        key={tx.id}
+                        className="border-t border-[var(--line)] hover:bg-[color-mix(in_srgb,var(--c2)_75%,transparent)] transition-colors"
+                      >
+                        <td className="px-3 py-3.5 font-inter-num text-[13px] text-[var(--mute)] whitespace-nowrap">
+                          {formatDisplayDate(tx.date)}
+                        </td>
+                        <td className="px-3 py-3.5 whitespace-nowrap">
+                          <StatusBadge status={tx.type} />
+                        </td>
+                        <td className="px-3 py-3.5">
+                          <p className="text-[13px] font-medium text-[var(--ink)]">
+                            {tx.description}
+                          </p>
+                          {refText && (
+                            <p className="text-[11px] font-inter-num text-[var(--pri)] mt-0.5">
+                              {refText}
+                            </p>
+                          )}
+                        </td>
+                        <td className="px-3 py-3.5 text-[13px] text-[var(--mute)] whitespace-nowrap">
+                          {tx.method}
+                        </td>
+                        <td
+                          className={`px-3 py-3.5 text-right font-inter-num text-[13px] font-medium whitespace-nowrap ${
+                            isNegative ? 'text-[var(--bad)]' : 'text-[var(--ok)]'
+                          }`}
+                        >
+                          {isNegative ? '-' : '+'}
+                          {formatMoney(Math.abs(tx.amount), tx.currency)}
+                        </td>
+                        <td className="px-3 py-3.5 text-right whitespace-nowrap">
+                          {!tx.paymentId && (
+                            <button
+                              type="button"
+                              aria-label={`Delete transaction ${tx.description}`}
+                              onClick={() => setDeleteId(tx.id)}
+                              className="p-1.5 rounded-full text-[var(--mute)] hover:text-[var(--bad)] hover:bg-[var(--c2)] transition-colors"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* Add Ledger Transaction Modal */}
       {modalOpen && (
         <ModalPortal>
           <div
-            className="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center bg-black/45 backdrop-blur-xs p-3 sm:p-4 font-sans"
+            className="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center bg-black/55 backdrop-blur-xs p-3 sm:p-4 font-sans"
             role="dialog"
             aria-modal="true"
             aria-labelledby="tx-modal-title"
           >
             <form
               onSubmit={handleAdd}
-              className="my-auto w-full max-w-md bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-5 sm:p-6 shadow-xl space-y-4 text-[#111827] dark:text-[#F3F6FA]"
+              className="my-auto w-full max-w-md bg-[var(--card)] border border-[var(--line)] rounded-[20px] p-5 sm:p-6 shadow-[var(--sh)] space-y-4 text-[var(--ink)]"
             >
-            <h2 id="tx-modal-title" className="text-base font-semibold">
-              Add Ledger Transaction
-            </h2>
-            <div>
-              <label htmlFor="tx-desc" className={labelCls}>
-                Description *
-              </label>
-              <input
-                id="tx-desc"
-                required
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                className={inputCls}
-              />
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <h2 id="tx-modal-title" className="font-display text-lg font-normal">
+                Add ledger entry
+              </h2>
               <div>
-                <label htmlFor="tx-type" className={labelCls}>
-                  Type
-                </label>
-                <select
-                  id="tx-type"
-                  value={type}
-                  onChange={(e) => setType(e.target.value as TransactionType)}
-                  className={inputCls}
-                >
-                  {TX_TYPES.map((t) => (
-                    <option key={t} value={t}>
-                      {t}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label htmlFor="tx-date" className={labelCls}>
-                  Date
+                <label htmlFor="tx-desc" className={labelCls}>
+                  Description *
                 </label>
                 <input
-                  id="tx-date"
-                  type="date"
+                  id="tx-desc"
                   required
-                  value={date}
-                  onChange={(e) => setDate(e.target.value)}
-                  className={`${inputCls} font-inter-num`}
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  className={inputCls}
                 />
               </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="tx-type" className={labelCls}>
+                    Type
+                  </label>
+                  <select
+                    id="tx-type"
+                    value={type}
+                    onChange={(e) => setType(e.target.value as TransactionType)}
+                    className={inputCls}
+                  >
+                    {TX_TYPES.map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="tx-date" className={labelCls}>
+                    Date
+                  </label>
+                  <input
+                    id="tx-date"
+                    type="date"
+                    required
+                    value={date}
+                    onChange={(e) => setDate(e.target.value)}
+                    className={`${inputCls} font-inter-num`}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="tx-amt" className={labelCls}>
+                    Amount *
+                  </label>
+                  <input
+                    id="tx-amt"
+                    type="number"
+                    required
+                    min="0.01"
+                    step="0.01"
+                    value={amount}
+                    onChange={(e) => setAmount(e.target.value)}
+                    className={`${inputCls} font-inter-num font-semibold`}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="tx-cur" className={labelCls}>
+                    Currency
+                  </label>
+                  <select
+                    id="tx-cur"
+                    value={currency}
+                    onChange={(e) => setCurrency(e.target.value as CurrencyCode)}
+                    className={inputCls}
+                  >
+                    {CURRENCY_LIST.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.code}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="tx-method" className={labelCls}>
+                    Method
+                  </label>
+                  <select
+                    id="tx-method"
+                    value={method}
+                    onChange={(e) => setMethod(e.target.value as PaymentMethod)}
+                    className={inputCls}
+                  >
+                    {PAYMENT_METHODS.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="tx-client" className={labelCls}>
+                    Client (Optional)
+                  </label>
+                  <select
+                    id="tx-client"
+                    value={clientId}
+                    onChange={(e) => setClientId(e.target.value)}
+                    className={inputCls}
+                  >
+                    <option value="">None</option>
+                    {clients.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.company || c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
               <div>
-                <label htmlFor="tx-amt" className={labelCls}>
-                  Amount *
+                <label htmlFor="tx-notes" className={labelCls}>
+                  Notes
                 </label>
-                <input
-                  id="tx-amt"
-                  type="number"
-                  required
-                  min="0.01"
-                  step="0.01"
-                  value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
-                  className={`${inputCls} font-inter-num font-semibold`}
+                <textarea
+                  id="tx-notes"
+                  rows={2}
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  className={inputCls}
                 />
               </div>
-              <div>
-                <label htmlFor="tx-cur" className={labelCls}>
-                  Currency
-                </label>
-                <select
-                  id="tx-cur"
-                  value={currency}
-                  onChange={(e) => setCurrency(e.target.value as CurrencyCode)}
-                  className={inputCls}
+              <div className="flex justify-end gap-2.5 pt-2">
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => setModalOpen(false)}
+                  className="min-h-[42px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)]"
                 >
-                  {CURRENCY_LIST.map((c) => (
-                    <option key={c.code} value={c.code}>
-                      {c.code}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label htmlFor="tx-method" className={labelCls}>
-                  Method
-                </label>
-                <select
-                  id="tx-method"
-                  value={method}
-                  onChange={(e) => setMethod(e.target.value as PaymentMethod)}
-                  className={inputCls}
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="min-h-[42px] sm:min-h-0 px-5 py-2 text-xs font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center gap-1.5 disabled:opacity-60"
                 >
-                  {PAYMENT_METHODS.map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                </select>
+                  {saving && <InlineSpinner />}
+                  {saving ? 'Saving...' : 'Save Entry'}
+                </button>
               </div>
-              <div>
-                <label htmlFor="tx-client" className={labelCls}>
-                  Client (Optional)
-                </label>
-                <select
-                  id="tx-client"
-                  value={clientId}
-                  onChange={(e) => setClientId(e.target.value)}
-                  className={inputCls}
-                >
-                  <option value="">None</option>
-                  {clients.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.company || c.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-            <div>
-              <label htmlFor="tx-notes" className={labelCls}>
-                Notes
-              </label>
-              <textarea
-                id="tx-notes"
-                rows={2}
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                className={inputCls}
-              />
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => setModalOpen(false)}
-                className="min-h-[40px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C]"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={saving}
-                className="min-h-[40px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center gap-1.5 disabled:opacity-60"
-              >
-                {saving && <InlineSpinner />}
-                {saving ? 'Saving...' : 'Save Entry'}
-              </button>
-            </div>
             </form>
           </div>
         </ModalPortal>
@@ -530,4 +560,3 @@ export const TransactionsView: React.FC = () => {
     </div>
   );
 };
-

@@ -34,6 +34,7 @@ import {
   getContrastTextHex,
   mixWithWhite,
   normalizeHexColor,
+  normalizeTemplateId,
   resolveInvoiceTheme,
 } from '../../lib/invoiceColors';
 import { generateInvoicePdf } from '../../lib/pdfGenerator';
@@ -107,7 +108,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
     () => editingInvoice?.invoiceNumber || getDefaultNumber(documentType)
   );
   const [templateId, setTemplateId] = useState<InvoiceTemplateId>(
-    editingInvoice?.templateId || settings.defaultTemplate
+    normalizeTemplateId(editingInvoice?.templateId || settings.defaultTemplate)
   );
   const [colorTheme, setColorTheme] = useState<InvoiceColorTheme>(() => {
     if (editingInvoice) {
@@ -450,7 +451,8 @@ export const InvoiceEditorModal: React.FC<Props> = ({
 
   if (!open) return null;
 
-  const templateDefaultTheme = TEMPLATE_DEFAULT_THEMES[templateId];
+  const safeTemplateId = normalizeTemplateId(templateId);
+  const templateDefaultTheme = TEMPLATE_DEFAULT_THEMES[safeTemplateId];
   const isDefaultThemeActive =
     colorTheme.primary === templateDefaultTheme.primary &&
     colorTheme.tableHeader === templateDefaultTheme.tableHeader &&
@@ -458,9 +460,10 @@ export const InvoiceEditorModal: React.FC<Props> = ({
     colorTheme.lightBg === templateDefaultTheme.lightBg;
 
   const handleTemplateSwitch = (nextTemplate: InvoiceTemplateId) => {
-    setTemplateId(nextTemplate);
+    const safeNext = normalizeTemplateId(nextTemplate);
+    setTemplateId(safeNext);
     if (!hasCustomThemeOverride) {
-      setColorTheme(TEMPLATE_DEFAULT_THEMES[nextTemplate]);
+      setColorTheme(TEMPLATE_DEFAULT_THEMES[safeNext]);
     }
   };
 
@@ -520,7 +523,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
   };
 
   const handleResetTheme = () => {
-    setColorTheme(TEMPLATE_DEFAULT_THEMES[templateId]);
+    setColorTheme(TEMPLATE_DEFAULT_THEMES[normalizeTemplateId(templateId)]);
     setHasCustomThemeOverride(false);
   };
 
@@ -685,7 +688,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
             type="button"
             aria-label="Close document editor"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] transition-colors shrink-0"
+            className="w-10 h-10 sm:w-8 sm:h-8 grid place-items-center rounded-lg text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] transition-colors shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
@@ -739,7 +742,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
             type="button"
             disabled={pdfBusy}
             onClick={() => void handleDownloadPdf()}
-            className="min-h-[36px] sm:min-h-0 px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#16202C] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#1F2A37] inline-flex items-center justify-center gap-1.5 disabled:opacity-60 transition-colors"
+            className="min-h-[38px] sm:min-h-0 px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#16202C] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#1F2A37] inline-flex items-center justify-center gap-1.5 disabled:opacity-60 transition-colors"
           >
             {pdfBusy ? (
               <InlineSpinner className="w-3.5 h-3.5 text-[#2B82C9] dark:text-[#60A5FA]" />
@@ -751,7 +754,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
           <button
             type="button"
             onClick={() => window.print()}
-            className="min-h-[36px] sm:min-h-0 px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#16202C] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#1F2A37] inline-flex items-center justify-center gap-1.5 transition-colors"
+            className="min-h-[38px] sm:min-h-0 px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#16202C] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#1F2A37] inline-flex items-center justify-center gap-1.5 transition-colors"
           >
             <Printer className="w-3.5 h-3.5 text-[#64748B] dark:text-[#94A3B8]" /> Print
           </button>
@@ -759,7 +762,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
             type="button"
             disabled={saving}
             onClick={() => void handlePersist('Draft')}
-            className="flex-1 sm:flex-initial min-h-[36px] sm:min-h-0 px-3 sm:px-3.5 py-1.5 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#16202C] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#1F2A37] disabled:opacity-60 transition-colors whitespace-nowrap"
+            className="flex-1 sm:flex-initial min-h-[38px] sm:min-h-0 px-3 sm:px-3.5 py-1.5 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#16202C] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#1F2A37] disabled:opacity-60 transition-colors whitespace-nowrap"
           >
             Save draft
           </button>
@@ -767,7 +770,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
             type="button"
             disabled={saving}
             onClick={() => void handlePersist(status === 'Draft' ? 'Sent' : status)}
-            className="flex-1 sm:flex-initial min-h-[36px] sm:min-h-0 px-3.5 sm:px-4 py-1.5 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center justify-center gap-1.5 disabled:opacity-60 transition-colors whitespace-nowrap"
+            className="flex-1 sm:flex-initial min-h-[38px] sm:min-h-0 px-3.5 sm:px-4 py-1.5 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center justify-center gap-1.5 disabled:opacity-60 transition-colors whitespace-nowrap"
           >
             {saving ? <InlineSpinner className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5" />}
             {saving ? 'Saving...' : editingInvoice ? 'Save changes' : isQuote ? 'Send quote' : 'Send'}
@@ -787,7 +790,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
             role="tab"
             aria-selected={mobileTab === 'edit'}
             onClick={() => setMobileTab('edit')}
-            className={`py-1.5 px-2 text-xs font-medium rounded-lg transition-colors ${
+            className={`min-h-[40px] py-1.5 px-2 text-xs font-medium rounded-lg transition-colors ${
               mobileTab === 'edit'
                 ? 'bg-white dark:bg-[#16202C] text-[#111827] dark:text-[#F3F6FA] shadow-2xs'
                 : 'text-[#64748B] dark:text-[#94A3B8]'
@@ -800,7 +803,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
             role="tab"
             aria-selected={mobileTab === 'preview'}
             onClick={() => setMobileTab('preview')}
-            className={`py-1.5 px-2 text-xs font-medium rounded-lg transition-colors font-inter-num truncate ${
+            className={`min-h-[40px] py-1.5 px-2 text-xs font-medium rounded-lg transition-colors font-inter-num truncate ${
               mobileTab === 'preview'
                 ? 'bg-white dark:bg-[#16202C] text-[#111827] dark:text-[#F3F6FA] shadow-2xs'
                 : 'text-[#64748B] dark:text-[#94A3B8]'
@@ -1066,7 +1069,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
 
                     <div
                       className={`grid grid-cols-2 ${
-                        taxEnabled ? 'sm:grid-cols-5' : 'sm:grid-cols-4'
+                        taxEnabled ? 'min-[480px]:grid-cols-5' : 'min-[480px]:grid-cols-4'
                       } gap-2`}
                     >
                       <div>
@@ -1369,7 +1372,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
               <label className="block text-[11px] font-semibold tracking-wider text-[#64748B] dark:text-[#94A3B8] mb-2">
                 TEMPLATE
               </label>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 {TEMPLATE_CATALOG.map((t) => (
                   <button
                     key={t.id}
@@ -1503,7 +1506,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
               {/* Custom 5-Token Theme Studio */}
               {showThemeStudio && (
                 <div className="p-3.5 rounded-xl bg-[#F8FAFC] dark:bg-[#0D141D] border border-[#E5EAF0] dark:border-[#1F2A37] space-y-3">
-                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2.5">
                     <label className="block space-y-1 cursor-pointer">
                       <span className="block text-[10px] font-medium text-[#64748B] dark:text-[#94A3B8]">
                         Main Color
@@ -1830,11 +1833,11 @@ export const InvoiceEditorModal: React.FC<Props> = ({
 
         {/* Right Live A4 White-Paper Preview */}
         <div
-          className={`xl:col-span-6 h-full min-h-0 overflow-y-auto p-3 sm:p-6 bg-[#F1F5F9] dark:bg-[#0A0F16] ${
+          className={`xl:col-span-6 h-full min-h-0 overflow-y-auto p-2.5 sm:p-6 bg-[#F1F5F9] dark:bg-[#0A0F16] ${
             mobileTab === 'preview' ? 'block' : 'hidden xl:block'
           }`}
         >
-          <div className="max-w-[780px] mx-auto">
+          <div className="max-w-[780px] mx-auto overflow-x-auto">
             <InvoiceTemplateRenderer
               invoice={previewInvoice}
               itemsOverride={previewInvoice.items}

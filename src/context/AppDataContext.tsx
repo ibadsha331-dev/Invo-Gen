@@ -12,7 +12,7 @@ import {
   roundCurrency,
 } from '../lib/finance';
 import { generateId } from '../lib/ids';
-import { cleanColorThemeForStorage } from '../lib/invoiceColors';
+import { cleanColorThemeForStorage, normalizeTemplateId } from '../lib/invoiceColors';
 import { clearSandboxState, loadSandboxState, saveSandboxState } from '../lib/sandboxDb';
 import { createSeedWorkspace, type WorkspaceDataset } from '../lib/seedData';
 import { uploadBase64AssetIfNeeded } from '../lib/storage';
@@ -205,6 +205,11 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     } else {
       html.classList.add('dark');
     }
+    try {
+      window.localStorage.setItem('ig-theme', dataset.settings.theme === 'light' ? 'light' : 'dark');
+    } catch {
+      // Ignore storage restriction
+    }
   }, [dataset.settings.theme]);
 
   // Boot Supabase connectivity check
@@ -231,6 +236,15 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const enterSandboxMode = useCallback(async () => {
     setLoadingData(true);
+    let preferredTheme: 'light' | 'dark' = 'dark';
+    try {
+      const storedTheme = window.localStorage.getItem('ig-theme');
+      if (storedTheme === 'light' || storedTheme === 'dark') {
+        preferredTheme = storedTheme;
+      }
+    } catch {
+      preferredTheme = 'dark';
+    }
     const stored = await loadSandboxState<WorkspaceDataset>();
     if (
       stored &&
@@ -240,12 +254,17 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     ) {
       setDataset({
         ...stored,
+        invoices: (stored.invoices || []).map((inv) => ({
+          ...inv,
+          templateId: normalizeTemplateId(inv.templateId),
+        })),
         settings: {
           ...DEFAULT_SEED.settings,
           ...stored.settings,
+          defaultTemplate: normalizeTemplateId(stored.settings.defaultTemplate),
           quotePrefix: stored.settings.quotePrefix || 'QT',
           nextQuoteNumber: stored.settings.nextQuoteNumber ?? 1001,
-          theme: stored.settings.theme === 'dark' ? 'dark' : 'light',
+          theme: stored.settings.theme === 'light' ? 'light' : 'dark',
           defaultTaxEnabled: stored.settings.defaultTaxEnabled ?? false,
           defaultTaxLabel: stored.settings.defaultTaxLabel || 'GST',
           upiQrMode: stored.settings.upiQrMode || 'dynamic',
@@ -255,6 +274,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
     } else {
       const seed = createSeedWorkspace('sandbox_user');
+      seed.settings.theme = preferredTheme;
       setDataset(seed);
       await saveSandboxState(seed);
     }

@@ -23,17 +23,19 @@ const RootRouter: React.FC = () => {
 
   if (!authReady) {
     return (
-      <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0A0F16] text-[#111827] dark:text-[#F3F6FA] flex items-center justify-center">
-        <div className="text-center space-y-2">
-          <div className="inline-flex items-center justify-center gap-2 text-base font-semibold tracking-tight">
-            <span
-              role="img"
-              aria-label="INVO GEN logo"
-              className="brand-logo-mark w-5 h-5"
-            />
+      <div className="min-h-screen bg-[#f3f6fa] dark:bg-[#05070b] text-[#101828] dark:text-[#f2f5fa] flex items-center justify-center">
+        <div className="text-center space-y-2.5">
+          <div className="inline-flex items-center justify-center gap-2.5 font-display text-base font-medium tracking-[0.06em]">
+            <span className="w-[30px] h-[30px] rounded-[9px] bg-[#1e78b4] dark:bg-[#5ea6ff] grid place-items-center text-white dark:text-[#04101f]">
+              <span
+                role="img"
+                aria-label="INVO GEN logo"
+                className="brand-logo-mark w-4 h-4 !bg-current"
+              />
+            </span>
             <span>INVO GEN</span>
           </div>
-          <p className="text-xs text-[#64748B] dark:text-[#94A3B8]">Loading workspace...</p>
+          <p className="text-xs text-[#667085] dark:text-[#7d889b]">Loading workspace...</p>
         </div>
       </div>
     );
