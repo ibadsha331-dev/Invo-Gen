@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { resolveAssetToDataUrl, resolveStorageAssetUrl } from './storage';
+import { isSafeRenderableAssetUrl, resolveAssetToDataUrl } from './storage';
 import type { CurrencyCode, Invoice, UpiSnapshot } from '../types/models';
 
 const UPI_VPA_REGEX = /^[a-zA-Z0-9.\-_]{2,256}@[a-zA-Z]{2,64}$/;
@@ -159,13 +159,7 @@ export function useUpiQrDataUrl(resolved: ResolvedInvoiceUpi): string | null {
     }
     if (resolved.qrMode === 'static' && resolved.staticQrDataUrl) {
       const staticVal = resolved.staticQrDataUrl;
-      if (staticVal.startsWith('sb-storage://')) {
-        void resolveStorageAssetUrl(staticVal).then((signed) => {
-          if (!cancelled) setDataUrl(signed || null);
-        });
-      } else {
-        setDataUrl(staticVal);
-      }
+      setDataUrl(isSafeRenderableAssetUrl(staticVal) ? staticVal : null);
       return () => {
         cancelled = true;
       };

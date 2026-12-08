@@ -95,8 +95,8 @@ export const DashboardSkeleton: React.FC = () => (
     {/* Header skeleton */}
     <div className="flex flex-wrap items-end justify-between gap-4 mb-2">
       <div className="space-y-2">
-        <div className="h-9 w-40 rounded-lg bg-[var(--c2)]" />
-        <div className="h-3.5 w-48 rounded bg-[var(--c2)]" />
+        <div className="h-9 w-40 rounded-[12px] bg-[var(--c2)]" />
+        <div className="h-3.5 w-48 rounded-[10px] bg-[var(--c2)]" />
       </div>
       <div className="h-10 w-36 rounded-full bg-[var(--c2)]" />
     </div>
@@ -125,3 +125,73 @@ export const DashboardSkeleton: React.FC = () => (
     </div>
   </div>
 );
+
+export const AnimatedNumber: React.FC<{
+  value: number;
+  format?: (val: number) => string;
+  durationMs?: number;
+  className?: string;
+}> = ({ value, format, durationMs = 720, className = '' }) => {
+  const safeTarget = Number.isFinite(value) ? value : 0;
+  const prefersReduced =
+    typeof window !== 'undefined' &&
+    Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+
+  const [displayValue, setDisplayValue] = useState<number>(() =>
+    prefersReduced ? safeTarget : 0
+  );
+  const currentRef = useRef<number>(prefersReduced ? safeTarget : 0);
+  const targetRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (prefersReduced) {
+      currentRef.current = safeTarget;
+      targetRef.current = safeTarget;
+      setDisplayValue(safeTarget);
+      return;
+    }
+
+    if (targetRef.current === safeTarget) {
+      return;
+    }
+
+    const from = targetRef.current === null ? 0 : currentRef.current;
+    targetRef.current = safeTarget;
+
+    if (from === safeTarget) {
+      currentRef.current = safeTarget;
+      setDisplayValue(safeTarget);
+      return;
+    }
+
+    let rafId = 0;
+    const startTime = performance.now();
+
+    const step = (now: number) => {
+      const elapsed = now - startTime;
+      const progress = Math.min(1, elapsed / durationMs);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      const next = from + (safeTarget - from) * eased;
+      currentRef.current = next;
+      setDisplayValue(next);
+      if (progress < 1) {
+        rafId = window.requestAnimationFrame(step);
+      } else {
+        currentRef.current = safeTarget;
+        setDisplayValue(safeTarget);
+      }
+    };
+
+    rafId = window.requestAnimationFrame(step);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [safeTarget, durationMs, prefersReduced]);
+
+  const text = format
+    ? format(displayValue)
+    : Math.round(displayValue).toLocaleString('en-US');
+
+  return <span className={`font-inter-num tabular-nums ${className}`}>{text}</span>;
+};
+

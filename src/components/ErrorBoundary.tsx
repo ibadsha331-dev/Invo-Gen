@@ -18,14 +18,28 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0A0F16] text-[#111827] dark:text-[#F3F6FA] flex items-center justify-center p-6">
-          <div className="max-w-lg w-full bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-6 space-y-4">
-            <h1 className="text-xl font-semibold text-[#111827] dark:text-[#F3F6FA]">Something went wrong</h1>
-            <p className="text-sm text-[#64748B] dark:text-[#94A3B8] break-words">{this.state.errorMessage}</p>
+        <div className="min-h-screen bg-[var(--bg)] text-[var(--ink)] flex items-center justify-center p-6">
+          <div className="max-w-lg w-full ig-card p-6 sm:p-7 shadow-[var(--sh)] space-y-4">
+            <div className="inline-flex items-center gap-2.5 font-display text-sm font-semibold tracking-[0.05em] text-[var(--ink)]">
+              <span className="w-[28px] h-[28px] rounded-[8px] bg-[var(--pri)] grid place-items-center text-[var(--on)]">
+                <span
+                  role="img"
+                  aria-label="INVO GEN logo"
+                  className="brand-logo-mark w-3.5 h-3.5 !bg-current"
+                />
+              </span>
+              <span>INVO GEN</span>
+            </div>
+            <div className="space-y-1.5">
+              <h1 className="font-display text-xl font-semibold tracking-[-0.015em] text-[var(--ink)]">
+                Something went wrong
+              </h1>
+              <p className="text-sm text-[var(--mute)] break-words">{this.state.errorMessage}</p>
+            </div>
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="px-4 py-2 text-sm font-medium bg-[#2B82C9] hover:bg-[#1E6BA8] text-white rounded-lg transition-colors"
+              className="px-5 py-2.5 text-xs font-medium bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] rounded-full transition-all duration-200 hover:-translate-y-0.5"
             >
               Reload Application
             </button>

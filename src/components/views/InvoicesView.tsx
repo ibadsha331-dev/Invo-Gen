@@ -9,11 +9,13 @@ import {
   Edit3,
   Eye,
   FileText,
+  LayoutTemplate,
   Palette,
   Plus,
   Printer,
   Receipt,
   RotateCcw,
+  ScanLine,
   Search,
   Send,
   SlidersHorizontal,
@@ -33,8 +35,10 @@ import {
   resolveInvoiceTheme,
 } from '../../lib/invoiceColors';
 import { generateInvoicePdf } from '../../lib/pdfGenerator';
+import { DocumentScannerModal, type OcrReviewedDraft } from '../invoices/DocumentScannerModal';
 import { InvoiceTemplateRenderer, TEMPLATE_CATALOG } from '../invoices/InvoiceTemplateRenderer';
 import { PaymentReceiptModal } from '../invoices/PaymentReceiptModal';
+import { TemplateGalleryCards } from '../invoices/TemplateGalleryCards';
 import { CsvImportModal } from '../modals/CsvImportModal';
 import { InlineSpinner, SubtleProgressBar } from '../ui/MotionPrimitives';
 import { ConfirmDialog, EmptyState, ModalPortal, StatusBadge } from '../ui/SharedUi';
@@ -112,6 +116,9 @@ export const InvoicesView: React.FC<{
     Boolean(initialOpenNew || prefillClientId)
   );
   const [editingInvoice, setEditingInvoice] = useState<Invoice | null>(null);
+  const [scannedDraft, setScannedDraft] = useState<OcrReviewedDraft | null>(null);
+  const [scanDraftKey, setScanDraftKey] = useState(0);
+  const [scannerOpen, setScannerOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [viewingInvoiceId, setViewingInvoiceId] = useState<string | null>(
     initialInvoiceId || null
@@ -305,6 +312,7 @@ export const InvoicesView: React.FC<{
 
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [viewerColorsOpen, setViewerColorsOpen] = useState(false);
+  const [viewerTemplatesOpen, setViewerTemplatesOpen] = useState(false);
 
   const statusCounts = useMemo(() => {
     const counts: Record<string, number> = { ALL: docsOfActiveType.length };
@@ -361,7 +369,7 @@ export const InvoicesView: React.FC<{
       {/* Page Header (.ph) */}
       <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
         <div>
-          <h1 className="font-display font-light text-[30px] sm:text-[36px] leading-[1.1] tracking-[-0.03em] text-[var(--ink)]">
+          <h1 className="font-display font-bold text-[30px] sm:text-[36px] leading-[1.1] tracking-[-0.025em] text-[var(--ink)]">
             {docFilter === 'quote' ? 'Quotes' : 'Invoices'}
           </h1>
           <p className="text-[var(--mute)] mt-1.5 text-sm font-inter-num">
@@ -374,6 +382,13 @@ export const InvoicesView: React.FC<{
         <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 sm:gap-2.5 w-full sm:w-auto">
           <button
             type="button"
+            onClick={() => setScannerOpen(true)}
+            className="min-h-[42px] sm:min-h-0 justify-center px-3.5 sm:px-4 py-2.5 text-[13px] font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-1.5 transition-all hover:-translate-y-0.5 whitespace-nowrap"
+          >
+            <ScanLine className="w-3.5 h-3.5 text-[var(--pri)]" /> Scan document
+          </button>
+          <button
+            type="button"
             onClick={() => setImportOpen(true)}
             className="min-h-[42px] sm:min-h-0 justify-center px-3.5 sm:px-4 py-2.5 text-[13px] font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-1.5 transition-all hover:-translate-y-0.5 whitespace-nowrap"
           >
@@ -383,6 +398,7 @@ export const InvoicesView: React.FC<{
             type="button"
             onClick={() => {
               setEditingInvoice(null);
+              setScannedDraft(null);
               setEditorDocType('quote');
               setEditorOpen(true);
             }}
@@ -394,6 +410,7 @@ export const InvoicesView: React.FC<{
             type="button"
             onClick={() => {
               setEditingInvoice(null);
+              setScannedDraft(null);
               setEditorDocType('invoice');
               setEditorOpen(true);
             }}
@@ -714,14 +731,14 @@ export const InvoicesView: React.FC<{
                           <button
                             type="button"
                             onClick={() => void updateInvoiceStatus(inv.id, 'Accepted')}
-                            className="min-h-[34px] sm:min-h-[32px] px-2.5 py-1.5 text-[11px] font-medium rounded-full bg-[#12a36a]/15 text-[var(--ok)] inline-flex items-center gap-1"
+                            className="min-h-[34px] sm:min-h-[32px] px-2.5 py-1.5 text-[11px] font-medium rounded-full bg-[color-mix(in_srgb,var(--ok)_15%,transparent)] text-[var(--ok)] inline-flex items-center gap-1"
                           >
                             <CheckCircle2 className="w-3.5 h-3.5" /> Accept
                           </button>
                           <button
                             type="button"
                             onClick={() => void updateInvoiceStatus(inv.id, 'Declined')}
-                            className="min-h-[34px] sm:min-h-[32px] px-2.5 py-1.5 text-[11px] font-medium rounded-full bg-[#e5484d]/15 text-[var(--bad)] inline-flex items-center gap-1"
+                            className="min-h-[34px] sm:min-h-[32px] px-2.5 py-1.5 text-[11px] font-medium rounded-full bg-[color-mix(in_srgb,var(--bad)_15%,transparent)] text-[var(--bad)] inline-flex items-center gap-1"
                           >
                             <XCircle className="w-3.5 h-3.5" /> Decline
                           </button>
@@ -744,7 +761,7 @@ export const InvoicesView: React.FC<{
                           <button
                             type="button"
                             onClick={() => openPaymentModal(inv)}
-                            className="min-h-[34px] sm:min-h-[32px] px-2.5 py-1.5 text-[11px] font-medium rounded-full bg-[#12a36a]/15 text-[var(--ok)] inline-flex items-center gap-1"
+                            className="min-h-[34px] sm:min-h-[32px] px-2.5 py-1.5 text-[11px] font-medium rounded-full bg-[color-mix(in_srgb,var(--ok)_15%,transparent)] text-[var(--ok)] inline-flex items-center gap-1"
                           >
                             <CreditCard className="w-3.5 h-3.5" /> Pay
                           </button>
@@ -753,7 +770,7 @@ export const InvoicesView: React.FC<{
                         <button
                           type="button"
                           onClick={() => setReceiptPayment(latestPay)}
-                          className="min-h-[34px] sm:min-h-[32px] px-2.5 py-1.5 text-[11px] font-medium rounded-full bg-[#12a36a]/15 text-[var(--ok)] inline-flex items-center gap-1"
+                          className="min-h-[34px] sm:min-h-[32px] px-2.5 py-1.5 text-[11px] font-medium rounded-full bg-[color-mix(in_srgb,var(--ok)_15%,transparent)] text-[var(--ok)] inline-flex items-center gap-1"
                         >
                           <Receipt className="w-3.5 h-3.5" /> Receipt
                         </button>
@@ -858,7 +875,7 @@ export const InvoicesView: React.FC<{
                               title="Preview & Templates"
                               aria-label={`View ${inv.invoiceNumber}`}
                               onClick={() => setViewingInvoiceId(inv.id)}
-                              className="p-1.5 rounded-lg text-[var(--mute)] hover:text-[var(--pri)] hover:bg-[var(--c2)]"
+                              className="p-1.5 rounded-full text-[var(--mute)] hover:text-[var(--pri)] hover:bg-[var(--c2)] transition-colors"
                             >
                               <Eye className="w-3.5 h-3.5" />
                             </button>
@@ -868,7 +885,7 @@ export const InvoicesView: React.FC<{
                               disabled={pdfBusyId === inv.id}
                               aria-label={`Download PDF for ${inv.invoiceNumber}`}
                               onClick={() => void handleDownloadPdf(inv)}
-                              className="p-1.5 rounded-lg text-[var(--mute)] hover:text-[var(--pri)] hover:bg-[var(--c2)] disabled:opacity-40"
+                              className="p-1.5 rounded-full text-[var(--mute)] hover:text-[var(--pri)] hover:bg-[var(--c2)] disabled:opacity-40 transition-colors"
                             >
                               {pdfBusyId === inv.id ? <InlineSpinner className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5" />}
                             </button>
@@ -882,7 +899,7 @@ export const InvoicesView: React.FC<{
                                   setEditorDocType(rowIsQuote ? 'quote' : 'invoice');
                                   setEditorOpen(true);
                                 }}
-                                className="p-1.5 rounded-lg text-[var(--mute)] hover:text-[var(--ink)] hover:bg-[var(--c2)]"
+                                className="p-1.5 rounded-full text-[var(--mute)] hover:text-[var(--ink)] hover:bg-[var(--c2)] transition-colors"
                               >
                                 <Edit3 className="w-3.5 h-3.5" />
                               </button>
@@ -892,7 +909,7 @@ export const InvoicesView: React.FC<{
                               title={rowIsQuote ? 'Duplicate Quote' : 'Duplicate Invoice'}
                               aria-label={`Duplicate ${inv.invoiceNumber}`}
                               onClick={() => void duplicateInvoice(inv.id)}
-                              className="p-1.5 rounded-lg text-[var(--mute)] hover:text-[var(--ink)] hover:bg-[var(--c2)]"
+                              className="p-1.5 rounded-full text-[var(--mute)] hover:text-[var(--ink)] hover:bg-[var(--c2)] transition-colors"
                             >
                               <Copy className="w-3.5 h-3.5" />
                             </button>
@@ -902,7 +919,7 @@ export const InvoicesView: React.FC<{
                                 title="Mark as Sent"
                                 aria-label={`Mark ${inv.invoiceNumber} as sent`}
                                 onClick={() => void updateInvoiceStatus(inv.id, 'Sent')}
-                                className="p-1.5 rounded-lg text-[var(--pri)] hover:bg-[var(--c2)]"
+                                className="p-1.5 rounded-full text-[var(--pri)] hover:bg-[var(--c2)] transition-colors"
                               >
                                 <Send className="w-3.5 h-3.5" />
                               </button>
@@ -914,7 +931,7 @@ export const InvoicesView: React.FC<{
                                   title="Mark Accepted"
                                   aria-label={`Mark ${inv.invoiceNumber} as accepted`}
                                   onClick={() => void updateInvoiceStatus(inv.id, 'Accepted')}
-                                  className="p-1.5 rounded-lg text-[var(--ok)] hover:bg-[var(--c2)]"
+                                  className="p-1.5 rounded-full text-[var(--ok)] hover:bg-[var(--c2)] transition-colors"
                                 >
                                   <CheckCircle2 className="w-3.5 h-3.5" />
                                 </button>
@@ -923,7 +940,7 @@ export const InvoicesView: React.FC<{
                                   title="Mark Declined"
                                   aria-label={`Mark ${inv.invoiceNumber} as declined`}
                                   onClick={() => void updateInvoiceStatus(inv.id, 'Declined')}
-                                  className="p-1.5 rounded-lg text-[var(--bad)] hover:bg-[var(--c2)]"
+                                  className="p-1.5 rounded-full text-[var(--bad)] hover:bg-[var(--c2)] transition-colors"
                                 >
                                   <XCircle className="w-3.5 h-3.5" />
                                 </button>
@@ -936,7 +953,7 @@ export const InvoicesView: React.FC<{
                                 disabled={convertingId === inv.id}
                                 aria-label={`Convert ${inv.invoiceNumber} to invoice`}
                                 onClick={() => void handleConvertToInvoice(inv.id)}
-                                className="p-1.5 rounded-lg text-[var(--pri)] hover:bg-[var(--c2)] disabled:opacity-40"
+                                className="p-1.5 rounded-full text-[var(--pri)] hover:bg-[var(--c2)] disabled:opacity-40 transition-colors"
                               >
                                 {convertingId === inv.id ? (
                                   <InlineSpinner className="w-3.5 h-3.5" />
@@ -954,7 +971,7 @@ export const InvoicesView: React.FC<{
                                   title="Record Payment"
                                   aria-label={`Record payment for ${inv.invoiceNumber}`}
                                   onClick={() => openPaymentModal(inv)}
-                                  className="p-1.5 rounded-lg text-[var(--ok)] hover:bg-[var(--c2)]"
+                                  className="p-1.5 rounded-full text-[var(--ok)] hover:bg-[var(--c2)] transition-colors"
                                 >
                                   <CreditCard className="w-3.5 h-3.5" />
                                 </button>
@@ -965,7 +982,7 @@ export const InvoicesView: React.FC<{
                                 title="View Payment Receipt"
                                 aria-label={`View payment receipt for ${inv.invoiceNumber}`}
                                 onClick={() => setReceiptPayment(latestPay)}
-                                className="p-1.5 rounded-lg text-[var(--ok)] hover:bg-[var(--c2)]"
+                                className="p-1.5 rounded-full text-[var(--ok)] hover:bg-[var(--c2)] transition-colors"
                               >
                                 <Receipt className="w-3.5 h-3.5" />
                               </button>
@@ -976,7 +993,7 @@ export const InvoicesView: React.FC<{
                                 title={rowIsQuote ? 'Delete Quote' : 'Delete Draft'}
                                 aria-label={`Delete ${inv.invoiceNumber}`}
                                 onClick={() => setDeleteConfirmId(inv.id)}
-                                className="p-1.5 rounded-lg text-[var(--mute)] hover:text-[var(--bad)] hover:bg-[var(--c2)]"
+                                className="p-1.5 rounded-full text-[var(--mute)] hover:text-[var(--bad)] hover:bg-[var(--c2)] transition-colors"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -987,7 +1004,7 @@ export const InvoicesView: React.FC<{
                                   title={rowIsQuote ? 'Cancel Quote' : 'Cancel Invoice'}
                                   aria-label={`Cancel ${inv.invoiceNumber}`}
                                   onClick={() => setCancelConfirmId(inv.id)}
-                                  className="p-1.5 rounded-lg text-[var(--mute)] hover:text-[var(--bad)] hover:bg-[var(--c2)]"
+                                  className="p-1.5 rounded-full text-[var(--mute)] hover:text-[var(--bad)] hover:bg-[var(--c2)] transition-colors"
                                 >
                                   <Ban className="w-3.5 h-3.5" />
                                 </button>
@@ -1171,23 +1188,21 @@ export const InvoicesView: React.FC<{
                     )}
                   </div>
 
-                  <select
-                    aria-label="Switch invoice template"
-                    value={viewerTplId}
-                    onChange={(e) =>
-                      void updateInvoiceTemplate(
-                        viewingInvoice.id,
-                        e.target.value as InvoiceTemplateId
-                      )
-                    }
-                    className="flex-1 sm:flex-initial min-w-[130px] min-h-[38px] sm:min-h-0 px-3 py-1.5 text-xs rounded-full bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)]"
+                  <button
+                    type="button"
+                    aria-expanded={viewerTemplatesOpen}
+                    onClick={() => setViewerTemplatesOpen((v) => !v)}
+                    className={`min-h-[38px] sm:min-h-0 px-3.5 py-1.5 text-xs font-medium rounded-full border inline-flex items-center gap-1.5 transition-colors ${
+                      viewerTemplatesOpen
+                        ? 'border-[var(--pri)] text-[var(--pri)] bg-[color-mix(in_srgb,var(--pri)_12%,transparent)]'
+                        : 'bg-[var(--c2)] border-[var(--line)] text-[var(--ink)] hover:border-[var(--pri)]'
+                    }`}
                   >
-                    {TEMPLATE_CATALOG.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.code}: {t.name}
-                      </option>
-                    ))}
-                  </select>
+                    <LayoutTemplate className="w-3.5 h-3.5 text-[var(--pri)]" />
+                    <span>
+                      {TEMPLATE_CATALOG.find((t) => t.id === viewerTplId)?.name || 'Template'}
+                    </span>
+                  </button>
 
                   <button
                     type="button"
@@ -1225,7 +1240,7 @@ export const InvoicesView: React.FC<{
                           onClick={() =>
                             setReceiptPayment(latestPaymentByInvoice.get(viewingInvoice.id) || null)
                           }
-                          className="min-h-[38px] sm:min-h-0 px-3.5 py-1.5 text-xs font-medium rounded-full bg-[#12a36a]/15 text-[var(--ok)] inline-flex items-center gap-1.5"
+                          className="min-h-[38px] sm:min-h-0 px-3.5 py-1.5 text-xs font-medium rounded-full bg-[color-mix(in_srgb,var(--ok)_15%,transparent)] text-[var(--ok)] inline-flex items-center gap-1.5"
                         >
                           <Receipt className="w-3.5 h-3.5" /> View Receipt
                         </button>
@@ -1246,6 +1261,34 @@ export const InvoicesView: React.FC<{
                 </div>
               </div>
 
+              {viewerTemplatesOpen && (
+                <div className="no-print px-3.5 sm:px-6 py-4 bg-[var(--card)] border-b border-[var(--line)] max-h-[42vh] overflow-y-auto">
+                  <div className="max-w-[800px] mx-auto space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-semibold tracking-wider text-[var(--mute)]">
+                        SWITCH TEMPLATE LAYOUT
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setViewerTemplatesOpen(false)}
+                        className="text-xs text-[var(--mute)] hover:text-[var(--ink)]"
+                      >
+                        Close
+                      </button>
+                    </div>
+                    <TemplateGalleryCards
+                      compact
+                      selectedTemplateId={viewerTplId}
+                      activeColorTheme={activeViewerTheme}
+                      onSelect={(nextTpl) => {
+                        void updateInvoiceTemplate(viewingInvoice.id, nextTpl);
+                        setViewerTemplatesOpen(false);
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+
               <div className="flex-1 min-h-0 overflow-y-auto p-2.5 sm:p-6 md:p-10 bg-[var(--bg)]">
                 <div className="max-w-[800px] mx-auto overflow-x-auto">
                   <InvoiceTemplateRenderer invoice={viewingInvoice} />
@@ -1259,13 +1302,19 @@ export const InvoicesView: React.FC<{
       {/* Invoice / Quote Editor Modal */}
       {editorOpen && (
         <InvoiceEditorModal
+          key={
+            editingInvoice?.id ||
+            (scannedDraft ? `ocr-${scanDraftKey}` : `new-${editorDocType}-${prefillClientId || 'default'}`)
+          }
           open={editorOpen}
           editingInvoice={editingInvoice}
           initialDocumentType={editingInvoice ? (isQuoteDocument(editingInvoice) ? 'quote' : 'invoice') : editorDocType}
           prefillClientId={prefillClientId}
+          ocrDraft={editingInvoice ? null : scannedDraft}
           onClose={() => {
             setEditorOpen(false);
             setEditingInvoice(null);
+            setScannedDraft(null);
             onClearPrefills?.();
           }}
         />
@@ -1284,7 +1333,7 @@ export const InvoicesView: React.FC<{
               onSubmit={handleRecordPayment}
               className="my-auto w-full max-w-md bg-[var(--card)] border border-[var(--line)] rounded-[20px] p-5 sm:p-6 shadow-[var(--sh)] space-y-4 text-[var(--ink)]"
             >
-              <h2 id="record-pay-title" className="font-display text-lg font-normal font-inter-num">
+              <h2 id="record-pay-title" className="font-display text-lg font-semibold font-inter-num">
                 Record Payment · {payingInvoice.invoiceNumber}
               </h2>
               <p className="text-xs text-[var(--mute)] font-inter-num">
@@ -1438,6 +1487,22 @@ export const InvoicesView: React.FC<{
         mode="invoices"
         defaultDocType={docFilter}
         onClose={() => setImportOpen(false)}
+      />
+
+      <DocumentScannerModal
+        open={scannerOpen}
+        defaultCurrency={settings.defaultCurrency}
+        defaultTaxRate={settings.defaultTaxRate || 18}
+        defaultPaymentTerms={settings.defaultPaymentTerms || 'Net 15'}
+        onClose={() => setScannerOpen(false)}
+        onApplyDraft={(draft) => {
+          setScannedDraft(draft);
+          setScanDraftKey((k) => k + 1);
+          setEditingInvoice(null);
+          setEditorDocType(draft.documentType);
+          setScannerOpen(false);
+          setEditorOpen(true);
+        }}
       />
     </div>
   );

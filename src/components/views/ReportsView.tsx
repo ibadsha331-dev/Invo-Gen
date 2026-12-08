@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Download, FileSpreadsheet } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Download, FileSpreadsheet, Globe2 } from 'lucide-react';
 import { useAppData } from '../../context/AppDataContext';
 import { formatMoney } from '../../lib/currencies';
 import { buildCsv, downloadCsv } from '../../lib/csv';
@@ -10,22 +10,41 @@ import {
   resolveDateRange,
   type DatePreset,
 } from '../../lib/analytics';
-import { isQuoteDocument } from '../../lib/finance';
+import {
+  convertMoney,
+  fetchExchangeRates,
+  formatRateAttribution,
+  formatRateDateLabel,
+  type ExchangeRatesResponse,
+} from '../../lib/exchangeRates';
+import { isQuoteDocument, roundCurrency } from '../../lib/finance';
 import { exportFinancialReportPdf } from '../../lib/pdfGenerator';
 import { ClientAvatar, DonutChart, type DonutSegment } from '../ui/DataViz';
-import { InlineSpinner, SubtleProgressBar } from '../ui/MotionPrimitives';
+import { AnimatedNumber, InlineSpinner, SubtleProgressBar } from '../ui/MotionPrimitives';
 import type { CurrencyCode } from '../../types/models';
 
 export const ReportsView: React.FC = () => {
-  const { businessProfile, invoices, payments, transactions, clients, settings } = useAppData();
+  const { businessProfile, invoices, payments, transactions, clients, settings, pushToast } =
+    useAppData();
 
   const [selectedCurrency, setSelectedCurrency] = useState<CurrencyCode>(settings.defaultCurrency);
+  const hasCustomCurrency = useRef(false);
   const [granularity, setGranularity] = useState<'weekly' | 'monthly' | 'yearly'>('monthly');
   const [preset, setPreset] = useState<DatePreset>('all');
   const [customStart, setCustomStart] = useState('');
   const [customEnd, setCustomEnd] = useState('');
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
+  const [consolidateAll, setConsolidateAll] = useState(false);
+  const [ratesData, setRatesData] = useState<ExchangeRatesResponse | null>(null);
+  const [ratesLoading, setRatesLoading] = useState(false);
+  const [ratesError, setRatesError] = useState('');
+
+  useEffect(() => {
+    if (!hasCustomCurrency.current) {
+      setSelectedCurrency(settings.defaultCurrency);
+    }
+  }, [settings.defaultCurrency]);
 
   const dateRange = useMemo(
     () => resolveDateRange(preset, customStart, customEnd),
@@ -50,6 +69,69 @@ export const ReportsView: React.FC = () => {
     metrics.currencyBreakdown.forEach((c) => set.add(c.currency));
     return Array.from(set);
   }, [metrics.currencyBreakdown, settings.defaultCurrency]);
+
+  useEffect(() => {
+    if (!consolidateAll || availableCurrencies.length <= 1) return;
+    let active = true;
+    setRatesLoading(true);
+    setRatesError('');
+    fetchExchangeRates(selectedCurrency)
+      .then((res) => {
+        if (active) setRatesData(res);
+      })
+      .catch((err) => {
+        if (active) {
+          setRatesError(err instanceof Error ? err.message : 'Unable to fetch exchange rates.');
+          setConsolidateAll(false);
+        }
+      })
+      .finally(() => {
+        if (active) setRatesLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [consolidateAll, selectedCurrency, availableCurrencies.length]);
+
+  const consolidatedBreakdownTotals = useMemo(() => {
+    if (!consolidateAll || !ratesData || availableCurrencies.length <= 1) return null;
+    return metrics.currencyBreakdown.reduce(
+      (acc, row) => ({
+        totalBilled: roundCurrency(
+          acc.totalBilled + (convertMoney(row.totalBilled, row.currency, selectedCurrency, ratesData) ?? 0),
+          selectedCurrency
+        ),
+        totalReceived: roundCurrency(
+          acc.totalReceived + (convertMoney(row.totalReceived, row.currency, selectedCurrency, ratesData) ?? 0),
+          selectedCurrency
+        ),
+        refundsTotal: roundCurrency(
+          acc.refundsTotal + (convertMoney(row.refundsTotal, row.currency, selectedCurrency, ratesData) ?? 0),
+          selectedCurrency
+        ),
+        netCollected: roundCurrency(
+          acc.netCollected + (convertMoney(row.netCollected, row.currency, selectedCurrency, ratesData) ?? 0),
+          selectedCurrency
+        ),
+        pendingAmount: roundCurrency(
+          acc.pendingAmount + (convertMoney(row.pendingAmount, row.currency, selectedCurrency, ratesData) ?? 0),
+          selectedCurrency
+        ),
+        overdueAmount: roundCurrency(
+          acc.overdueAmount + (convertMoney(row.overdueAmount, row.currency, selectedCurrency, ratesData) ?? 0),
+          selectedCurrency
+        ),
+      }),
+      {
+        totalBilled: 0,
+        totalReceived: 0,
+        refundsTotal: 0,
+        netCollected: 0,
+        pendingAmount: 0,
+        overdueAmount: 0,
+      }
+    );
+  }, [consolidateAll, ratesData, availableCurrencies.length, metrics.currencyBreakdown, selectedCurrency]);
 
   const timeSeries = useMemo(
     () =>
@@ -181,6 +263,12 @@ export const ReportsView: React.FC = () => {
           },
         })
       );
+    } catch (err) {
+      pushToast({
+        title: 'Report PDF export failed',
+        description: err instanceof Error ? err.message : 'Unable to generate PDF report.',
+        variant: 'error',
+      });
     } finally {
       window.setTimeout(() => setPdfBusy(false), 180);
     }
@@ -193,7 +281,7 @@ export const ReportsView: React.FC = () => {
       {/* Page Header (.ph) */}
       <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
         <div>
-          <h1 className="font-display font-light text-[30px] sm:text-[36px] leading-[1.1] tracking-[-0.03em] text-[var(--ink)]">
+          <h1 className="font-display font-bold text-[30px] sm:text-[36px] leading-[1.1] tracking-[-0.025em] text-[var(--ink)]">
             Reports
           </h1>
           <p className="text-[var(--mute)] mt-1.5 text-sm">
@@ -218,22 +306,45 @@ export const ReportsView: React.FC = () => {
           </select>
 
           {availableCurrencies.length > 1 && (
-            <div className="col-span-2 sm:col-span-1 inline-flex items-center p-1 rounded-full bg-[var(--c2)] border border-[var(--line)] overflow-x-auto">
-              {availableCurrencies.map((code) => (
-                <button
-                  key={code}
-                  type="button"
-                  onClick={() => setSelectedCurrency(code)}
-                  className={`flex-1 sm:flex-initial px-3 py-1 text-xs font-medium rounded-full transition-colors whitespace-nowrap ${
-                    selectedCurrency === code
-                      ? 'bg-[var(--ink)] text-[var(--bg)]'
-                      : 'text-[var(--mute)] hover:text-[var(--ink)]'
-                  }`}
-                >
-                  {code}
-                </button>
-              ))}
-            </div>
+            <>
+              <div className="col-span-2 sm:col-span-1 inline-flex items-center p-1 rounded-full bg-[var(--c2)] border border-[var(--line)] overflow-x-auto">
+                {availableCurrencies.map((code) => (
+                  <button
+                    key={code}
+                    type="button"
+                    onClick={() => {
+                      hasCustomCurrency.current = true;
+                      setSelectedCurrency(code);
+                    }}
+                    className={`flex-1 sm:flex-initial px-3 py-1 text-xs font-medium rounded-full transition-colors whitespace-nowrap ${
+                      selectedCurrency === code
+                        ? 'bg-[var(--ink)] text-[var(--bg)]'
+                        : 'text-[var(--mute)] hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    {code}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                aria-pressed={consolidateAll}
+                disabled={ratesLoading}
+                onClick={() => setConsolidateAll((v) => !v)}
+                className={`col-span-2 sm:col-span-1 min-h-[42px] sm:min-h-0 justify-center px-3.5 py-2 text-xs font-medium rounded-full border inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                  consolidateAll
+                    ? 'border-[var(--pri)] bg-[color-mix(in_srgb,var(--pri)_14%,transparent)] text-[var(--pri)]'
+                    : 'border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)]'
+                }`}
+              >
+                {ratesLoading ? (
+                  <InlineSpinner className="w-3.5 h-3.5" />
+                ) : (
+                  <Globe2 className="w-3.5 h-3.5" />
+                )}
+                {consolidateAll ? `Showing All → ${selectedCurrency}` : `Convert all → ${selectedCurrency}`}
+              </button>
+            </>
           )}
 
           <button
@@ -276,6 +387,12 @@ export const ReportsView: React.FC = () => {
         </div>
       )}
 
+      {ratesError && (
+        <div className="text-xs px-3.5 py-2.5 rounded-[12px] bg-[color-mix(in_srgb,var(--bad)_10%,transparent)] border border-[color-mix(in_srgb,var(--bad)_25%,transparent)] text-[var(--bad)]">
+          {ratesError}
+        </div>
+      )}
+
       {/* 4 KPI Summary Cards */}
       <div className="grid grid-cols-1 min-[460px]:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-3.5">
         <div className="ig-card ig-kpi-accent p-4 xl:p-[22px] min-w-0">
@@ -285,10 +402,25 @@ export const ReportsView: React.FC = () => {
               {selectedCurrency}
             </span>
           </div>
-          <b className="block font-display font-light text-[25px] sm:text-[24px] lg:text-[22px] xl:text-[29px] leading-[1.15] tracking-[-0.03em] mt-3 sm:mt-3.5 mb-1.5 font-inter-num whitespace-nowrap">
-            {collectedPct}%
+          <b className="block font-inter-num font-bold text-[25px] sm:text-[24px] lg:text-[22px] xl:text-[29px] leading-[1.15] tracking-[-0.025em] mt-3 sm:mt-3.5 mb-1.5 whitespace-nowrap">
+            <AnimatedNumber
+              value={
+                consolidatedBreakdownTotals
+                  ? consolidatedBreakdownTotals.totalBilled > 0
+                    ? Math.round(
+                        (consolidatedBreakdownTotals.totalReceived /
+                          consolidatedBreakdownTotals.totalBilled) *
+                          100
+                      )
+                    : 0
+                  : collectedPct
+              }
+              format={(val) => `${Math.round(val)}%`}
+            />
           </b>
-          <span className="text-xs ig-kpi-muted">Paid vs billed</span>
+          <span className="text-xs ig-kpi-muted">
+            {consolidatedBreakdownTotals ? `Consolidated across ${availableCurrencies.length} currencies` : 'Paid vs billed'}
+          </span>
         </div>
 
         <div className="ig-card p-4 xl:p-[22px] min-w-0">
@@ -298,11 +430,14 @@ export const ReportsView: React.FC = () => {
               Avg
             </span>
           </div>
-          <b className="block font-display font-light text-[25px] sm:text-[24px] lg:text-[22px] xl:text-[29px] leading-[1.15] tracking-[-0.03em] mt-3 sm:mt-3.5 mb-1.5 text-[var(--ink)] font-inter-num whitespace-nowrap">
-            {formatMoney(averageInvoice, selectedCurrency)}
+          <b className="block font-inter-num font-bold text-[25px] sm:text-[24px] lg:text-[22px] xl:text-[29px] leading-[1.15] tracking-[-0.025em] mt-3 sm:mt-3.5 mb-1.5 text-[var(--ink)] whitespace-nowrap">
+            <AnimatedNumber
+              value={averageInvoice}
+              format={(val) => formatMoney(val, selectedCurrency)}
+            />
           </b>
           <span className="text-xs text-[var(--mute)] font-inter-num">
-            Across {billedCountInCurrency} invoices
+            Across {billedCountInCurrency} {selectedCurrency} invoices
           </span>
         </div>
 
@@ -310,11 +445,18 @@ export const ReportsView: React.FC = () => {
           <div className="flex items-center justify-between gap-2 text-[var(--mute)]">
             <span className="text-[13px] truncate">Collected</span>
             <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-[color-mix(in_srgb,var(--ok)_15%,transparent)] text-[var(--ok)] font-inter-num shrink-0">
-              Net
+              {consolidatedBreakdownTotals ? 'FX Net' : 'Net'}
             </span>
           </div>
-          <b className="block font-display font-light text-[25px] sm:text-[24px] lg:text-[22px] xl:text-[29px] leading-[1.15] tracking-[-0.03em] mt-3 sm:mt-3.5 mb-1.5 text-[var(--ink)] font-inter-num whitespace-nowrap">
-            {formatMoney(metrics.primaryTotals.totalReceived, selectedCurrency)}
+          <b className="block font-inter-num font-bold text-[25px] sm:text-[24px] lg:text-[22px] xl:text-[29px] leading-[1.15] tracking-[-0.025em] mt-3 sm:mt-3.5 mb-1.5 text-[var(--ink)] whitespace-nowrap">
+            <AnimatedNumber
+              value={
+                consolidatedBreakdownTotals
+                  ? consolidatedBreakdownTotals.totalReceived
+                  : metrics.primaryTotals.totalReceived
+              }
+              format={(val) => formatMoney(val, selectedCurrency)}
+            />
           </b>
           <span className="text-xs text-[var(--mute)]">{periodLabels[preset]}</span>
         </div>
@@ -326,8 +468,15 @@ export const ReportsView: React.FC = () => {
               {metrics.overdueInvoices} open
             </span>
           </div>
-          <b className="block font-display font-light text-[25px] sm:text-[24px] lg:text-[22px] xl:text-[29px] leading-[1.15] tracking-[-0.03em] mt-3 sm:mt-3.5 mb-1.5 text-[var(--ink)] font-inter-num whitespace-nowrap">
-            {formatMoney(metrics.primaryTotals.overdueAmount, selectedCurrency)}
+          <b className="block font-inter-num font-bold text-[25px] sm:text-[24px] lg:text-[22px] xl:text-[29px] leading-[1.15] tracking-[-0.025em] mt-3 sm:mt-3.5 mb-1.5 text-[var(--ink)] whitespace-nowrap">
+            <AnimatedNumber
+              value={
+                consolidatedBreakdownTotals
+                  ? consolidatedBreakdownTotals.overdueAmount
+                  : metrics.primaryTotals.overdueAmount
+              }
+              format={(val) => formatMoney(val, selectedCurrency)}
+            />
           </b>
           <span className="text-xs text-[var(--mute)] font-inter-num">
             {metrics.overdueInvoices} {metrics.overdueInvoices === 1 ? 'invoice' : 'invoices'}
@@ -340,7 +489,7 @@ export const ReportsView: React.FC = () => {
         <div className="lg:col-span-8 ig-card p-4 sm:p-[22px] space-y-4 min-w-0">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="font-display text-[18px] font-normal tracking-[-0.01em] text-[var(--ink)]">
+              <h3 className="font-display text-[18px] font-semibold tracking-[-0.015em] text-[var(--ink)]">
                 Billed vs collected ({selectedCurrency})
               </h3>
               <p className="text-xs text-[var(--mute)] mt-0.5">
@@ -399,40 +548,40 @@ export const ReportsView: React.FC = () => {
                         ? 'right-0'
                         : 'left-1/2 -translate-x-1/2';
                   return (
-                    <div
-                      key={pt.key}
-                      onMouseEnter={() => setHoveredIdx(idx)}
-                      onMouseLeave={() => setHoveredIdx(null)}
-                      onClick={() => setHoveredIdx((prev) => (prev === idx ? null : idx))}
-                      className="flex-1 min-w-[36px] sm:min-w-[42px] h-full flex flex-col gap-2.5 text-center relative cursor-pointer"
-                    >
-                      {hoveredIdx === idx && (
-                        <div
-                          className={`absolute top-1 z-10 ${tooltipAlign} bg-[var(--c2)] text-[var(--ink)] border border-[var(--line)] rounded-[12px] px-3 py-1.5 text-[11px] shadow-[var(--sh)] whitespace-nowrap pointer-events-none text-left`}
-                        >
-                          <p className="font-medium">{pt.label}</p>
-                          <p className="font-inter-num text-[var(--mute)]">
-                            Billed: {formatMoney(pt.billed, selectedCurrency)}
-                          </p>
-                          <p className="font-inter-num text-[var(--pri)]">
-                            Collected: {formatMoney(pt.collected, selectedCurrency)}
-                          </p>
+                      <div
+                        key={`${selectedCurrency}-${granularity}-${preset}-${pt.key}`}
+                        onMouseEnter={() => setHoveredIdx(idx)}
+                        onMouseLeave={() => setHoveredIdx(null)}
+                        onClick={() => setHoveredIdx((prev) => (prev === idx ? null : idx))}
+                        className="flex-1 min-w-[36px] sm:min-w-[42px] h-full flex flex-col gap-2.5 text-center relative cursor-pointer"
+                      >
+                        {hoveredIdx === idx && (
+                          <div
+                            className={`absolute top-1 z-10 ${tooltipAlign} bg-[var(--c2)] text-[var(--ink)] border border-[var(--line)] rounded-[12px] px-3 py-1.5 text-[11px] shadow-[var(--sh)] whitespace-nowrap pointer-events-none text-left`}
+                          >
+                            <p className="font-medium">{pt.label}</p>
+                            <p className="font-inter-num text-[var(--mute)]">
+                              Billed: {formatMoney(pt.billed, selectedCurrency)}
+                            </p>
+                            <p className="font-inter-num text-[var(--pri)]">
+                              Collected: {formatMoney(pt.collected, selectedCurrency)}
+                            </p>
+                          </div>
+                        )}
+                        <div className="flex-1 flex gap-1.5 items-end px-0.5">
+                          <i
+                            style={{ height: `${billedPct}%` }}
+                            className="flex-1 rounded-t-[8px] rounded-b-[3px] bg-[rgba(var(--g),0.28)] ig-bar-rise transition-[height] duration-500 ease-out"
+                          />
+                          <i
+                            style={{ height: `${collectedPctBar}%`, animationDelay: '120ms' }}
+                            className="flex-1 rounded-t-[8px] rounded-b-[3px] bg-[var(--pri)] ig-bar-rise transition-[height] duration-500 ease-out"
+                          />
                         </div>
-                      )}
-                      <div className="flex-1 flex gap-1.5 items-end px-0.5">
-                        <i
-                          style={{ height: `${billedPct}%` }}
-                          className="flex-1 rounded-t-[8px] rounded-b-[3px] bg-[rgba(var(--g),0.28)] ig-bar-rise"
-                        />
-                        <i
-                          style={{ height: `${collectedPctBar}%`, animationDelay: '120ms' }}
-                          className="flex-1 rounded-t-[8px] rounded-b-[3px] bg-[var(--pri)] ig-bar-rise"
-                        />
+                        <span className="text-[11px] font-inter-num text-[var(--mute)] whitespace-nowrap">
+                          {pt.label}
+                        </span>
                       </div>
-                      <span className="text-[11px] font-inter-num text-[var(--mute)] whitespace-nowrap">
-                        {pt.label}
-                      </span>
-                    </div>
                   );
                 })}
               </div>
@@ -443,7 +592,7 @@ export const ReportsView: React.FC = () => {
         {/* Invoice Status Donut */}
         <div className="lg:col-span-4 ig-card p-4 sm:p-[22px] min-w-0">
           <div className="flex items-center justify-between gap-2 mb-[18px]">
-            <h3 className="font-display text-[18px] font-normal tracking-[-0.01em] text-[var(--ink)]">
+            <h3 className="font-display text-[18px] font-semibold tracking-[-0.015em] text-[var(--ink)]">
               Invoice status
             </h3>
             <span className="text-xs font-inter-num text-[var(--mute)]">
@@ -460,7 +609,7 @@ export const ReportsView: React.FC = () => {
       {/* Top Clients Bar List */}
       <div className="ig-card p-4 sm:p-[22px]">
         <div className="flex items-center justify-between gap-2 mb-[18px]">
-          <h3 className="font-display text-[18px] font-normal tracking-[-0.01em] text-[var(--ink)]">
+          <h3 className="font-display text-[18px] font-semibold tracking-[-0.015em] text-[var(--ink)]">
             Top clients ({selectedCurrency})
           </h3>
           <span className="text-xs text-[var(--mute)]">Billed vs collected</span>
@@ -509,62 +658,82 @@ export const ReportsView: React.FC = () => {
 
       {/* Multi-currency Financial Report */}
       <div className="ig-card p-4 sm:p-[22px] overflow-hidden">
-        <div className="mb-4">
-          <h3 className="font-display text-[18px] font-normal tracking-[-0.01em] text-[var(--ink)]">
-            Financial summary by currency
-          </h3>
-          <p className="text-xs text-[var(--mute)] mt-0.5">
-            Currencies are tracked separately without unverified conversion. Drafts and cancelled invoices are excluded.
-          </p>
+        <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="font-display text-[18px] font-semibold tracking-[-0.015em] text-[var(--ink)]">
+              Financial summary by currency
+            </h3>
+            <p className="text-xs text-[var(--mute)] mt-0.5">
+              {consolidatedBreakdownTotals && ratesData
+                ? `Original invoice amounts preserved; converted equivalents shown in ${selectedCurrency} (Updated ${formatRateDateLabel(ratesData.updatedAt)} via ${ratesData.provider}).`
+                : 'Currencies are tracked separately without unverified conversion. Drafts and cancelled invoices are excluded.'}
+            </p>
+          </div>
+          {consolidatedBreakdownTotals && ratesData && (
+            <span className="px-3 py-1 rounded-full bg-[color-mix(in_srgb,var(--pri)_12%,transparent)] text-[var(--pri)] text-xs font-medium font-inter-num">
+              Consolidated Net: {formatMoney(consolidatedBreakdownTotals.netCollected, selectedCurrency)}
+            </span>
+          )}
         </div>
 
         {/* Mobile & Tablet Currency Cards */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 lg:hidden">
-          {metrics.currencyBreakdown.map((row) => (
-            <div
-              key={row.currency}
-              className="p-3.5 sm:p-4 rounded-[14px] border border-[var(--line)] bg-[var(--c2)]/35 space-y-2.5"
-            >
-              <div className="flex items-center justify-between">
-                <span className="font-inter-num text-xs font-semibold text-[var(--pri)]">
-                  {row.currency}
-                </span>
-                <span className="font-inter-num text-xs font-semibold text-[var(--ink)]">
-                  Net {formatMoney(row.netCollected, row.currency)}
-                </span>
+          {metrics.currencyBreakdown.map((row) => {
+            const rateAttr =
+              consolidateAll && ratesData && row.currency !== selectedCurrency
+                ? formatRateAttribution(row.currency, selectedCurrency, ratesData)
+                : null;
+            return (
+              <div
+                key={row.currency}
+                className="p-3.5 sm:p-4 rounded-[14px] border border-[var(--line)] bg-[var(--c2)]/35 space-y-2.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-inter-num text-xs font-semibold text-[var(--pri)]">
+                    {row.currency}
+                  </span>
+                  <span className="font-inter-num text-xs font-semibold text-[var(--ink)]">
+                    Net {formatMoney(row.netCollected, row.currency)}
+                  </span>
+                </div>
+                {rateAttr && (
+                  <p className="text-[11px] font-inter-num text-[var(--mute)]">
+                    {rateAttr} · ≈ {formatMoney(convertMoney(row.totalBilled, row.currency, selectedCurrency, ratesData) ?? 0, selectedCurrency)} billed
+                  </p>
+                )}
+                <div className="grid grid-cols-2 gap-2 text-[11px]">
+                  <div className="flex justify-between gap-2 p-2.5 rounded-[12px] bg-[var(--c2)]">
+                    <span className="text-[var(--mute)]">Billed</span>
+                    <span className="font-inter-num font-medium">{formatMoney(row.totalBilled, row.currency)}</span>
+                  </div>
+                  <div className="flex justify-between gap-2 p-2.5 rounded-[12px] bg-[var(--c2)]">
+                    <span className="text-[var(--mute)]">Received</span>
+                    <span className="font-inter-num font-medium text-[var(--ok)]">
+                      {formatMoney(row.totalReceived, row.currency)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2 p-2.5 rounded-[12px] bg-[var(--c2)]">
+                    <span className="text-[var(--mute)]">Refunds</span>
+                    <span className="font-inter-num font-medium text-[var(--bad)]">
+                      {formatMoney(row.refundsTotal, row.currency)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2 p-2.5 rounded-[12px] bg-[var(--c2)]">
+                    <span className="text-[var(--mute)]">Outstanding</span>
+                    <span className="font-inter-num font-medium text-[var(--warn)]">
+                      {formatMoney(row.pendingAmount, row.currency)}
+                    </span>
+                  </div>
+                  <div className="col-span-2 flex justify-between gap-2 p-2.5 rounded-[12px] bg-[var(--c2)]">
+                    <span className="text-[var(--mute)]">Overdue</span>
+                    <span className="font-inter-num font-semibold text-[var(--bad)]">
+                      {formatMoney(row.overdueAmount, row.currency)}
+                    </span>
+                  </div>
+                </div>
               </div>
-              <div className="grid grid-cols-2 gap-2 text-[11px]">
-                <div className="flex justify-between gap-2 p-2.5 rounded-[12px] bg-[var(--c2)]">
-                  <span className="text-[var(--mute)]">Billed</span>
-                  <span className="font-inter-num font-medium">{formatMoney(row.totalBilled, row.currency)}</span>
-                </div>
-                <div className="flex justify-between gap-2 p-2.5 rounded-[12px] bg-[var(--c2)]">
-                  <span className="text-[var(--mute)]">Received</span>
-                  <span className="font-inter-num font-medium text-[var(--ok)]">
-                    {formatMoney(row.totalReceived, row.currency)}
-                  </span>
-                </div>
-                <div className="flex justify-between gap-2 p-2.5 rounded-[12px] bg-[var(--c2)]">
-                  <span className="text-[var(--mute)]">Refunds</span>
-                  <span className="font-inter-num font-medium text-[var(--bad)]">
-                    {formatMoney(row.refundsTotal, row.currency)}
-                  </span>
-                </div>
-                <div className="flex justify-between gap-2 p-2.5 rounded-[12px] bg-[var(--c2)]">
-                  <span className="text-[var(--mute)]">Outstanding</span>
-                  <span className="font-inter-num font-medium text-[var(--warn)]">
-                    {formatMoney(row.pendingAmount, row.currency)}
-                  </span>
-                </div>
-                <div className="col-span-2 flex justify-between gap-2 p-2.5 rounded-[12px] bg-[var(--c2)]">
-                  <span className="text-[var(--mute)]">Overdue</span>
-                  <span className="font-inter-num font-semibold text-[var(--bad)]">
-                    {formatMoney(row.overdueAmount, row.currency)}
-                  </span>
-                </div>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
 
         {/* Desktop Table */}
@@ -582,34 +751,70 @@ export const ReportsView: React.FC = () => {
               </tr>
             </thead>
             <tbody>
-              {metrics.currencyBreakdown.map((row) => (
-                <tr
-                  key={row.currency}
-                  className="border-t border-[var(--line)] hover:bg-[color-mix(in_srgb,var(--c2)_75%,transparent)] transition-colors"
-                >
-                  <td className="px-3 py-3.5 font-inter-num text-xs font-semibold text-[var(--pri)]">
-                    {row.currency}
+              {metrics.currencyBreakdown.map((row) => {
+                const convertedBilled =
+                  consolidatedBreakdownTotals && ratesData && row.currency !== selectedCurrency
+                    ? convertMoney(row.totalBilled, row.currency, selectedCurrency, ratesData)
+                    : null;
+                return (
+                  <tr
+                    key={row.currency}
+                    className="border-t border-[var(--line)] hover:bg-[color-mix(in_srgb,var(--c2)_75%,transparent)] transition-colors"
+                  >
+                    <td className="px-3 py-3.5 font-inter-num text-xs font-semibold text-[var(--pri)]">
+                      <div>{row.currency}</div>
+                      {convertedBilled !== null && (
+                        <div className="text-[10px] font-normal text-[var(--mute)] mt-0.5">
+                          ≈ {formatMoney(convertedBilled, selectedCurrency)}
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-3 py-3.5 text-right font-inter-num text-xs text-[var(--ink)]">
+                      {formatMoney(row.totalBilled, row.currency)}
+                    </td>
+                    <td className="px-3 py-3.5 text-right font-inter-num text-xs text-[var(--ok)] font-medium">
+                      {formatMoney(row.totalReceived, row.currency)}
+                    </td>
+                    <td className="px-3 py-3.5 text-right font-inter-num text-xs text-[var(--bad)]">
+                      {formatMoney(row.refundsTotal, row.currency)}
+                    </td>
+                    <td className="px-3 py-3.5 text-right font-inter-num text-xs font-medium text-[var(--ink)]">
+                      {formatMoney(row.netCollected, row.currency)}
+                    </td>
+                    <td className="px-3 py-3.5 text-right font-inter-num text-xs text-[var(--warn)]">
+                      {formatMoney(row.pendingAmount, row.currency)}
+                    </td>
+                    <td className="px-3 py-3.5 text-right font-inter-num text-xs text-[var(--bad)] font-medium">
+                      {formatMoney(row.overdueAmount, row.currency)}
+                    </td>
+                  </tr>
+                );
+              })}
+              {consolidatedBreakdownTotals && (
+                <tr className="border-t-2 border-[var(--line)] bg-[color-mix(in_srgb,var(--pri)_6%,transparent)] font-semibold">
+                  <td className="px-3 py-3.5 font-inter-num text-xs text-[var(--pri)]">
+                    Total ({selectedCurrency})
                   </td>
                   <td className="px-3 py-3.5 text-right font-inter-num text-xs text-[var(--ink)]">
-                    {formatMoney(row.totalBilled, row.currency)}
+                    {formatMoney(consolidatedBreakdownTotals.totalBilled, selectedCurrency)}
                   </td>
-                  <td className="px-3 py-3.5 text-right font-inter-num text-xs text-[var(--ok)] font-medium">
-                    {formatMoney(row.totalReceived, row.currency)}
+                  <td className="px-3 py-3.5 text-right font-inter-num text-xs text-[var(--ok)]">
+                    {formatMoney(consolidatedBreakdownTotals.totalReceived, selectedCurrency)}
                   </td>
                   <td className="px-3 py-3.5 text-right font-inter-num text-xs text-[var(--bad)]">
-                    {formatMoney(row.refundsTotal, row.currency)}
+                    {formatMoney(consolidatedBreakdownTotals.refundsTotal, selectedCurrency)}
                   </td>
-                  <td className="px-3 py-3.5 text-right font-inter-num text-xs font-medium text-[var(--ink)]">
-                    {formatMoney(row.netCollected, row.currency)}
+                  <td className="px-3 py-3.5 text-right font-inter-num text-xs text-[var(--ink)]">
+                    {formatMoney(consolidatedBreakdownTotals.netCollected, selectedCurrency)}
                   </td>
                   <td className="px-3 py-3.5 text-right font-inter-num text-xs text-[var(--warn)]">
-                    {formatMoney(row.pendingAmount, row.currency)}
+                    {formatMoney(consolidatedBreakdownTotals.pendingAmount, selectedCurrency)}
                   </td>
-                  <td className="px-3 py-3.5 text-right font-inter-num text-xs text-[var(--bad)] font-medium">
-                    {formatMoney(row.overdueAmount, row.currency)}
+                  <td className="px-3 py-3.5 text-right font-inter-num text-xs text-[var(--bad)]">
+                    {formatMoney(consolidatedBreakdownTotals.overdueAmount, selectedCurrency)}
                   </td>
                 </tr>
-              ))}
+              )}
             </tbody>
           </table>
         </div>

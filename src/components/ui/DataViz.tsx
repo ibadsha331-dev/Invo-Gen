@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 
 export function getAvatarHue(name: string): number {
   const s = name || 'Client';
@@ -48,6 +48,21 @@ export const DonutChart: React.FC<{
   segments: DonutSegment[];
   emptyText?: string;
 }> = ({ segments, emptyText = 'No data available yet.' }) => {
+  const prefersReduced =
+    typeof window !== 'undefined' &&
+    Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+
+  const [mounted, setMounted] = useState(prefersReduced);
+
+  useEffect(() => {
+    if (prefersReduced) {
+      setMounted(true);
+      return;
+    }
+    const raf = window.requestAnimationFrame(() => setMounted(true));
+    return () => window.cancelAnimationFrame(raf);
+  }, [prefersReduced]);
+
   const total = segments.reduce((sum, s) => sum + s.value, 0);
   if (total <= 0 || segments.length === 0) {
     return <p className="text-xs text-[var(--mute)] py-10 text-center">{emptyText}</p>;
@@ -63,9 +78,17 @@ export const DonutChart: React.FC<{
         viewBox="0 0 40 40"
         aria-hidden="true"
       >
+        <circle
+          cx="20"
+          cy="20"
+          r="15.9"
+          fill="none"
+          strokeWidth="4.4"
+          stroke="var(--c2)"
+        />
         {segments.map((seg) => {
           const pct = (seg.value / total) * 100;
-          const dashWidth = Math.max(pct - gap, 0.5);
+          const dashWidth = mounted ? Math.max(pct - gap, 0.5) : 0;
           const el = (
             <circle
               key={seg.label}
@@ -78,7 +101,7 @@ export const DonutChart: React.FC<{
               stroke={seg.color}
               strokeDasharray={`${dashWidth} ${100 - dashWidth}`}
               strokeDashoffset={-offset}
-              className="transition-all duration-500"
+              className="transition-all duration-700 ease-out"
             />
           );
           offset += pct;
@@ -103,3 +126,4 @@ export const DonutChart: React.FC<{
     </div>
   );
 };
+

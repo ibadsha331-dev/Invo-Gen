@@ -21,6 +21,68 @@ export interface WorkspaceDataset {
   activityLogs: ActivityLog[];
 }
 
+export function createEmptyCloudWorkspace(
+  ownerId = 'guest',
+  displayName = '',
+  email = ''
+): WorkspaceDataset {
+  const cleanName = displayName.trim();
+  const cleanEmail = email.trim();
+  const fallbackPrefix = cleanName || cleanEmail.split('@')[0] || '';
+  const businessName = fallbackPrefix ? `${fallbackPrefix} Studio`.slice(0, 160) : 'My Studio';
+
+  const businessProfile: BusinessProfile = {
+    ownerId,
+    businessName,
+    email: cleanEmail,
+    phone: '',
+    address: '',
+    website: '',
+    country: 'India',
+    taxNumber: '',
+  };
+
+  const settings: ApplicationSettings = {
+    ownerId,
+    invoicePrefix: 'INV',
+    nextInvoiceNumber: 1001,
+    quotePrefix: 'QT',
+    nextQuoteNumber: 1001,
+    defaultCurrency: 'INR',
+    defaultTaxEnabled: false,
+    defaultTaxLabel: 'GST',
+    defaultTaxRate: 18,
+    taxMode: 'exclusive',
+    defaultPaymentTerms: 'Net 15',
+    defaultNotes: 'Thank you for your business.',
+    defaultPaymentInstructions: 'Please remit payment by the due date.',
+    bankDetails: '',
+    upiEnabled: false,
+    upiId: '',
+    upiPayeeName: cleanName ? businessName.slice(0, 120) : '',
+    upiQrMode: 'dynamic',
+    upiStaticQrDataUrl: '',
+    upiInstructions: '',
+    paymentLink: '',
+    defaultTemplate: 'minimal-editorial',
+    defaultAccentColor: '',
+    defaultColorTheme: INVOICE_THEME_PRESETS[0],
+    customThemes: [],
+    theme: 'light',
+  };
+
+  return {
+    businessProfile,
+    settings,
+    clients: [],
+    invoices: [],
+    payments: [],
+    transactions: [],
+    notifications: [],
+    activityLogs: [],
+  };
+}
+
 export function createSeedWorkspace(ownerId = 'sandbox_user'): WorkspaceDataset {
   const businessProfile: BusinessProfile = {
     ownerId,
@@ -59,7 +121,7 @@ export function createSeedWorkspace(ownerId = 'sandbox_user'): WorkspaceDataset 
     defaultAccentColor: '',
     defaultColorTheme: INVOICE_THEME_PRESETS[0],
     customThemes: [],
-    theme: 'dark',
+    theme: 'light',
   };
 
   const clients: Client[] = [

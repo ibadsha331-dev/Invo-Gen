@@ -243,7 +243,7 @@ export const ClientsView: React.FC<{
             <div className="flex items-center gap-3.5 min-w-0">
               <ClientAvatar name={displayName} />
               <div className="min-w-0">
-                <h2 className="font-display text-xl font-normal text-[var(--ink)] break-words">
+                <h2 className="font-display text-xl font-bold text-[var(--ink)] break-words">
                   {displayName}
                 </h2>
                 {profileClient.company && (
@@ -285,7 +285,7 @@ export const ClientsView: React.FC<{
           </div>
 
           <div className="lg:col-span-7 ig-card p-4 sm:p-[22px] space-y-4 min-w-0">
-            <h3 className="font-display text-[18px] font-normal text-[var(--ink)]">
+            <h3 className="font-display text-[18px] font-semibold tracking-[-0.015em] text-[var(--ink)]">
               Financial standing by currency
             </h3>
             {summary.byCurrency.length === 0 ? (
@@ -328,7 +328,7 @@ export const ClientsView: React.FC<{
         {/* Client Invoices & Payments */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
           <div className="ig-card p-4 sm:p-[22px] space-y-3">
-            <h3 className="font-display text-[18px] font-normal text-[var(--ink)]">
+            <h3 className="font-display text-[18px] font-semibold tracking-[-0.015em] text-[var(--ink)]">
               Invoices &amp; Quotes ({clientInvoices.length})
             </h3>
             {clientInvoices.length === 0 ? (
@@ -368,7 +368,7 @@ export const ClientsView: React.FC<{
           </div>
 
           <div className="ig-card p-4 sm:p-[22px] space-y-3">
-            <h3 className="font-display text-[18px] font-normal text-[var(--ink)]">
+            <h3 className="font-display text-[18px] font-semibold tracking-[-0.015em] text-[var(--ink)]">
               Payments ({clientPayments.length})
             </h3>
             {clientPayments.length === 0 ? (
@@ -405,7 +405,7 @@ export const ClientsView: React.FC<{
       {/* Page Header (.ph) */}
       <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
         <div>
-          <h1 className="font-display font-light text-[30px] sm:text-[36px] leading-[1.1] tracking-[-0.03em] text-[var(--ink)]">
+          <h1 className="font-display font-bold text-[30px] sm:text-[36px] leading-[1.1] tracking-[-0.025em] text-[var(--ink)]">
             Clients
           </h1>
           <p className="text-[var(--mute)] mt-1.5 text-sm font-inter-num">
@@ -507,7 +507,7 @@ export const ClientsView: React.FC<{
                 <div className="flex items-center gap-3 min-w-0">
                   <ClientAvatar name={displayName} />
                   <div className="flex-1 min-w-0">
-                    <b className="block font-medium text-[var(--ink)] truncate group-hover:text-[var(--pri)] transition-colors">
+                    <b className="block font-semibold text-[var(--ink)] truncate group-hover:text-[var(--pri)] transition-colors">
                       {displayName}
                     </b>
                     <small className="block text-xs text-[var(--mute)] truncate">
@@ -526,7 +526,7 @@ export const ClientsView: React.FC<{
                       aria-label={`Edit ${displayName}`}
                       title="Edit client"
                       onClick={() => openModal(client)}
-                      className="min-w-[36px] min-h-[36px] sm:min-w-[32px] sm:min-h-[32px] grid place-items-center rounded-lg text-[var(--mute)] hover:text-[var(--pri)] hover:bg-[var(--c2)]"
+                      className="min-w-[36px] min-h-[36px] sm:min-w-[32px] sm:min-h-[32px] grid place-items-center rounded-full text-[var(--mute)] hover:text-[var(--pri)] hover:bg-[var(--c2)] transition-colors"
                     >
                       <Edit3 className="w-3.5 h-3.5" />
                     </button>
@@ -535,7 +535,7 @@ export const ClientsView: React.FC<{
                       aria-label={client.archived ? `Restore ${displayName}` : `Archive ${displayName}`}
                       title={client.archived ? 'Restore client' : 'Archive client'}
                       onClick={() => void archiveClient(client.id, !client.archived)}
-                      className="min-w-[36px] min-h-[36px] sm:min-w-[32px] sm:min-h-[32px] grid place-items-center rounded-lg text-[var(--mute)] hover:text-[var(--warn)] hover:bg-[var(--c2)]"
+                      className="min-w-[36px] min-h-[36px] sm:min-w-[32px] sm:min-h-[32px] grid place-items-center rounded-full text-[var(--mute)] hover:text-[var(--warn)] hover:bg-[var(--c2)] transition-colors"
                     >
                       {client.archived ? (
                         <RotateCcw className="w-3.5 h-3.5" />
@@ -548,7 +548,7 @@ export const ClientsView: React.FC<{
                       aria-label={`Delete ${displayName}`}
                       title="Delete client"
                       onClick={() => setConfirmDeleteId(client.id)}
-                      className="min-w-[36px] min-h-[36px] sm:min-w-[32px] sm:min-h-[32px] grid place-items-center rounded-lg text-[var(--mute)] hover:text-[var(--bad)] hover:bg-[var(--c2)]"
+                      className="min-w-[36px] min-h-[36px] sm:min-w-[32px] sm:min-h-[32px] grid place-items-center rounded-full text-[var(--mute)] hover:text-[var(--bad)] hover:bg-[var(--c2)] transition-colors"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -559,20 +559,20 @@ export const ClientsView: React.FC<{
                 <div className="grid grid-cols-3 gap-2 sm:gap-3 justify-between">
                   <div className="min-w-0">
                     <small className="block text-[11px] sm:text-xs text-[var(--mute)]">Invoices</small>
-                    <b className="font-display font-normal text-[14px] sm:text-base text-[var(--ink)] font-inter-num">
+                    <b className="font-semibold text-[14px] sm:text-base text-[var(--ink)] font-inter-num">
                       {summary.invoiceCount}
                     </b>
                   </div>
                   <div className="min-w-0">
                     <small className="block text-[11px] sm:text-xs text-[var(--mute)]">Billed</small>
-                    <b className="font-display font-normal text-[13px] min-[420px]:text-sm sm:text-base text-[var(--ink)] font-inter-num truncate block">
+                    <b className="font-semibold text-[13px] min-[420px]:text-sm sm:text-base text-[var(--ink)] font-inter-num truncate block">
                       {formatMoney(billed, settings.defaultCurrency)}
                     </b>
                   </div>
                   <div className="min-w-0">
                     <small className="block text-[11px] sm:text-xs text-[var(--mute)]">Outstanding</small>
                     <b
-                      className={`font-display font-normal text-[13px] min-[420px]:text-sm sm:text-base font-inter-num truncate block ${
+                      className={`font-semibold text-[13px] min-[420px]:text-sm sm:text-base font-inter-num truncate block ${
                         outstanding > 0 ? 'text-[var(--bad)]' : 'text-[var(--ink)]'
                       }`}
                     >
@@ -607,11 +607,11 @@ export const ClientsView: React.FC<{
               onSubmit={handleSave}
               className="my-auto w-full max-w-lg bg-[var(--card)] border border-[var(--line)] rounded-[20px] p-5 sm:p-6 shadow-[var(--sh)] space-y-4 max-h-[90vh] overflow-y-auto text-[var(--ink)]"
             >
-              <h2 id="client-modal-title" className="font-display text-lg font-normal">
+              <h2 id="client-modal-title" className="font-display text-lg font-semibold">
                 {editingClient ? 'Edit Client' : 'Add Client'}
               </h2>
               {formError && (
-                <p className="text-xs text-[var(--bad)] bg-[#e5484d]/10 border border-[#e5484d]/25 rounded-[12px] p-3">
+                <p className="text-xs text-[var(--bad)] bg-[color-mix(in_srgb,var(--bad)_10%,transparent)] border border-[color-mix(in_srgb,var(--bad)_25%,transparent)] rounded-[12px] p-3">
                   {formError}
                 </p>
               )}

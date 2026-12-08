@@ -337,8 +337,14 @@ export async function generateInvoicePdf(invoice: Invoice, itemsOverride?: Invoi
       doc.setFontSize(7.8);
       doc.setTextColor(headerSubRgb[0], headerSubRgb[1], headerSubRgb[2]);
       doc.text('ITEM DESCRIPTION', margin, hy);
-      doc.text('UNIT PRICE', contentRight - 66, hy, { align: 'right' });
-      doc.text('QUANTITY', contentRight - 36, hy, { align: 'right' });
+      if (taxEnabled) {
+        doc.text('UNIT PRICE', contentRight - 84, hy, { align: 'right' });
+        doc.text('QUANTITY', contentRight - 56, hy, { align: 'right' });
+        doc.text(taxLabel.toUpperCase(), contentRight - 30, hy, { align: 'right' });
+      } else {
+        doc.text('UNIT PRICE', contentRight - 66, hy, { align: 'right' });
+        doc.text('QUANTITY', contentRight - 36, hy, { align: 'right' });
+      }
       doc.text('AMOUNT', contentRight, hy, { align: 'right' });
       doc.setDrawColor(headerSubRgb[0], headerSubRgb[1], headerSubRgb[2]);
       doc.setLineWidth(0.2);
@@ -348,7 +354,7 @@ export async function generateInvoicePdf(invoice: Invoice, itemsOverride?: Invoi
 
     dy = drawDarkTableHeader(dy);
     items.forEach((item) => {
-      const descLines = doc.splitTextToSize(item.description || 'Line item', 88) as string[];
+      const descLines = doc.splitTextToSize(item.description || 'Line item', taxEnabled ? 72 : 88) as string[];
       const rowH = Math.max(8, descLines.length * 4.2 + 3.5);
       if (dy + rowH > PAGE_H - 36) {
         doc.addPage();
@@ -363,18 +369,27 @@ export async function generateInvoicePdf(invoice: Invoice, itemsOverride?: Invoi
         invoice.taxMode,
         taxEnabled
       );
+      const effTax =
+        item.taxRate !== undefined && item.taxRate !== null && Number(item.taxRate) > 0
+          ? item.taxRate
+          : invoice.invoiceTaxRate;
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8.8);
       doc.setTextColor(headerContrastRgb[0], headerContrastRgb[1], headerContrastRgb[2]);
       doc.text(descLines, margin, dy);
       doc.setTextColor(headerSubRgb[0], headerSubRgb[1], headerSubRgb[2]);
-      doc.text(formatMoneyPdf(item.unitPrice, currency), contentRight - 66, dy, { align: 'right' });
+      doc.text(formatMoneyPdf(item.unitPrice, currency), taxEnabled ? contentRight - 84 : contentRight - 66, dy, {
+        align: 'right',
+      });
       doc.text(
         `${String(item.quantity).padStart(2, '0')}${item.unit ? ` ${item.unit}` : ''}`,
-        contentRight - 36,
+        taxEnabled ? contentRight - 56 : contentRight - 36,
         dy,
         { align: 'right' }
       );
+      if (taxEnabled) {
+        doc.text(effTax > 0 ? `${effTax}%` : '—', contentRight - 30, dy, { align: 'right' });
+      }
       doc.setFont('helvetica', 'bold');
       doc.setTextColor(headerContrastRgb[0], headerContrastRgb[1], headerContrastRgb[2]);
       doc.text(formatMoneyPdf(breakdown.lineTotal, currency), contentRight, dy, { align: 'right' });
@@ -530,15 +545,21 @@ export async function generateInvoicePdf(invoice: Invoice, itemsOverride?: Invoi
       doc.setTextColor(15, 23, 42);
       doc.text('NO.', margin + 4, hy + 6);
       doc.text('Item Description', margin + 18, hy + 6);
-      doc.text('Price', contentRight - 64, hy + 6, { align: 'right' });
-      doc.text('Qty.', contentRight - 38, hy + 6, { align: 'right' });
+      if (taxEnabled) {
+        doc.text('Price', contentRight - 82, hy + 6, { align: 'right' });
+        doc.text('Qty.', contentRight - 54, hy + 6, { align: 'right' });
+        doc.text(taxLabel, contentRight - 30, hy + 6, { align: 'right' });
+      } else {
+        doc.text('Price', contentRight - 64, hy + 6, { align: 'right' });
+        doc.text('Qty.', contentRight - 38, hy + 6, { align: 'right' });
+      }
       doc.text('Total', contentRight - 4, hy + 6, { align: 'right' });
       return hy + 12;
     };
 
     y = drawPillHeader(y);
     items.forEach((item, idx) => {
-      const descLines = doc.splitTextToSize(item.description || 'Service item', 78) as string[];
+      const descLines = doc.splitTextToSize(item.description || 'Service item', taxEnabled ? 66 : 78) as string[];
       const rowH = Math.max(9.5, descLines.length * 4.2 + 4.5);
       if (y + rowH > PAGE_H - 36) {
         doc.addPage();
@@ -556,6 +577,10 @@ export async function generateInvoicePdf(invoice: Invoice, itemsOverride?: Invoi
         invoice.taxMode,
         taxEnabled
       );
+      const effTax =
+        item.taxRate !== undefined && item.taxRate !== null && Number(item.taxRate) > 0
+          ? item.taxRate
+          : invoice.invoiceTaxRate;
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8.6);
       doc.setTextColor(100, 116, 139);
@@ -565,13 +590,18 @@ export async function generateInvoicePdf(invoice: Invoice, itemsOverride?: Invoi
       doc.text(descLines, margin + 18, y + 1.5);
       doc.setFont('helvetica', 'normal');
       doc.setTextColor(71, 85, 105);
-      doc.text(formatMoneyPdf(item.unitPrice, currency), contentRight - 64, y + 1.5, { align: 'right' });
+      doc.text(formatMoneyPdf(item.unitPrice, currency), taxEnabled ? contentRight - 82 : contentRight - 64, y + 1.5, {
+        align: 'right',
+      });
       doc.text(
         `${item.quantity}${item.unit ? ` ${item.unit}` : ''}`,
-        contentRight - 38,
+        taxEnabled ? contentRight - 54 : contentRight - 38,
         y + 1.5,
         { align: 'right' }
       );
+      if (taxEnabled) {
+        doc.text(effTax > 0 ? `${effTax}%` : '—', contentRight - 30, y + 1.5, { align: 'right' });
+      }
       doc.setFont('helvetica', 'bold');
       doc.setTextColor(15, 23, 42);
       doc.text(formatMoneyPdf(breakdown.lineTotal, currency), contentRight - 4, y + 1.5, { align: 'right' });
@@ -836,8 +866,14 @@ export async function generateInvoicePdf(invoice: Invoice, itemsOverride?: Invoi
       doc.setFontSize(8.2);
       doc.setTextColor(headerContrastRgb[0], headerContrastRgb[1], headerContrastRgb[2]);
       doc.text('Item Description', innerMargin + 5, hy + 6.2);
-      doc.text('Rate', innerRight - 64, hy + 6.2, { align: 'right' });
-      doc.text('Unit / Qty', innerRight - 38, hy + 6.2, { align: 'right' });
+      if (taxEnabled) {
+        doc.text('Rate', innerRight - 82, hy + 6.2, { align: 'right' });
+        doc.text('Unit / Qty', innerRight - 54, hy + 6.2, { align: 'right' });
+        doc.text(taxLabel, innerRight - 30, hy + 6.2, { align: 'right' });
+      } else {
+        doc.text('Rate', innerRight - 64, hy + 6.2, { align: 'right' });
+        doc.text('Unit / Qty', innerRight - 38, hy + 6.2, { align: 'right' });
+      }
       doc.text('Subtotal', innerRight - 5, hy + 6.2, { align: 'right' });
       return hy + 13;
     };
@@ -847,7 +883,7 @@ export async function generateInvoicePdf(invoice: Invoice, itemsOverride?: Invoi
     y = drawFramedHeader(y);
 
     items.forEach((item) => {
-      const descLines = doc.splitTextToSize(item.description || 'Service item', 82) as string[];
+      const descLines = doc.splitTextToSize(item.description || 'Service item', taxEnabled ? 68 : 82) as string[];
       const rowH = Math.max(8.5, descLines.length * 4.2 + 4);
       if (y + rowH > PAGE_H - 42) {
         doc.addPage();
@@ -863,18 +899,27 @@ export async function generateInvoicePdf(invoice: Invoice, itemsOverride?: Invoi
         invoice.taxMode,
         taxEnabled
       );
+      const effTax =
+        item.taxRate !== undefined && item.taxRate !== null && Number(item.taxRate) > 0
+          ? item.taxRate
+          : invoice.invoiceTaxRate;
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8.8);
       doc.setTextColor(15, 23, 42);
       doc.text(descLines, innerMargin + 5, y + 1);
       doc.setTextColor(71, 85, 105);
-      doc.text(formatMoneyPdf(item.unitPrice, currency), innerRight - 64, y + 1, { align: 'right' });
+      doc.text(formatMoneyPdf(item.unitPrice, currency), taxEnabled ? innerRight - 82 : innerRight - 64, y + 1, {
+        align: 'right',
+      });
       doc.text(
         `${item.quantity}${item.unit ? ` ${item.unit}` : ''}`,
-        innerRight - 38,
+        taxEnabled ? innerRight - 54 : innerRight - 38,
         y + 1,
         { align: 'right' }
       );
+      if (taxEnabled) {
+        doc.text(effTax > 0 ? `${effTax}%` : '—', innerRight - 30, y + 1, { align: 'right' });
+      }
       doc.setFont('helvetica', 'bold');
       doc.setTextColor(15, 23, 42);
       doc.text(formatMoneyPdf(breakdown.lineTotal, currency), innerRight - 5, y + 1, { align: 'right' });

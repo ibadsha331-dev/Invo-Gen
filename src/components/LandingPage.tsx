@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Lenis from 'lenis';
-import { Menu, Moon, Sun, X } from 'lucide-react';
+import { ArrowRight, Menu, Plus, Sparkles, X } from 'lucide-react';
 import { useAppData } from '../context/AppDataContext';
+import { buildLandingGreeting } from '../lib/greetings';
 import { AuthModal } from './AuthModal';
 
 const QR_CELLS: Array<{ x: number; y: number }> = (() => {
@@ -30,7 +31,7 @@ const QR_FINDERS: Array<{ x: number; y: number }> = [
 
 const QrCodeGraphic: React.FC<{ className?: string; cutoutFill?: string }> = ({
   className,
-  cutoutFill = 'var(--c2)',
+  cutoutFill = 'var(--card)',
 }) => (
   <svg
     className={className}
@@ -74,8 +75,7 @@ const AreaLineChart: React.FC<{
   data: number[];
   gradientId: string;
   className?: string;
-  style?: React.CSSProperties;
-}> = ({ data, gradientId, className, style }) => {
+}> = ({ data, gradientId, className }) => {
   const { linePath, areaPath } = useMemo(() => {
     const W = 600;
     const H = 200;
@@ -96,14 +96,13 @@ const AreaLineChart: React.FC<{
   return (
     <svg
       className={className}
-      style={style}
       viewBox="0 0 600 200"
       preserveAspectRatio="none"
       aria-hidden="true"
     >
       <defs>
         <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="var(--pri)" stopOpacity="0.22" />
+          <stop offset="0" stopColor="var(--pri)" stopOpacity="0.45" />
           <stop offset="1" stopColor="var(--pri)" stopOpacity="0" />
         </linearGradient>
       </defs>
@@ -113,7 +112,7 @@ const AreaLineChart: React.FC<{
         d={linePath}
         fill="none"
         stroke="var(--pri)"
-        strokeWidth="2"
+        strokeWidth="2.5"
         pathLength={1}
         vectorEffect="non-scaling-stroke"
       />
@@ -121,64 +120,115 @@ const AreaLineChart: React.FC<{
   );
 };
 
-interface HeadingSegment {
-  text?: string;
+interface HeadingPart {
+  text: string;
   accent?: boolean;
-  muted?: boolean;
-  br?: boolean;
+  breakBefore?: boolean;
 }
 
 const SplitHeading: React.FC<{
-  as: 'h1' | 'h2';
-  segments: HeadingSegment[];
+  as?: 'h1' | 'h2';
   className?: string;
   scrub?: boolean;
-}> = ({ as: Tag, segments, className, scrub = false }) => {
-  let wordIdx = 0;
+  heroIn?: boolean;
+  parts: HeadingPart[];
+}> = ({ as = 'h2', className = '', scrub = false, heroIn = false, parts }) => {
+  const Tag = as;
+  let wordCounter = 0;
 
-  return (
-    <Tag
-      className={`sh ${scrub ? 'sc' : ''} ${className || ''}`.trim()}
-      data-scrub-heading={scrub ? '1' : undefined}
-    >
-      {segments.map((seg, sIdx) => {
-        if (seg.br) {
-          return <br key={`br-${sIdx}`} />;
-        }
-        const parts = (seg.text || '').split(/(\s+)/);
-        const content = parts.map((part, pIdx) => {
-          if (!part) return null;
-          if (/^\s+$/.test(part)) {
-            return <React.Fragment key={`sp-${sIdx}-${pIdx}`}> </React.Fragment>;
-          }
-          const delay = wordIdx++ * 70;
-          return (
-            <span key={`wd-${sIdx}-${pIdx}`} className="wd">
-              <i style={scrub ? undefined : ({ '--wd-d': `${delay}ms` } as React.CSSProperties)}>
-                {part}
-              </i>
-            </span>
-          );
-        });
-        if (seg.accent) {
-          return (
-            <span key={`seg-${sIdx}`} className="a">
-              {content}
-            </span>
-          );
-        }
-        if (seg.muted) {
-          return (
-            <span key={`seg-${sIdx}`} className="dm">
-              {content}
-            </span>
-          );
-        }
-        return <React.Fragment key={`seg-${sIdx}`}>{content}</React.Fragment>;
-      })}
-    </Tag>
-  );
+  const renderedParts = parts.map((part, partIdx) => {
+    const tokens = part.text.split(/(\s+)/);
+    const content = tokens.map((token, tokenIdx) => {
+      if (!token) return null;
+      if (/^\s+$/.test(token)) {
+        return <React.Fragment key={`sp-${partIdx}-${tokenIdx}`}> </React.Fragment>;
+      }
+      const idx = wordCounter++;
+      return (
+        <span className="wd" key={`wd-${partIdx}-${tokenIdx}`}>
+          <i
+            style={
+              !scrub
+                ? ({ '--wd-d': `${80 + idx * 45}ms` } as React.CSSProperties)
+                : undefined
+            }
+          >
+            {token}
+          </i>
+        </span>
+      );
+    });
+
+    return (
+      <React.Fragment key={`pt-${partIdx}`}>
+        {part.breakBefore && <br />}
+        {part.accent ? <span className="a">{content}</span> : content}
+      </React.Fragment>
+    );
+  });
+
+  const classes = ['sh', scrub ? 'sc' : '', heroIn ? 'in' : '', className]
+    .filter(Boolean)
+    .join(' ');
+
+  return <Tag className={classes}>{renderedParts}</Tag>;
 };
+
+interface TrackRow {
+  number: string;
+  amount: string;
+  status: 'Draft' | 'Sent' | 'Viewed' | 'Partially Paid' | 'Paid' | 'Overdue';
+  pillClass: string;
+}
+
+const TRACK_ROWS: TrackRow[] = [
+  { number: 'INV-0043', amount: '₹2,600', status: 'Sent', pillClass: 'pill' },
+  { number: 'INV-0042', amount: '₹600', status: 'Paid', pillClass: 'pill paid' },
+  { number: 'INV-0041', amount: '₹800', status: 'Overdue', pillClass: 'pill od' },
+  { number: 'INV-0040', amount: '₹800', status: 'Partially Paid', pillClass: 'pill pend' },
+  { number: 'INV-0039', amount: '₹1,200', status: 'Viewed', pillClass: 'pill gh' },
+  { number: 'INV-0038', amount: '—', status: 'Draft', pillClass: 'pill dr' },
+];
+
+const TRACK_FILTERS: Array<'all' | TrackRow['status']> = [
+  'all',
+  'Draft',
+  'Sent',
+  'Viewed',
+  'Partially Paid',
+  'Paid',
+  'Overdue',
+];
+
+const WORKSPACE_TABS = [
+  {
+    label: 'Create',
+    caption: 'Add items, pick a client, watch the total build itself.',
+  },
+  {
+    label: 'Track',
+    caption: 'See every invoice and its status at a glance.',
+  },
+  {
+    label: 'Get paid',
+    caption: 'Record a payment and the balance updates.',
+  },
+  {
+    label: 'Report',
+    caption: 'Revenue and collections, month by month.',
+  },
+];
+
+const REPORT_MONTHS = [
+  { label: 'Jun', height: '35%' },
+  { label: 'Jul', height: '55%' },
+  { label: 'Aug', height: '42%' },
+  { label: 'Sep', height: '70%' },
+  { label: 'Oct', height: '60%' },
+  { label: 'Nov', height: '92%' },
+];
+
+const BENTO_BARS = ['45%', '75%', '35%', '62%', '92%', '68%'];
 
 const MARQUEE_ROLES = [
   'Video editors',
@@ -191,177 +241,93 @@ const MARQUEE_ROLES = [
   'Tutors',
 ];
 
-const SCENE_ITEMS = [
-  { label: 'Logo animation', amount: 2500, formatted: '₹2,500' },
-  { label: 'Reel edit · 3 videos', amount: 1800, formatted: '₹1,800' },
-  { label: 'Motion graphics pack', amount: 1700, formatted: '₹1,700' },
-  { label: 'GST · 18%', amount: 1080, formatted: '₹1,080' },
-];
-
-const SCENE_WINDOWS: ReadonlyArray<[number, number]> = [
-  [0.22, 0.3],
-  [0.31, 0.39],
-  [0.4, 0.48],
-  [0.5, 0.58],
-];
-
-const TESTIMONIALS = [
-  {
-    quote:
-      'I used to rebuild last month’s invoice in a doc. Now I pick the client and it is done.',
-    initials: 'AK',
-    name: 'Aarav K.',
-    role: 'Video editor',
-  },
-  {
-    quote:
-      'The QR makes paying effortless for my clients, and I see every status at a glance.',
-    initials: 'MS',
-    name: 'Meera S.',
-    role: 'Motion designer',
-  },
-  {
-    quote: 'Billing a client abroad used to be a mess. Now it is one dropdown.',
-    initials: 'DP',
-    name: 'Dev P.',
-    role: 'Developer',
-  },
+const FOUR_STEPS = [
+  { n: 1, title: 'Create', desc: 'Pick a client, add items.' },
+  { n: 2, title: 'Customize', desc: 'Preview it live.' },
+  { n: 3, title: 'Send', desc: 'Share it with your client.' },
+  { n: 4, title: 'Get paid', desc: 'Track every payment.' },
 ];
 
 const FAQ_ITEMS = [
   {
-    question: 'Do I have to charge GST?',
-    answer: 'No. GST is optional. Turn it on only for the invoices that need it.',
+    q: 'How fast can I create and send an invoice?',
+    a: 'Pick a client, add your line items, and preview the formatted A4 invoice live. You can export a print-ready PDF or share a payment-ready copy in under two minutes.',
   },
   {
-    question: 'Can my clients pay by UPI?',
-    answer: 'Yes. Each invoice can carry a UPI QR code, so clients scan it and pay.',
+    q: 'Does Invo Gen support Indian Rupees (₹), GST, and other currencies?',
+    a: 'Yes. You can bill in INR (₹) with optional GST or custom tax rates calculated automatically, or switch currencies per client for international projects.',
   },
   {
-    question: 'Can I bill in other currencies?',
-    answer: 'Yes. Bill in ₹, $, € and more.',
+    q: 'Can clients pay directly using UPI or a QR code?',
+    a: 'Yes. Add your UPI details in Settings to include a scannable payment QR code on your invoices, then record full or partial payments in one click.',
   },
   {
-    question: 'How do I know who has paid?',
-    answer:
-      'Every invoice has a status: draft, sent, pending, paid, overdue or ghosted. Your dashboard shows them all in one place.',
+    q: 'How does invoice and payment tracking work?',
+    a: 'Every invoice updates across Draft, Sent, Viewed, Partially Paid, Paid, and Overdue states so your revenue totals, collections, and monthly reports always stay accurate.',
   },
   {
-    question: 'Can I change how an invoice looks?',
-    answer:
-      'Yes. Switch templates in one click and preview the invoice live before you send it.',
+    q: 'Can I try the workspace before creating an account?',
+    a: 'Yes. Open the workspace right away to create and preview invoices immediately, and sign in anytime with Google to save your data across devices.',
   },
 ];
 
-const inr = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
-
-const getInitialLandingTheme = (): 'dark' | 'light' => {
-  if (typeof window === 'undefined') return 'dark';
-  try {
-    const saved = window.localStorage.getItem('ig-theme');
-    if (saved === 'light' || saved === 'dark') return saved;
-  } catch {
-    // Ignore storage restriction
-  }
-  return 'dark';
-};
-
 export const LandingPage: React.FC = () => {
-  const { enterSandboxMode, settings } = useAppData();
+  const {
+    authMode,
+    activeUserName,
+    activeUserEmail,
+    isNewUserSession,
+    setShowLandingForSignedIn,
+    enterSandboxMode,
+  } = useAppData();
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authInitialMode, setAuthInitialMode] = useState<'login' | 'signup'>('login');
   const [busy, setBusy] = useState(false);
 
-  const [landingTheme, setLandingTheme] = useState<'dark' | 'light'>(getInitialLandingTheme);
-  const [activeNavSection, setActiveNavSection] = useState<string>('');
-  const [navHidden, setNavHidden] = useState(false);
-  const [stickyBarVisible, setStickyBarVisible] = useState(false);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(null);
+  const isSignedInCloud = authMode === 'cloud';
+  const landingGreeting = useMemo(
+    () =>
+      isSignedInCloud
+        ? buildLandingGreeting({
+            displayName: activeUserName,
+            email: activeUserEmail,
+            isNewUser: isNewUserSession,
+          })
+        : null,
+    [isSignedInCloud, activeUserName, activeUserEmail, isNewUserSession]
+  );
 
-  // Cost-of-waiting calculator state
-  const [calcInvoices, setCalcInvoices] = useState(8);
-  const [calcAvgValue, setCalcAvgValue] = useState(15000);
-  const [calcDays, setCalcDays] = useState(30);
-  const [displayWaiting, setDisplayWaiting] = useState(() => (8 * 15000 * 30) / 30);
+  const handleContinueToDashboard = () => {
+    setShowLandingForSignedIn(false);
+  };
+
+  const [activeNavSection, setActiveNavSection] = useState<string>('');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [heroMounted, setHeroMounted] = useState(false);
+  const [openFaq, setOpenFaq] = useState<number | null>(0);
+
+  // Interactive "Everything in one workspace" state
+  const [workspaceTab, setWorkspaceTab] = useState(0);
+  const [gstEnabled, setGstEnabled] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<'all' | TrackRow['status']>('all');
+  const [paymentRecorded, setPaymentRecorded] = useState(false);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const progRef = useRef<HTMLDivElement>(null);
   const heroTextRef = useRef<HTMLDivElement>(null);
   const arc1Ref = useRef<HTMLDivElement>(null);
+  const finRef = useRef<HTMLElement>(null);
   const arc2Ref = useRef<HTMLDivElement>(null);
   const dwRef = useRef<HTMLDivElement>(null);
   const dashRef = useRef<HTMLDivElement>(null);
-  const flRef = useRef<HTMLDivElement>(null);
-  const mrRef = useRef<HTMLDivElement>(null);
-  const painGridRef = useRef<HTMLDivElement>(null);
-  const sceneRef = useRef<HTMLElement>(null);
-  const stepsRef = useRef<HTMLOListElement>(null);
+  const f1Ref = useRef<HTMLDivElement>(null);
+  const f2Ref = useRef<HTMLDivElement>(null);
+  const stepsRef = useRef<HTMLDivElement>(null);
   const pgRef = useRef<HTMLDivElement>(null);
-  const invRef = useRef<HTMLDivElement>(null);
-  const istRef = useRef<HTMLSpanElement>(null);
-  const typedClientRef = useRef<HTMLSpanElement>(null);
-  const demoTotalRef = useRef<HTMLElement>(null);
-  const qqRef = useRef<HTMLDivElement>(null);
-  const tsRef = useRef<HTMLDivElement>(null);
-  const finRef = useRef<HTMLElement>(null);
-  const footRef = useRef<HTMLElement>(null);
-  const bigWordmarkRef = useRef<HTMLDivElement>(null);
+  const donutPctRef = useRef<HTMLSpanElement>(null);
+  const mrRef = useRef<HTMLDivElement>(null);
 
-  const navHiddenRef = useRef(false);
-  const stickyVisibleRef = useRef(false);
   const activeNavRef = useRef('');
-  const shownWaitingRef = useRef((8 * 15000 * 30) / 30);
-  const workspaceThemeRef = useRef(settings.theme);
-
-  useEffect(() => {
-    workspaceThemeRef.current = settings.theme;
-  }, [settings.theme]);
-
-  // Keep html.dark synced with landingTheme while on LandingPage, and restore workspace theme on unmount
-  useEffect(() => {
-    const html = document.documentElement;
-    html.classList.toggle('dark', landingTheme === 'dark');
-    try {
-      window.localStorage.setItem('ig-theme', landingTheme);
-    } catch {
-      // Ignore storage restriction
-    }
-  }, [landingTheme]);
-
-  useEffect(() => {
-    return () => {
-      document.documentElement.classList.toggle('dark', workspaceThemeRef.current !== 'light');
-    };
-  }, []);
-
-  // Smoothly lerp calculator total
-  useEffect(() => {
-    const target = (calcInvoices * calcAvgValue * calcDays) / 30;
-    if (
-      typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-    ) {
-      shownWaitingRef.current = target;
-      setDisplayWaiting(target);
-      return;
-    }
-
-    let rafId = 0;
-    const step = () => {
-      const next = shownWaitingRef.current + (target - shownWaitingRef.current) * 0.18;
-      if (Math.abs(target - next) < 1) {
-        shownWaitingRef.current = target;
-        setDisplayWaiting(target);
-        return;
-      }
-      shownWaitingRef.current = next;
-      setDisplayWaiting(next);
-      rafId = window.requestAnimationFrame(step);
-    };
-    rafId = window.requestAnimationFrame(step);
-    return () => window.cancelAnimationFrame(rafId);
-  }, [calcInvoices, calcAvgValue, calcDays]);
 
   const handleOpenWorkspace = async () => {
     if (busy) return;
@@ -378,37 +344,47 @@ export const LandingPage: React.FC = () => {
     setAuthModalOpen(true);
   };
 
-  const handleToggleTheme = () => {
-    setLandingTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
-  };
-
-  const handleSpotlightMove = (e: React.PointerEvent<HTMLElement>) => {
-    const el = e.currentTarget;
-    const r = el.getBoundingClientRect();
-    el.style.setProperty('--mx', `${e.clientX - r.left}px`);
-    el.style.setProperty('--my', `${e.clientY - r.top}px`);
-  };
-
-  // Unified Lenis smooth scroll + scroll-scrubbed animation engine
   useEffect(() => {
     const root = rootRef.current;
     if (!root || typeof window === 'undefined') return;
 
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    const fullClientText = 'Riya Sharma · Studio North';
+    const heroReveals = Array.from(root.querySelectorAll<HTMLElement>('.hero .rv'));
+    const stepNodes = stepsRef.current
+      ? Array.from(stepsRef.current.querySelectorAll<HTMLElement>('.st'))
+      : [];
 
-    const heroEls = Array.from(root.querySelectorAll<HTMLElement>('.hero .sh, .hero .rv'));
-    const heroTimer = window.setTimeout(() => {
-      heroEls.forEach((el, i) => {
-        if (el.classList.contains('rv')) {
-          el.style.transitionDelay = `${i * 90 + 300}ms`;
-        }
+    if (reduced) {
+      setHeroMounted(true);
+      heroReveals.forEach((el) => el.classList.add('in'));
+      root.querySelectorAll<HTMLElement>('.sh').forEach((el) => el.classList.add('in'));
+      root.querySelectorAll<HTMLElement>('[data-scrub]').forEach((el) => {
+        el.style.opacity = '1';
+        el.style.translate = '0 0px';
+        el.style.setProperty('--k', '1');
+      });
+      if (dwRef.current) dwRef.current.classList.add('in');
+      if (dashRef.current) {
+        dashRef.current.style.setProperty('--rx', '0deg');
+        dashRef.current.style.setProperty('--sc', '1');
+      }
+      if (pgRef.current) pgRef.current.style.width = '100%';
+      stepNodes.forEach((el) => el.classList.add('on'));
+      if (donutPctRef.current) donutPctRef.current.textContent = '67%';
+      return;
+    }
+
+    // Smooth initial hero reveal on mount
+    const mountTimer = window.requestAnimationFrame(() => {
+      setHeroMounted(true);
+      heroReveals.forEach((el, i) => {
+        el.style.transitionDelay = `${i * 75}ms`;
         el.classList.add('in');
       });
-    }, 60);
+    });
 
     // Active nav highlight
-    const sections = ['how', 'features', 'faq']
+    const sections = ['product', 'features', 'how', 'faq']
       .map((id) => document.getElementById(id))
       .filter((el): el is HTMLElement => Boolean(el));
 
@@ -421,268 +397,219 @@ export const LandingPage: React.FC = () => {
           }
         });
       },
-      { rootMargin: '-45% 0px -50% 0px' }
+      { rootMargin: '-40% 0px -50% 0px' }
     );
     sections.forEach((sec) => ioNav.observe(sec));
 
-    const heads = Array.from(root.querySelectorAll<HTMLElement>('.sh.sc')).map((h) => ({
-      el: h,
-      words: Array.from(h.querySelectorAll<HTMLElement>('.wd i')),
-    }));
-
-    const scrubItems = Array.from(root.querySelectorAll<HTMLElement>('[data-scrub]')).map((el) => {
-      const parent = el.parentElement;
-      const siblings = parent
-        ? Array.from(parent.children).filter((c) => c.hasAttribute('data-scrub'))
-        : [];
-      const idx = Math.max(0, siblings.indexOf(el));
-      return {
-        el,
-        i: idx,
-        tr: 0,
-        k: 0,
-      };
-    });
-
-    const invRows = invRef.current ? Array.from(invRef.current.querySelectorAll<HTMLElement>('.ir')) : [];
-    const stepEls = stepsRef.current ? Array.from(stepsRef.current.querySelectorAll<HTMLElement>('li')) : [];
-    const kpiNodes = Array.from(root.querySelectorAll<HTMLElement>('[data-n]'));
-    const scrubCharts = Array.from(root.querySelectorAll<SVGPathElement>('.bc .ln2')).map((p) => ({
-      p,
-      a: p.previousElementSibling as SVGElement | null,
-      host: p.closest<HTMLElement>('[data-scrub]'),
-    }));
-
     const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
-    const seg = (p: number, a: number, b: number) => clamp01((p - a) / (b - a));
-    const ez = (k: number) => 1 - Math.pow(1 - clamp01(k), 3);
+    const easeOut = (t: number) => 1 - Math.pow(1 - t, 3);
 
-    const renderScene = (p: number) => {
-      if (typedClientRef.current) {
-        typedClientRef.current.textContent = fullClientText.slice(
-          0,
-          Math.round(fullClientText.length * seg(p, 0.02, 0.18))
-        );
-      }
+    // Collect bidirectional scroll-scrubbed elements
+    interface ScrubItem {
+      el: HTMLElement;
+      tr: number;
+      delay: number;
+      dist: number;
+    }
+    const scrubItems: ScrubItem[] = Array.from(
+      root.querySelectorAll<HTMLElement>('[data-scrub]')
+    ).map((el) => ({
+      el,
+      tr: 0,
+      delay: Number(el.dataset.scrubDelay || 0),
+      dist: Number(el.dataset.scrubDist || 28),
+    }));
 
-      let sub = 0;
-      invRows.forEach((row, idx) => {
-        const k = ez(seg(p, SCENE_WINDOWS[idx][0], SCENE_WINDOWS[idx][1]));
-        row.style.opacity = String(k);
-        row.style.transform = `translateX(${(1 - k) * -22}px)`;
-        sub += SCENE_ITEMS[idx].amount * k;
-      });
+    // Collect scroll-scrubbed word-split section headings (.sh.sc)
+    interface ScrubHeadingItem {
+      el: HTMLElement;
+      words: HTMLElement[];
+    }
+    const scrubHeadings: ScrubHeadingItem[] = Array.from(
+      root.querySelectorAll<HTMLElement>('.sh.sc')
+    ).map((el) => ({
+      el,
+      words: Array.from(el.querySelectorAll<HTMLElement>('.wd i')),
+    }));
 
-      if (demoTotalRef.current) {
-        demoTotalRef.current.textContent = inr(sub);
-      }
+    // Collect bento SVG line & area fill paths for continuous draw/erase scrub
+    interface BentoLineItem {
+      host: HTMLElement;
+      line: SVGPathElement;
+      area: SVGPathElement | null;
+    }
+    const bentoLines: BentoLineItem[] = Array.from(
+      root.querySelectorAll<SVGPathElement>('.bc .ln2')
+    )
+      .map((line) => {
+        const host = line.closest<HTMLElement>('.bc');
+        if (!host) return null;
+        const prev = line.previousElementSibling;
+        const area = prev instanceof SVGPathElement ? prev : null;
+        return { host, line, area };
+      })
+      .filter((item): item is BentoLineItem => item !== null);
 
-      const sent = p >= 0.66;
-      const paid = p >= 0.84;
-      if (istRef.current) {
-        istRef.current.textContent = paid ? 'Paid' : sent ? 'Sent' : 'Draft';
-        istRef.current.className = `pill ${paid ? 'paid' : sent ? '' : 'dr'}`;
-      }
+    // Collect hero KPI count-up targets for mount + reverse behavior
+    const kpiNodes = Array.from(
+      root.querySelectorAll<HTMLElement>('.dash .kp b[data-n], .fl.f1 b[data-n]')
+    ).map((el) => ({
+      el,
+      target: Number(el.dataset.n || 0),
+      lastVal: -1,
+    }));
 
-      if (qqRef.current) {
-        const q = ez(seg(p, 0.64, 0.74));
-        qqRef.current.style.opacity = String(q);
-        qqRef.current.style.transform = `scale(${0.8 + 0.2 * q})`;
-      }
-
-      if (tsRef.current) {
-        tsRef.current.textContent = paid
-          ? 'Payment received · UPI ₹7,080'
-          : 'Sent to riya@studionorth.in';
-        tsRef.current.style.opacity = String(
-          p < 0.66 ? 0 : paid ? ez(seg(p, 0.84, 0.9)) : ez(seg(p, 0.66, 0.72))
-        );
-      }
-
-      const activeStep = p < 0.2 ? 0 : p < 0.6 ? 1 : p < 0.8 ? 2 : 3;
-      stepEls.forEach((li, idx) => {
-        li.classList.toggle('on', idx === activeStep);
-      });
-
-      if (pgRef.current && stepsRef.current) {
-        const trackHeight = Math.max(0, stepsRef.current.offsetHeight - 44);
-        pgRef.current.style.height = `${seg(p, 0.02, 0.92) * trackHeight}px`;
+    const setRupeeNode = (node: (typeof kpiNodes)[number], k: number) => {
+      const val = Math.round(node.target * clamp01(k));
+      if (val !== node.lastVal) {
+        node.lastVal = val;
+        node.el.textContent = `₹${val.toLocaleString('en-IN')}`;
       }
     };
 
-    if (reduced) {
-      heroEls.forEach((el) => el.classList.add('in'));
-      heads.forEach((h) => {
-        h.words.forEach((w) => {
-          w.style.transform = 'none';
-        });
-      });
-      scrubItems.forEach((o) => {
-        o.el.style.opacity = '1';
-        o.el.style.translate = 'none';
-        o.el.style.setProperty('--k', '1');
-      });
-      kpiNodes.forEach((node) => {
-        const target = Number(node.dataset.n || 0);
-        node.textContent = inr(target);
-      });
-      renderScene(1);
-      return () => {
-        window.clearTimeout(heroTimer);
-        ioNav.disconnect();
-      };
-    }
-
-    let lastY = window.scrollY;
-    let lastTickY = -1;
-    let lastTickVh = -1;
-    let lastTickMaxScroll = -1;
+    let lastDonutPct = -1;
 
     const tick = () => {
       const y = window.scrollY;
       const vh = window.innerHeight || 800;
-      const maxScroll = Math.max(0, document.documentElement.scrollHeight - vh);
-      if (y === lastTickY && vh === lastTickVh && maxScroll === lastTickMaxScroll) {
-        return;
-      }
-      lastTickY = y;
-      lastTickVh = vh;
-      lastTickMaxScroll = maxScroll;
+      const docHeight = document.documentElement.scrollHeight;
+      const maxScroll = Math.max(1, docHeight - vh);
+      const remaining = Math.max(0, maxScroll - y);
+      const scrollFraction = clamp01(y / maxScroll);
 
-      const pct = maxScroll > 0 ? clamp01(y / maxScroll) : 0;
+      // Top scroll progress hairline & ambient gradient drift
       if (progRef.current) {
-        progRef.current.style.transform = `scaleX(${pct})`;
+        progRef.current.style.transform = `scaleX(${scrollFraction.toFixed(4)})`;
       }
-      root.style.setProperty('--gy', pct.toFixed(4));
+      root.style.setProperty('--gy', scrollFraction.toFixed(4));
 
-      if (y <= 120) {
-        if (navHiddenRef.current) {
-          navHiddenRef.current = false;
-          setNavHidden(false);
-        }
-        lastY = y;
-      } else if (Math.abs(y - lastY) > 6) {
-        const hide = y > lastY && y > 200;
-        if (navHiddenRef.current !== hide) {
-          navHiddenRef.current = hide;
-          setNavHidden(hide);
-          if (hide) setMobileMenuOpen(false);
-        }
-        lastY = y;
-      }
-
-      if (y < 400 && activeNavRef.current !== '') {
+      if (y < 240 && activeNavRef.current !== '') {
         activeNavRef.current = '';
         setActiveNavSection('');
       }
 
-      if (finRef.current) {
-        const showStk = y > vh * 0.9 && finRef.current.getBoundingClientRect().top > vh * 0.6;
-        if (stickyVisibleRef.current !== showStk) {
-          stickyVisibleRef.current = showStk;
-          setStickyBarVisible(showStk);
-        }
-      }
-
-      // Pain thread scroll progress
-      if (painGridRef.current) {
-        const pTop = painGridRef.current.getBoundingClientRect().top;
-        painGridRef.current.style.setProperty(
-          '--sp',
-          clamp01((vh * 0.9 - pTop) / (vh * 0.7)).toFixed(4)
-        );
-      }
-
-      // Hero parallax & 3D dashboard scrub
+      // Hero text & top horizon arc bidirectional parallax
       if (heroTextRef.current) {
-        heroTextRef.current.style.translate = `0 ${y * 0.14}px`;
-        heroTextRef.current.style.opacity = String(Math.max(0, 1 - y / 760));
+        const heroOpacity = clamp01(1 - y / Math.max(420, vh * 0.62));
+        heroTextRef.current.style.translate = `0 ${(y * 0.22).toFixed(2)}px`;
+        heroTextRef.current.style.opacity = heroOpacity.toFixed(4);
       }
       if (arc1Ref.current) {
-        arc1Ref.current.style.translate = `0 ${y * 0.12}px`;
+        arc1Ref.current.style.translate = `0 ${(y * 0.1).toFixed(2)}px`;
       }
 
+      // Hero 3D dashboard perspective tilt, floating UPI/QR cards & live chart
       if (dwRef.current && dashRef.current) {
         const r = dwRef.current.getBoundingClientRect();
-        const k = clamp01(1 - (r.top - vh * 0.15) / (vh * 0.7));
-        const kk = ez(clamp01((vh * 0.92 - r.top) / (vh * 0.55)));
-        dashRef.current.style.setProperty('--rx', `${16 * (1 - k)}deg`);
-        dashRef.current.style.setProperty('--sc', String(0.93 + 0.07 * k));
-        if (flRef.current) {
-          flRef.current.style.translate = `0 ${-k * 50}px`;
+        const k = clamp01(1 - (r.top - vh * 0.14) / (vh * 0.68));
+        dashRef.current.style.setProperty('--rx', `${(14 * (1 - k)).toFixed(2)}deg`);
+        dashRef.current.style.setProperty('--sc', (0.94 + 0.06 * k).toFixed(4));
+        if (f1Ref.current) {
+          f1Ref.current.style.translate = `0 ${(-k * 58).toFixed(2)}px`;
         }
-        kpiNodes.forEach((node) => {
-          const target = Number(node.dataset.n || 0);
-          node.textContent = inr(target * kk);
+        if (f2Ref.current) {
+          f2Ref.current.style.translate = `0 ${(-k * 40).toFixed(2)}px`;
+        }
+
+        const dashVisible = r.top < vh * 0.94 && r.bottom > 60;
+        dwRef.current.classList.toggle('in', dashVisible);
+
+        const kpiK = clamp01((k - 0.05) / 0.45);
+        const displayK = y <= 24 && r.top < vh * 0.88 ? 1 : kpiK;
+        kpiNodes.forEach((n) => setRupeeNode(n, displayK));
+      }
+
+      // Bidirectional word-by-word heading scrub
+      scrubHeadings.forEach((h) => {
+        const r = h.el.getBoundingClientRect();
+        const minTop = r.top - remaining;
+        const rawEnd = vh * 0.56;
+        const effEnd = Math.max(rawEnd, minTop + 14);
+        const effStart = Math.max(vh * 0.95, effEnd + 110);
+        const p = clamp01((effStart - r.top) / (effStart - effEnd));
+        const len = Math.max(1, h.words.length);
+
+        h.words.forEach((w, idx) => {
+          const share = Math.min(0.45, 0.45 / len);
+          const local = clamp01((p - idx * share) / (1 - share * (len - 1)));
+          const eased = easeOut(local);
+          w.style.transform = `translateY(${((1 - eased) * 112).toFixed(2)}%) rotate(${((1 - eased) * 4).toFixed(2)}deg)`;
+        });
+      });
+
+      // Bidirectional scroll-scrubbed blocks, staggered cards, chips & charts
+      scrubItems.forEach((item) => {
+        const naturalTop = item.el.getBoundingClientRect().top - item.tr;
+        const minTop = naturalTop - remaining;
+        const rawEnd = vh * 0.62;
+        const effEnd = Math.max(rawEnd, minTop + 14);
+        const effStart = Math.max(vh * 0.96, effEnd + 110);
+
+        const baseK = clamp01((effStart - naturalTop) / (effStart - effEnd));
+        const k = item.delay > 0 ? clamp01((baseK - item.delay) / (1 - item.delay)) : baseK;
+        const eased = easeOut(k);
+        const tr = (1 - eased) * item.dist;
+
+        item.tr = tr;
+        item.el.style.opacity = clamp01(k * 1.45).toFixed(4);
+        item.el.style.translate = `0 ${tr.toFixed(2)}px`;
+        item.el.style.setProperty('--k', k.toFixed(4));
+      });
+
+      // Bento card 2 continuous SVG draw / erase
+      bentoLines.forEach((c) => {
+        const hostK = Number(c.host.style.getPropertyValue('--k')) || 0;
+        const drawK = clamp01(hostK * 1.25);
+        c.line.style.strokeDashoffset = (1 - drawK).toFixed(4);
+        if (c.area) {
+          c.area.style.opacity = drawK.toFixed(4);
+        }
+      });
+
+      // Bento card 3 donut percentage bidirectional count
+      if (donutPctRef.current) {
+        const donutHost = donutPctRef.current.closest<HTMLElement>('.bc');
+        const hostK = donutHost ? Number(donutHost.style.getPropertyValue('--k')) || 0 : 0;
+        const pct = Math.round(67 * clamp01(hostK));
+        if (pct !== lastDonutPct) {
+          lastDonutPct = pct;
+          donutPctRef.current.textContent = `${pct}%`;
+        }
+      }
+
+      // Four steps horizontal progress flow bar (forward + reverse)
+      if (stepsRef.current && pgRef.current) {
+        const b = stepsRef.current.getBoundingClientRect();
+        const minTop = b.top - remaining;
+        const effEnd = Math.max(vh * 0.35, minTop + 8);
+        const effStart = Math.max(vh * 0.85, effEnd + 120);
+        const q = clamp01((effStart - b.top) / (effStart - effEnd));
+        pgRef.current.style.width = `${(q * 100).toFixed(2)}%`;
+        stepNodes.forEach((el, i) => {
+          el.classList.toggle('on', q >= i / 4 + 0.04);
         });
       }
 
-      // Marquee moves smoothly with scroll and reverses when scrolling up
+      // Closing horizon arc drift
+      if (finRef.current && arc2Ref.current) {
+        const fr = finRef.current.getBoundingClientRect();
+        const fk = clamp01((vh - fr.top) / (vh * 0.9));
+        arc2Ref.current.style.translate = `0 ${((1 - fk) * 64).toFixed(2)}px`;
+      }
+
+      // Project roles marquee follows scroll smoothly
       if (mrRef.current) {
         const half = mrRef.current.scrollWidth / 2;
         if (half > 0) {
-          mrRef.current.style.transform = `translateX(${-((y * 0.5) % half)}px)`;
+          mrRef.current.style.transform = `translateX(${(-((y * 0.5) % half)).toFixed(2)}px)`;
         }
-      }
-
-      // Sticky scroll-scrubbed invoice scene
-      if (sceneRef.current) {
-        const sr = sceneRef.current.getBoundingClientRect();
-        const span = Math.max(1, sr.height - vh);
-        renderScene(clamp01(-sr.top / span));
-      }
-
-      // Headings, word by word
-      heads.forEach((o) => {
-        const b = (vh * 0.92 - o.el.getBoundingClientRect().top) / (vh * 0.28);
-        const n = o.words.length;
-        o.words.forEach((w, idx) => {
-          const v = ez(clamp01(b * (1 + n * 0.15) - idx * 0.15));
-          w.style.transform = `translateY(${(1 - v) * 112}%) rotate(${(1 - v) * 4}deg)`;
-        });
-      });
-
-      // Cards & blocks rise into place
-      const itemMap = new Map<HTMLElement, number>();
-      scrubItems.forEach((o) => {
-        const naturalTop = o.el.getBoundingClientRect().top - o.tr;
-        const remaining = Math.max(0, maxScroll - y);
-        const start = vh * 0.97;
-        const maxReachableTop = naturalTop - remaining;
-        const baseEnd = start - vh * 0.34;
-        const effectiveEnd = Math.min(start - 80, Math.max(baseEnd, maxReachableTop + 8));
-        const raw = clamp01((start - naturalTop) / Math.max(80, start - effectiveEnd) - o.i * 0.14);
-        const v = ez(raw);
-        o.tr = (1 - v) * 40;
-        o.k = v;
-        itemMap.set(o.el, v);
-        o.el.style.opacity = v.toFixed(4);
-        o.el.style.translate = `0 ${o.tr.toFixed(2)}px`;
-        o.el.style.setProperty('--k', v.toFixed(4));
-      });
-
-      // Charts draw & erase with their card
-      scrubCharts.forEach((c) => {
-        const hostK = c.host ? itemMap.get(c.host) || 0 : 0;
-        const d = 1 - clamp01(hostK * 1.25);
-        c.p.style.strokeDashoffset = d.toFixed(4);
-        if (c.a) c.a.style.opacity = (1 - d).toFixed(4);
-      });
-
-      // Closing arc rises smoothly & footer wordmark lifts
-      if (finRef.current && arc2Ref.current) {
-        const fr = finRef.current.getBoundingClientRect();
-        arc2Ref.current.style.translate = `0 ${-clamp01(1 - fr.top / vh) * 120}px`;
-      }
-      if (footRef.current && bigWordmarkRef.current) {
-        const ft = footRef.current.getBoundingClientRect();
-        const kf = ez(clamp01((vh - ft.top - 40) / Math.max(1, ft.height * 0.8)));
-        bigWordmarkRef.current.style.opacity = (0.2 + 0.8 * kf).toFixed(4);
-        bigWordmarkRef.current.style.transform = `translateY(${((1 - kf) * 50).toFixed(2)}px)`;
       }
     };
 
-    const lenis = new Lenis({ lerp: 0.085 });
+    const lenis = new Lenis({
+      lerp: 0.085,
+      smoothWheel: true,
+    });
     lenis.on('scroll', tick);
 
     let rafId = 0;
@@ -707,6 +634,15 @@ export const LandingPage: React.FC = () => {
     };
     anchors.forEach((a) => a.addEventListener('click', onAnchorClick));
 
+    const spotlightCards = Array.from(root.querySelectorAll<HTMLElement>('.bc, .cap-card'));
+    const onCardPointerMove = (e: PointerEvent) => {
+      const card = e.currentTarget as HTMLElement;
+      const rect = card.getBoundingClientRect();
+      card.style.setProperty('--mx', `${(e.clientX - rect.left).toFixed(1)}px`);
+      card.style.setProperty('--my', `${(e.clientY - rect.top).toFixed(1)}px`);
+    };
+    spotlightCards.forEach((c) => c.addEventListener('pointermove', onCardPointerMove));
+
     let nativeRaf = 0;
     const onNativeOrResize = () => {
       if (!nativeRaf) {
@@ -722,9 +658,10 @@ export const LandingPage: React.FC = () => {
     window.addEventListener('resize', onNativeOrResize, { passive: true });
 
     return () => {
-      window.clearTimeout(heroTimer);
+      window.cancelAnimationFrame(mountTimer);
       ioNav.disconnect();
       anchors.forEach((a) => a.removeEventListener('click', onAnchorClick));
+      spotlightCards.forEach((c) => c.removeEventListener('pointermove', onCardPointerMove));
       window.removeEventListener('scroll', onNativeOrResize);
       window.removeEventListener('resize', onNativeOrResize);
       if (nativeRaf) window.cancelAnimationFrame(nativeRaf);
@@ -734,58 +671,62 @@ export const LandingPage: React.FC = () => {
     };
   }, []);
 
-  const isDark = landingTheme === 'dark';
-  const dailyOutOfAccount = (calcInvoices * calcAvgValue) / 30;
-  const meterPct = Math.min(100, Math.max(0, (calcDays / 90) * 100));
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      window.dispatchEvent(new Event('resize'));
+    }, 340);
+    return () => window.clearTimeout(timer);
+  }, [openFaq]);
+
+  const filteredTrackRows = useMemo(
+    () =>
+      statusFilter === 'all'
+        ? TRACK_ROWS
+        : TRACK_ROWS.filter((row) => row.status === statusFilter),
+    [statusFilter]
+  );
 
   return (
     <div ref={rootRef} className="ig-landing">
       <div className="amb" aria-hidden="true" />
       <div className="prog" ref={progRef} aria-hidden="true" />
 
-      <nav className={`ig-nav ${navHidden ? 'hd' : ''}`} aria-label="Main navigation">
+      <nav className="ig-nav" aria-label="Main navigation">
         <a className="logo" href="#top">
-          <span
-            role="img"
-            aria-label="INVO GEN logo"
-            className="brand-logo-mark w-5 h-5"
-          />
+          <span className="logo-badge" aria-hidden="true">
+            <span className="brand-logo-mark w-3.5 h-3.5 !bg-current" />
+          </span>
           <span>INVO GEN</span>
         </a>
 
         <div className="nl">
-          <a href="#how" className={activeNavSection === 'how' ? 'act' : undefined}>
-            How it works
+          <a href="#product" className={activeNavSection === 'product' ? 'act' : undefined}>
+            Product
           </a>
           <a href="#features" className={activeNavSection === 'features' ? 'act' : undefined}>
             Features
           </a>
+          <a href="#how" className={activeNavSection === 'how' ? 'act' : undefined}>
+            How it works
+          </a>
           <a href="#faq" className={activeNavSection === 'faq' ? 'act' : undefined}>
             FAQ
           </a>
+          {isSignedInCloud && (
+            <button
+              type="button"
+              onClick={handleContinueToDashboard}
+              className="btn p sm ml-2"
+            >
+              Dashboard <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
 
         <div className="ctl">
           <button
             type="button"
-            className="theme-btn"
-            onClick={handleToggleTheme}
-            aria-label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
-            title={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
-          >
-            {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={handleOpenWorkspace}
-            className="btn p sm nav-cta"
-          >
-            {busy ? 'Opening...' : 'Create Your Invoice'}
-          </button>
-          <button
-            type="button"
-            className="theme-btn mobile-menu-btn"
+            className="mobile-menu-btn"
             onClick={() => setMobileMenuOpen((o) => !o)}
             aria-expanded={mobileMenuOpen}
             aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
@@ -795,13 +736,13 @@ export const LandingPage: React.FC = () => {
         </div>
 
         {mobileMenuOpen && (
-          <div className="mobile-drawer" role="menu" aria-label="Mobile sections">
+          <div className="mobile-drawer" role="menu" aria-label="Mobile navigation">
             <a
-              href="#how"
-              className={activeNavSection === 'how' ? 'act' : undefined}
+              href="#product"
+              className={activeNavSection === 'product' ? 'act' : undefined}
               onClick={() => setMobileMenuOpen(false)}
             >
-              How it works
+              Product
             </a>
             <a
               href="#features"
@@ -811,6 +752,13 @@ export const LandingPage: React.FC = () => {
               Features
             </a>
             <a
+              href="#how"
+              className={activeNavSection === 'how' ? 'act' : undefined}
+              onClick={() => setMobileMenuOpen(false)}
+            >
+              How it works
+            </a>
+            <a
               href="#faq"
               className={activeNavSection === 'faq' ? 'act' : undefined}
               onClick={() => setMobileMenuOpen(false)}
@@ -818,27 +766,44 @@ export const LandingPage: React.FC = () => {
               FAQ
             </a>
             <div className="mobile-drawer-actions">
-              <button
-                type="button"
-                className="btn sm"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  openAuth('login');
-                }}
-              >
-                Sign In
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                className="btn p sm"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  void handleOpenWorkspace();
-                }}
-              >
-                {busy ? 'Opening...' : 'Create Invoice'}
-              </button>
+              {isSignedInCloud ? (
+                <>
+                  <button
+                    type="button"
+                    className="btn p sm col-span-2"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      handleContinueToDashboard();
+                    }}
+                  >
+                    Continue to Dashboard <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      openAuth('login');
+                    }}
+                  >
+                    Sign In
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className="btn p sm"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      void handleOpenWorkspace();
+                    }}
+                  >
+                    {busy ? 'Opening...' : 'Create Invoice'}
+                  </button>
+                </>
+              )}
             </div>
           </div>
         )}
@@ -847,61 +812,89 @@ export const LandingPage: React.FC = () => {
       <main id="top">
         <header className="hero">
           <div className="arc" ref={arc1Ref} aria-hidden="true" />
-          <div ref={heroTextRef} className="w" style={{ position: 'relative' }}>
-            <i className="gd" aria-hidden="true" />
+          <div className="w" ref={heroTextRef} style={{ position: 'relative' }}>
             <div className="badge rv">
-              <i aria-hidden="true" />
-              Invoicing, simplified
+              {isSignedInCloud && landingGreeting ? (
+                <>
+                  <Sparkles className="w-3.5 h-3.5 text-[var(--pri)]" aria-hidden="true" />
+                  <span>{landingGreeting.title}</span>
+                </>
+              ) : (
+                <>
+                  <i aria-hidden="true" />
+                  Invoicing, simplified
+                </>
+              )}
             </div>
             <SplitHeading
               as="h1"
-              segments={[
+              heroIn={heroMounted}
+              parts={[
                 { text: 'Invoices that ' },
                 { text: 'fill themselves in,', accent: true },
-                { br: true },
+                { text: '', breakBefore: true },
                 { text: 'so you get ' },
                 { text: 'paid faster', accent: true },
               ]}
             />
             <p className="lead rv">
-              Create, send and track invoices in minutes. Made for freelancers.
+              {isSignedInCloud && landingGreeting
+                ? landingGreeting.subtitle
+                : 'Create, send and track invoices in minutes. Made for freelancers.'}
             </p>
             <div className="cta rv">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={handleOpenWorkspace}
-                className="btn p"
-              >
-                {busy ? 'Opening...' : 'Create Your Invoice'}
-              </button>
+              {isSignedInCloud ? (
+                <button
+                  type="button"
+                  onClick={handleContinueToDashboard}
+                  className="btn p"
+                >
+                  Continue to Dashboard <ArrowRight className="w-4 h-4" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleOpenWorkspace}
+                  className="btn p"
+                >
+                  {busy ? 'Opening...' : 'Create Your Invoice'}
+                </button>
+              )}
               <a className="btn" href="#features">
                 Explore Features
               </a>
             </div>
-            <p className="signin-row rv">
-              <button
-                type="button"
-                onClick={() => openAuth('login')}
-                className="signin-link"
-              >
-                Sign in to existing workspace →
-              </button>
-            </p>
+            {!isSignedInCloud ? (
+              <p className="signin-row rv">
+                <button
+                  type="button"
+                  onClick={() => openAuth('login')}
+                  className="signin-link"
+                >
+                  Sign in to existing workspace →
+                </button>
+              </p>
+            ) : (
+              <p className="signin-row rv text-xs text-[var(--mute)]">
+                Signed in as {activeUserName || activeUserEmail}
+              </p>
+            )}
           </div>
 
           <div className="dw rv" ref={dwRef}>
             <div className="dash" ref={dashRef}>
               <div className="side">
                 <b>
-                  <span aria-hidden="true" className="brand-logo-mark w-3.5 h-3.5" />
+                  <span className="brand-logo-mark w-3.5 h-3.5" aria-hidden="true" />
                   INVO GEN
                 </b>
                 <span className="on">Overview</span>
                 <span>Invoices</span>
                 <span>Clients</span>
-                <span>Projects</span>
+                <span>Quotes</span>
                 <span>Payments</span>
+                <span>Transactions</span>
                 <span>Reports</span>
                 <span>Settings</span>
               </div>
@@ -926,12 +919,12 @@ export const LandingPage: React.FC = () => {
                   </div>
                 </div>
                 <div className="row2">
-                  <div className="pn">
+                  <div className="pn cs">
                     Revenue overview
+                    <span className="tip">₹2,000 · Nov</span>
                     <AreaLineChart
                       data={[20, 34, 28, 46, 40, 62, 54, 78, 70, 92]}
-                      gradientId="g0"
-                      className="ch"
+                      gradientId="hero-rev-grad"
                     />
                   </div>
                   <div className="pn">
@@ -950,21 +943,25 @@ export const LandingPage: React.FC = () => {
                     </div>
                     <div className="tr">
                       <span>INV-0040</span>
-                      <i className="pill pend">Pending</i>
+                      <i className="pill pend">Partially Paid</i>
                     </div>
                   </div>
                 </div>
               </div>
             </div>
 
-            <div className="fl" ref={flRef}>
+            <div className="fl f1" ref={f1Ref}>
               <span>Payment received · UPI</span>
               <b data-n="2000">₹2,000</b>
+            </div>
+            <div className="fl f2" ref={f2Ref}>
+              <QrCodeGraphic className="qr" cutoutFill="var(--card)" />
+              <span>Scan to pay</span>
             </div>
           </div>
         </header>
 
-        <section className="mq" aria-label="Who Invo Gen is for">
+        <section className="mq" aria-label="Built for freelancers who bill by the project">
           <p>Built for people who bill by the project</p>
           <div className="mt">
             <div className="mr" ref={mrRef}>
@@ -975,272 +972,261 @@ export const LandingPage: React.FC = () => {
           </div>
         </section>
 
-        <section className="blk" id="pain">
-          <div className="w pg" ref={painGridRef}>
-            <div data-scrub="1">
-              <SplitHeading
-                as="h2"
-                scrub
-                segments={[
-                  { text: 'Every freelancer knows ' },
-                  { text: 'this thread', accent: true },
-                ]}
-              />
-              <p className="lead" style={{ marginTop: 16 }}>
-                You did the work. Now you are writing the follow-up nobody likes to send.
-              </p>
-              <div className="fix">
-                <b>Invo Gen ends the thread.</b> Every invoice carries its own status and a UPI QR,
-                so there is nothing to explain and nothing to resend.
-              </div>
-            </div>
-
-            <div className="chat" aria-label="Example of a client conversation about an unpaid invoice">
-              <div className="bub me" style={{ '--i': 0 } as React.CSSProperties}>
-                Hi Riya, the invoice for the reel edit is attached.
-              </div>
-              <div className="bub cl" style={{ '--i': 1 } as React.CSSProperties}>
-                Thanks! Will check.
-              </div>
-              <div className="gp" style={{ '--i': 2 } as React.CSSProperties}>
-                3 days later
-              </div>
-              <div className="bub me" style={{ '--i': 3 } as React.CSSProperties}>
-                Just checking you got it?
-              </div>
-              <div className="bub cl" style={{ '--i': 4 } as React.CSSProperties}>
-                Which one? Can you resend?
-              </div>
-              <div className="gp" style={{ '--i': 5 } as React.CSSProperties}>
-                A week later
-              </div>
-              <div className="bub me" style={{ '--i': 6 } as React.CSSProperties}>
-                Following up on the payment, whenever you can.
-              </div>
-              <div className="seen" style={{ '--i': 7 } as React.CSSProperties}>
-                Seen
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section
-          className="scene"
-          id="how"
-          ref={sceneRef}
-          aria-label="How an invoice goes from blank to paid"
-        >
-          <div className="stick">
-            <div className="w scene-grid">
-              <div>
-                <SplitHeading
-                  as="h2"
-                  scrub
-                  segments={[
-                    { text: 'From blank page to ', muted: true },
-                    { text: 'paid', accent: true },
-                  ]}
-                />
-                <p className="lead" style={{ marginTop: 16 }}>
-                  Scroll to follow one invoice from the first keystroke to the final payment.
-                </p>
-                <ol className="stp" ref={stepsRef}>
-                  <div className="pl" ref={pgRef} aria-hidden="true" />
-                  <li>
-                    <div className="n">1</div>
-                    <div>
-                      <h3>Create</h3>
-                      <p>Pick a client and the details fall into place.</p>
-                    </div>
-                  </li>
-                  <li>
-                    <div className="n">2</div>
-                    <div>
-                      <h3>Add the work</h3>
-                      <p>Items add up on their own. Turn GST on only when you need it.</p>
-                    </div>
-                  </li>
-                  <li>
-                    <div className="n">3</div>
-                    <div>
-                      <h3>Send</h3>
-                      <p>Share it with a UPI QR clients can scan.</p>
-                    </div>
-                  </li>
-                  <li>
-                    <div className="n">4</div>
-                    <div>
-                      <h3>Get paid</h3>
-                      <p>The status updates the moment money lands.</p>
-                    </div>
-                  </li>
-                </ol>
-              </div>
-
-              <div className="inv" id="inv" ref={invRef}>
-                <div className="ih">
-                  <b>INVOICE</b>
-                  <span className="pill dr" ref={istRef}>
-                    Draft
-                  </span>
-                </div>
-                <div className="ic">
-                  <small>Billed to</small>
-                  <span className="ty" ref={typedClientRef} />
-                </div>
-                {SCENE_ITEMS.map((item) => (
-                  <div className="ir" key={item.label}>
-                    <span>{item.label}</span>
-                    <b>{item.formatted}</b>
-                  </div>
-                ))}
-                <div className="it">
-                  <span>Total</span>
-                  <b ref={demoTotalRef}>₹0</b>
-                </div>
-                <div className="ft">
-                  <div className="qq-sm" ref={qqRef}>
-                    <QrCodeGraphic />
-                  </div>
-                  <div className="ts" ref={tsRef} />
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section className="blk" id="cost" style={{ paddingTop: 20 }}>
+        <section className="blk ctr" id="product">
           <div className="w">
             <SplitHeading
               as="h2"
               scrub
-              segments={[
-                { text: 'What does ' },
-                { text: 'waiting', accent: true },
-                { text: ' cost you?' },
+              parts={[
+                { text: 'Everything in ' },
+                { text: 'one workspace', accent: true },
               ]}
             />
-            <p className="lead" style={{ marginTop: 16 }} data-scrub="1">
-              Move the sliders to see how much of your income is sitting in other people’s inboxes.
-            </p>
-            <div className="calc">
-              <div className="cc" data-scrub="1">
-                <div className="fld">
-                  <label htmlFor="cI">
-                    Invoices per month <output htmlFor="cI">{calcInvoices}</output>
-                  </label>
-                  <input
-                    id="cI"
-                    type="range"
-                    min={1}
-                    max={30}
-                    value={calcInvoices}
-                    onChange={(e) => setCalcInvoices(Number(e.target.value))}
-                  />
+            <div
+              className="seg"
+              data-scrub="1"
+              data-scrub-dist="22"
+              role="tablist"
+              aria-label="Workspace capabilities"
+            >
+              {WORKSPACE_TABS.map((t, idx) => (
+                <button
+                  key={t.label}
+                  type="button"
+                  role="tab"
+                  aria-selected={workspaceTab === idx}
+                  onClick={() => setWorkspaceTab(idx)}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+            <p className="cap">{WORKSPACE_TABS[workspaceTab].caption}</p>
+
+            <div className="pw" data-scrub="1" data-scrub-dist="32">
+              <div className="win">
+                <div className="wt">
+                  <i aria-hidden="true" />
+                  <i aria-hidden="true" />
+                  <i aria-hidden="true" />
+                  <span>invo-gen / workspace</span>
                 </div>
-                <div className="fld">
-                  <label htmlFor="cV">
-                    Average invoice <output htmlFor="cV">{inr(calcAvgValue)}</output>
-                  </label>
-                  <input
-                    id="cV"
-                    type="range"
-                    min={1000}
-                    max={100000}
-                    step={1000}
-                    value={calcAvgValue}
-                    onChange={(e) => setCalcAvgValue(Number(e.target.value))}
-                  />
+
+                {/* Tab 0: Create */}
+                <div className={`scr g2 ${workspaceTab === 0 ? 'on' : ''}`}>
+                  <div style={{ display: 'grid', gap: 10, alignContent: 'start' }}>
+                    <div className="fld">
+                      <span>Bill to</span>
+                      <b>Client</b>
+                    </div>
+                    <div className="fld">
+                      <span>Currency</span>
+                      <b>INR (₹)</b>
+                    </div>
+                    <div className="pn">
+                      <div className="tr" style={{ borderTop: 0, marginTop: 0 }}>
+                        <span>Logo design</span>
+                        <b>₹4,000</b>
+                      </div>
+                      <div className="tr">
+                        <span>Video edit</span>
+                        <b>₹6,500</b>
+                      </div>
+                      <div className="tr">
+                        <span>Motion pack</span>
+                        <b>₹3,500</b>
+                      </div>
+                    </div>
+                    <div className="fld">
+                      <span>Tax (GST 18%)</span>
+                      <button
+                        type="button"
+                        className="tog"
+                        aria-pressed={gstEnabled}
+                        aria-label="Toggle GST"
+                        onClick={() => setGstEnabled((v) => !v)}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="paper">
+                    <small style={{ letterSpacing: '0.14em', color: '#6b7280' }}>INVOICE</small>
+                    <b
+                      className="font-inter-num"
+                      style={{
+                        fontWeight: 500,
+                        fontSize: 20,
+                        margin: '4px 0 12px',
+                        display: 'block',
+                      }}
+                    >
+                      INV-0044
+                    </b>
+                    <div className="r">
+                      <span>Logo design</span>
+                      <span className="font-inter-num">₹4,000</span>
+                    </div>
+                    <div className="r">
+                      <span>Video edit</span>
+                      <span className="font-inter-num">₹6,500</span>
+                    </div>
+                    <div className="r">
+                      <span>Motion pack</span>
+                      <span className="font-inter-num">₹3,500</span>
+                    </div>
+                    {gstEnabled && (
+                      <div className="r">
+                        <span>
+                          GST <span className="font-inter-num">18%</span>
+                        </span>
+                        <span className="font-inter-num">₹2,520</span>
+                      </div>
+                    )}
+                    <div className="tt">
+                      <span>Total</span>
+                      <b>{gstEnabled ? '₹16,520' : '₹14,000'}</b>
+                    </div>
+                  </div>
                 </div>
-                <div className="fld">
-                  <label htmlFor="cD">
-                    Days clients take to pay <output htmlFor="cD">{calcDays} days</output>
-                  </label>
-                  <input
-                    id="cD"
-                    type="range"
-                    min={7}
-                    max={90}
-                    value={calcDays}
-                    onChange={(e) => setCalcDays(Number(e.target.value))}
-                  />
+
+                {/* Tab 1: Track */}
+                <div className={`scr ${workspaceTab === 1 ? 'on' : ''}`}>
+                  <div className="fp2" role="group" aria-label="Filter invoice status">
+                    {TRACK_FILTERS.map((f) => (
+                      <button
+                        key={f}
+                        type="button"
+                        aria-pressed={statusFilter === f}
+                        onClick={() => setStatusFilter(f)}
+                      >
+                        {f === 'all' ? 'All' : f}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="pn tb">
+                    {filteredTrackRows.map((row, idx) => (
+                      <div
+                        key={row.number}
+                        className="tr"
+                        style={idx === 0 ? { borderTop: 0, marginTop: 0 } : undefined}
+                      >
+                        <span>{row.number}</span>
+                        <span>{row.amount}</span>
+                        <i className={row.pillClass}>{row.status}</i>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-              </div>
-              <div className="cc res" data-scrub="1">
-                <small>Waiting on clients at any moment, on average</small>
-                <div className="rn">{inr(displayWaiting)}</div>
-                <div className="meter" aria-hidden="true">
-                  <i style={{ width: `${meterPct}%` }} />
+
+                {/* Tab 2: Get paid */}
+                <div className={`scr g2 ${workspaceTab === 2 ? 'on' : ''}`}>
+                  <div style={{ display: 'grid', gap: 12, alignContent: 'start' }}>
+                    <div className="pn">
+                      Received this month
+                      <b className="big">{paymentRecorded ? '₹4,800' : '₹3,400'}</b>
+                      <small className="font-inter-num">
+                        {paymentRecorded ? '4 payments' : '3 payments'}
+                      </small>
+                    </div>
+                    <div className="pn tb">
+                      {paymentRecorded && (
+                        <div className="tr" style={{ borderTop: 0, marginTop: 0 }}>
+                          <span>Today · UPI</span>
+                          <span>₹1,400</span>
+                          <i className="pill paid">Received</i>
+                        </div>
+                      )}
+                      <div
+                        className="tr"
+                        style={!paymentRecorded ? { borderTop: 0, marginTop: 0 } : undefined}
+                      >
+                        <span>28 Nov · UPI</span>
+                        <span>₹2,000</span>
+                        <i className="pill paid">Received</i>
+                      </div>
+                      <div className="tr">
+                        <span>12 Nov · UPI</span>
+                        <span>₹600</span>
+                        <i className="pill paid">Received</i>
+                      </div>
+                      <div className="tr">
+                        <span>10 Nov · Bank</span>
+                        <span>₹600</span>
+                        <i className="pill pend">Partially Paid</i>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="pn" style={{ display: 'grid', gap: 10, alignContent: 'start' }}>
+                    <span
+                      style={{
+                        fontFamily: 'var(--h)',
+                        fontWeight: 400,
+                        fontSize: 18,
+                        color: 'var(--ink)',
+                      }}
+                    >
+                      Record payment
+                    </span>
+                    <div className="fld">
+                      <span>Method</span>
+                      <b>UPI</b>
+                    </div>
+                    <div className="fld">
+                      <span>Amount</span>
+                      <b>₹1,400</b>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn p"
+                      disabled={paymentRecorded}
+                      onClick={() => setPaymentRecorded(true)}
+                      style={{ justifyContent: 'center' }}
+                    >
+                      {paymentRecorded ? 'Recorded ✓' : 'Record payment'}
+                    </button>
+                  </div>
                 </div>
-                <p>
-                  Every extra day a client takes keeps <b>{inr(dailyOutOfAccount)}</b> out of your
-                  account. Clear invoices with a QR make paying the easy thing to do.
-                </p>
-                <div>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={handleOpenWorkspace}
-                    className="btn p"
-                  >
-                    {busy ? 'Opening...' : 'Create Your Invoice'}
-                  </button>
+
+                {/* Tab 3: Report */}
+                <div className={`scr ${workspaceTab === 3 ? 'on' : ''}`}>
+                  <div className="kp" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
+                    <div>
+                      Invoiced
+                      <b>₹7,400</b>
+                    </div>
+                    <div>
+                      Collected
+                      <b>₹4,000</b>
+                    </div>
+                    <div>
+                      Outstanding
+                      <b>₹3,400</b>
+                    </div>
+                  </div>
+                  <div className="pn">
+                    Revenue by month
+                    <div className="mb">
+                      {REPORT_MONTHS.map((m) => (
+                        <i
+                          key={m.label}
+                          style={{ '--v': m.height } as React.CSSProperties}
+                        />
+                      ))}
+                    </div>
+                    <div className="mbl">
+                      {REPORT_MONTHS.map((m) => (
+                        <span key={m.label}>{m.label}</span>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
-        </section>
 
-        <section className="blk" id="features">
-          <div className="w">
-            <SplitHeading
-              as="h2"
-              scrub
-              segments={[
-                { text: 'Everything after the ', muted: true },
-                { text: 'send button', accent: true },
-              ]}
-            />
-            <div className="bento">
-              <div className="bc" data-scrub="1" onPointerMove={handleSpotlightMove}>
-                <h3>Payment tracking</h3>
-                <p>Six statuses, so you always know where each invoice stands.</p>
-                <div className="flow">
-                  <i className="pill dr" style={{ '--i': 0 } as React.CSSProperties}>
-                    Draft
-                  </i>
-                  <i className="pill" style={{ '--i': 1 } as React.CSSProperties}>
-                    Sent
-                  </i>
-                  <i className="pill pend" style={{ '--i': 2 } as React.CSSProperties}>
-                    Pending
-                  </i>
-                  <i className="pill paid" style={{ '--i': 3 } as React.CSSProperties}>
-                    Paid
-                  </i>
-                  <i className="pill od" style={{ '--i': 4 } as React.CSSProperties}>
-                    Overdue
-                  </i>
-                  <i className="pill gh" style={{ '--i': 5 } as React.CSSProperties}>
-                    Ghosted
-                  </i>
-                </div>
-              </div>
-
-              <div className="bc" data-scrub="1" onPointerMove={handleSpotlightMove}>
-                <h3>Revenue reports</h3>
-                <p>See what you earned, month by month.</p>
-                <AreaLineChart
-                  data={[30, 26, 44, 38, 58, 50, 72, 66, 88, 80]}
-                  gradientId="g1"
-                  className="ch"
-                  style={{ marginTop: 'auto', height: 160 }}
-                />
-              </div>
-
-              <div className="bc" data-scrub="1" onPointerMove={handleSpotlightMove}>
+            <div className="cap-grid">
+              <div className="cap-card" data-scrub="1" data-scrub-delay="0" data-scrub-dist="24">
                 <h3>Multi-currency</h3>
-                <p>Bill international clients in their own currency.</p>
+                <p>Bill in ₹, $, € and more.</p>
                 <div className="cur" aria-hidden="true">
                   <div className="cr">
                     <span>₹</span>
@@ -1252,76 +1238,161 @@ export const LandingPage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="bc" data-scrub="1" onPointerMove={handleSpotlightMove}>
+              <div className="cap-card" data-scrub="1" data-scrub-delay="0.08" data-scrub-dist="24">
                 <h3>Templates</h3>
-                <p>Switch the look of any invoice in one click.</p>
+                <p>Switch the look in one click.</p>
                 <div className="tp" aria-hidden="true">
                   <i />
                   <i />
                   <i />
                 </div>
               </div>
+
+              <div className="cap-card" data-scrub="1" data-scrub-delay="0.16" data-scrub-dist="24">
+                <h3>UPI QR code</h3>
+                <p>Clients scan the QR and pay.</p>
+                <div className="qr-scan-box" aria-hidden="true">
+                  <QrCodeGraphic className="qr-scan-svg" cutoutFill="var(--c2)" />
+                  <span className="qr-scan-beam" />
+                </div>
+              </div>
             </div>
           </div>
         </section>
 
-        <section className="blk" id="voices">
+        <section className="blk band-hairline" id="features">
           <div className="w">
             <SplitHeading
               as="h2"
               scrub
-              segments={[
-                { text: 'Billing that gets out of ' },
-                { text: 'your way', accent: true },
+              className="ctr"
+              parts={[
+                { text: 'Your billing, backed by ' },
+                { text: 'clarity', accent: true },
               ]}
             />
-            <div className="tm">
-              {TESTIMONIALS.map((item) => (
-                <figure key={item.name} data-scrub="1">
-                  <blockquote>{item.quote}</blockquote>
-                  <figcaption>
-                    <i className="av" aria-hidden="true">
-                      {item.initials}
-                    </i>
-                    <span>
-                      {item.name}
-                      <small>{item.role}</small>
-                    </span>
-                  </figcaption>
-                </figure>
+            <div className="bento">
+              <div className="bc ac" data-scrub="1" data-scrub-delay="0" data-scrub-dist="32">
+                <h3>Payment tracking</h3>
+                <p>Draft, sent, viewed, paid, overdue. Always clear.</p>
+                <div className="bars">
+                  {BENTO_BARS.map((h, i) => (
+                    <i
+                      key={i}
+                      style={{ '--h2': h, '--i': i } as React.CSSProperties}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <div className="bc" data-scrub="1" data-scrub-delay="0.08" data-scrub-dist="32">
+                <h3>Revenue reports</h3>
+                <p>See what you earned, month by month.</p>
+                <AreaLineChart
+                  data={[30, 26, 44, 38, 58, 50, 72, 66, 88, 80]}
+                  gradientId="bento-rev-grad"
+                  className="lc"
+                />
+              </div>
+
+              <div className="bc" data-scrub="1" data-scrub-delay="0.16" data-scrub-dist="32">
+                <h3>Paid vs pending</h3>
+                <p>Know what’s collected and what’s due.</p>
+                <div className="dn">
+                  <svg viewBox="0 0 100 100" width="140" height="140" aria-hidden="true">
+                    <circle className="t" cx="50" cy="50" r="40" />
+                    <circle className="v" cx="50" cy="50" r="40" />
+                  </svg>
+                  <span ref={donutPctRef}>0%</span>
+                </div>
+                <div className="lg">
+                  <span>
+                    <i aria-hidden="true" />
+                    Paid
+                  </span>
+                  <span>
+                    <i className="o" aria-hidden="true" />
+                    Pending
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section className="blk band-hairline" id="how">
+          <div className="w">
+            <SplitHeading
+              as="h2"
+              scrub
+              parts={[
+                { text: 'Four steps. ' },
+                { text: 'Done.', accent: true },
+              ]}
+            />
+            <div className="steps" ref={stepsRef}>
+              <div className="pg-bar" ref={pgRef} aria-hidden="true" />
+              {FOUR_STEPS.map((s, idx) => (
+                <div
+                  key={s.n}
+                  className="st"
+                  data-scrub="1"
+                  data-scrub-delay={(idx * 0.08).toFixed(2)}
+                  data-scrub-dist="24"
+                >
+                  <div className="n">{s.n}</div>
+                  <h3>{s.title}</h3>
+                  <p>{s.desc}</p>
+                </div>
               ))}
             </div>
           </div>
         </section>
 
-        <section className="blk" id="faq" style={{ paddingTop: 20 }}>
-          <div className="w faq">
-            <div data-scrub="1">
+        <section className="blk band-hairline" id="faq">
+          <div className="w">
+            <div className="ctr">
               <SplitHeading
                 as="h2"
                 scrub
-                segments={[
-                  { text: 'Questions, ' },
-                  { text: 'answered', accent: true },
+                className="ctr"
+                parts={[
+                  { text: 'Common ' },
+                  { text: 'questions', accent: true },
                 ]}
               />
+              <p className="faq-lead" data-scrub="1" data-scrub-dist="18">
+                Clear answers on creating invoices, taxes, UPI payments, and tracking.
+              </p>
             </div>
-            <div className="fq" data-scrub="1">
+
+            <div className="faq-list">
               {FAQ_ITEMS.map((item, idx) => {
-                const isOpen = openFaqIdx === idx;
+                const isOpen = openFaq === idx;
+                const answerId = `faq-answer-${idx}`;
                 return (
-                  <div key={item.question} className={`q ${isOpen ? 'open' : ''}`}>
+                  <div
+                    key={item.q}
+                    className={`faq-item ${isOpen ? 'open' : ''}`}
+                    data-scrub="1"
+                    data-scrub-delay={(idx * 0.05).toFixed(2)}
+                    data-scrub-dist="22"
+                  >
                     <button
                       type="button"
+                      className="faq-q"
                       aria-expanded={isOpen}
-                      onClick={() => setOpenFaqIdx(isOpen ? null : idx)}
+                      aria-controls={answerId}
+                      onClick={() => setOpenFaq(isOpen ? null : idx)}
                     >
-                      <span>{item.question}</span>
-                      <i aria-hidden="true" />
+                      <span>{item.q}</span>
+                      <span className="faq-ic" aria-hidden="true">
+                        <Plus className="w-4 h-4" />
+                      </span>
                     </button>
-                    <div className="ans">
-                      <div>
-                        <p>{item.answer}</p>
+                    <div id={answerId} className="faq-a">
+                      <div className="faq-a-inner">
+                        <p>{item.a}</p>
                       </div>
                     </div>
                   </div>
@@ -1337,70 +1408,77 @@ export const LandingPage: React.FC = () => {
             <SplitHeading
               as="h2"
               scrub
-              segments={[
-                { text: 'Start your next invoice, ', muted: true },
+              parts={[
+                { text: 'Start your next invoice, ' },
                 { text: 'in two minutes', accent: true },
               ]}
             />
-            <div className="cta" data-scrub="1">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={handleOpenWorkspace}
-                className="btn p"
-              >
-                {busy ? 'Opening...' : 'Create Your Invoice'}
-              </button>
-              <button
-                type="button"
-                onClick={() => openAuth('login')}
-                className="btn"
-              >
-                Sign In
-              </button>
+            <div className="cta" data-scrub="1" data-scrub-dist="26">
+              {isSignedInCloud ? (
+                <button
+                  type="button"
+                  onClick={handleContinueToDashboard}
+                  className="btn p"
+                >
+                  Continue to Dashboard <ArrowRight className="w-4 h-4" />
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={handleOpenWorkspace}
+                    className="btn p"
+                  >
+                    {busy ? 'Opening...' : 'Create Your Invoice'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openAuth('login')}
+                    className="btn"
+                  >
+                    Sign In
+                  </button>
+                </>
+              )}
             </div>
-            <p className="hint" data-scrub="1" style={{ position: 'relative' }}>
-              Made for freelancers. Takes about two minutes.
-            </p>
           </div>
         </section>
       </main>
 
-      <footer className="ig-footer" ref={footRef}>
+      <footer className="ig-footer">
         <div className="w">
           <a className="logo" href="#top">
-            <span aria-hidden="true" className="brand-logo-mark w-4 h-4" />
+            <span className="logo-badge" aria-hidden="true">
+              <span className="brand-logo-mark w-3.5 h-3.5 !bg-current" />
+            </span>
             <span>INVO GEN</span>
           </a>
           <div className="fk">
-            <a href="#how">How it works</a>
+            <a href="#product">Product</a>
             <a href="#features">Features</a>
+            <a href="#how">How it works</a>
             <a href="#faq">FAQ</a>
-            <button type="button" onClick={() => openAuth('login')}>
-              Sign In
-            </button>
-            <button type="button" onClick={handleOpenWorkspace}>
-              Create
-            </button>
+            {isSignedInCloud ? (
+              <button type="button" onClick={handleContinueToDashboard}>
+                Dashboard
+              </button>
+            ) : (
+              <>
+                <button type="button" onClick={() => openAuth('login')}>
+                  Sign In
+                </button>
+                <button type="button" onClick={handleOpenWorkspace}>
+                  Create
+                </button>
+              </>
+            )}
           </div>
-          <span>© 2026 Invo Gen</span>
-        </div>
-        <div className="big" ref={bigWordmarkRef} aria-hidden="true">
-          INVO GEN
+          <span>
+            © <span className="font-inter-num">2026</span> Invo Gen
+          </span>
         </div>
       </footer>
-
-      <div className={`stk ${stickyBarVisible ? 'on' : ''}`}>
-        <span>Ready to send your next invoice?</span>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={handleOpenWorkspace}
-          className="btn p sm"
-        >
-          {busy ? 'Opening...' : 'Create Your Invoice'}
-        </button>
-      </div>
 
       <AuthModal
         open={authModalOpen}

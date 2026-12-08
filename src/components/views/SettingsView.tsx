@@ -1,9 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { sendEmailVerification } from 'firebase/auth';
 import {
   CheckCircle2,
   Database,
   Download,
+  ExternalLink,
   LogOut,
+  MailCheck,
   Monitor,
   Moon,
   QrCode,
@@ -12,15 +15,15 @@ import {
   Sun,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import { useAppData } from '../../context/AppDataContext';
 import { CURRENCY_LIST } from '../../lib/currencies';
 import {
-  importWorkspacePayloadToSupabase,
-  migrateSignedInFirebaseAccountToSupabase,
-  summarizeMigrationReport,
+  importWorkspacePayloadToFirestore,
+  summarizeWorkspaceImportReport,
   type RawBackupPayload,
-} from '../../lib/firebaseMigration';
+} from '../../lib/workspaceImport';
 import {
   INVOICE_THEME_PRESETS,
   TEMPLATE_DEFAULT_THEMES,
@@ -34,11 +37,13 @@ import {
   useResolvedAssetUrl,
 } from '../../lib/storage';
 import { buildUpiUri, validateUpiId } from '../../lib/upi';
-import { TEMPLATE_CATALOG } from '../invoices/InvoiceTemplateRenderer';
+import { InvoiceTemplateRenderer, TEMPLATE_CATALOG } from '../invoices/InvoiceTemplateRenderer';
+import { TemplateGalleryCards } from '../invoices/TemplateGalleryCards';
 import { InlineSpinner } from '../ui/MotionPrimitives';
-import { ConfirmDialog } from '../ui/SharedUi';
+import { ConfirmDialog, ModalPortal } from '../ui/SharedUi';
 import type {
   CurrencyCode,
+  Invoice,
   InvoiceColorTheme,
   InvoiceTemplateId,
   TaxMode,
@@ -61,15 +66,16 @@ export const SettingsView: React.FC = () => {
     updateBusinessProfile,
     updateSettings,
     updateUserDisplayName,
-    changePassword,
     loadSampleDataIntoCloud,
     resetSandboxData,
+    setShowLandingForSignedIn,
     logout,
     deleteAccount,
     pushToast,
   } = useAppData();
 
   const [sectionView, setSectionView] = useState<'overview' | 'extended' | 'account'>('overview');
+  const [previewTplId, setPreviewTplId] = useState<InvoiceTemplateId | null>(null);
 
   // Business form
   const [bizName, setBizName] = useState(businessProfile.businessName);
@@ -195,12 +201,10 @@ export const SettingsView: React.FC = () => {
   useEffect(() => {
     setDisplayName(activeUserName);
   }, [activeUserName]);
-  const [newPassword, setNewPassword] = useState('');
   const [confirmDeleteAcc, setConfirmDeleteAcc] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [uploadingQr, setUploadingQr] = useState(false);
   const [savingAll, setSavingAll] = useState(false);
-  const [migratingFirebase, setMigratingFirebase] = useState(false);
   const [importingBackup, setImportingBackup] = useState(false);
 
   const resolvedLogoPreview = useResolvedAssetUrl(bizLogo);
@@ -223,38 +227,19 @@ export const SettingsView: React.FC = () => {
     e.target.value = '';
     if (!file) return;
 
-    if (authMode === 'cloud' && cloudUser) {
-      setUploadingLogo(true);
-      try {
-        const ref = await uploadWorkspaceAsset(file, cloudUser.id, 'logos');
-        setBizLogo(ref);
-      } catch (err) {
-        pushToast({
-          title: 'Logo upload failed',
-          description: err instanceof Error ? err.message : undefined,
-          variant: 'error',
-        });
-      } finally {
-        setUploadingLogo(false);
-      }
-      return;
-    }
-
-    if (file.size > 140000) {
-      pushToast({ title: 'Logo must be under 140 KB', variant: 'error' });
-      return;
-    }
     setUploadingLogo(true);
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') setBizLogo(reader.result);
+    try {
+      const encoded = await uploadWorkspaceAsset(file, cloudUser?.uid || 'sandbox', 'logos');
+      setBizLogo(encoded);
+    } catch (err) {
+      pushToast({
+        title: 'Logo upload failed',
+        description: err instanceof Error ? err.message : undefined,
+        variant: 'error',
+      });
+    } finally {
       setUploadingLogo(false);
-    };
-    reader.onerror = () => {
-      setUploadingLogo(false);
-      pushToast({ title: 'Unable to read logo image', variant: 'error' });
-    };
-    reader.readAsDataURL(file);
+    }
   };
 
   const handleStaticQrUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -262,42 +247,20 @@ export const SettingsView: React.FC = () => {
     e.target.value = '';
     if (!file) return;
 
-    if (authMode === 'cloud' && cloudUser) {
-      setUploadingQr(true);
-      try {
-        const ref = await uploadWorkspaceAsset(file, cloudUser.id, 'upi-qr');
-        setUpiStaticQrDataUrl(ref);
-        setUpiQrMode('static');
-      } catch (err) {
-        pushToast({
-          title: 'Static QR upload failed',
-          description: err instanceof Error ? err.message : undefined,
-          variant: 'error',
-        });
-      } finally {
-        setUploadingQr(false);
-      }
-      return;
-    }
-
-    if (file.size > 140000) {
-      pushToast({ title: 'Static QR image must be under 140 KB', variant: 'error' });
-      return;
-    }
     setUploadingQr(true);
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setUpiStaticQrDataUrl(reader.result);
-        setUpiQrMode('static');
-      }
+    try {
+      const encoded = await uploadWorkspaceAsset(file, cloudUser?.uid || 'sandbox', 'upi-qr');
+      setUpiStaticQrDataUrl(encoded);
+      setUpiQrMode('static');
+    } catch (err) {
+      pushToast({
+        title: 'Static QR upload failed',
+        description: err instanceof Error ? err.message : undefined,
+        variant: 'error',
+      });
+    } finally {
       setUploadingQr(false);
-    };
-    reader.onerror = () => {
-      setUploadingQr(false);
-      pushToast({ title: 'Unable to read QR image', variant: 'error' });
-    };
-    reader.readAsDataURL(file);
+    }
   };
 
   const handleImportBackupJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -308,8 +271,8 @@ export const SettingsView: React.FC = () => {
     try {
       const text = await file.text();
       const parsed = JSON.parse(text) as RawBackupPayload;
-      const report = await importWorkspacePayloadToSupabase(cloudUser.id, parsed);
-      const summary = summarizeMigrationReport(report);
+      const report = await importWorkspacePayloadToFirestore(cloudUser.uid, parsed);
+      const summary = summarizeWorkspaceImportReport(report);
       await refreshWorkspaceData();
       pushToast({
         title: `Imported ${summary.imported} record(s)`,
@@ -324,29 +287,6 @@ export const SettingsView: React.FC = () => {
       });
     } finally {
       setImportingBackup(false);
-    }
-  };
-
-  const handleMigrateFromFirebase = async () => {
-    if (authMode !== 'cloud' || !cloudUser) return;
-    setMigratingFirebase(true);
-    try {
-      const report = await migrateSignedInFirebaseAccountToSupabase(cloudUser.id);
-      const summary = summarizeMigrationReport(report);
-      await refreshWorkspaceData();
-      pushToast({
-        title: `Firebase migration complete (${summary.imported} imported)`,
-        description: `${summary.skipped} skipped, ${summary.failed} failed. Firebase source data was preserved.`,
-        variant: summary.failed > 0 ? 'warning' : 'success',
-      });
-    } catch (err) {
-      pushToast({
-        title: 'Firebase migration error',
-        description: err instanceof Error ? err.message : undefined,
-        variant: 'error',
-      });
-    } finally {
-      setMigratingFirebase(false);
     }
   };
 
@@ -434,6 +374,12 @@ export const SettingsView: React.FC = () => {
         upiStaticQrDataUrl,
         upiInstructions: upiInstructions.trim(),
       });
+    } catch (err) {
+      pushToast({
+        title: 'Could not save settings',
+        description: err instanceof Error ? err.message : 'Please try again.',
+        variant: 'error',
+      });
     } finally {
       setSavingAll(false);
     }
@@ -461,7 +407,7 @@ export const SettingsView: React.FC = () => {
       {/* Page Header (.ph) */}
       <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
         <div>
-          <h1 className="font-display font-light text-[30px] sm:text-[36px] leading-[1.1] tracking-[-0.03em] text-[var(--ink)]">
+          <h1 className="font-display font-bold text-[30px] sm:text-[36px] leading-[1.1] tracking-[-0.025em] text-[var(--ink)]">
             Settings
           </h1>
           <p className="text-[var(--mute)] mt-1.5 text-sm">
@@ -524,7 +470,7 @@ export const SettingsView: React.FC = () => {
             {/* Card 1: Business profile */}
             <section className={`${cardCls} space-y-3.5 order-1 lg:order-none`}>
               <div className="flex items-center justify-between mb-1">
-                <h3 className="font-display text-[18px] font-normal tracking-[-0.01em] text-[var(--ink)]">
+                <h3 className="font-display text-[18px] font-semibold tracking-[-0.015em] text-[var(--ink)]">
                   Business profile
                 </h3>
                 <label className="text-xs font-medium text-[var(--pri)] hover:underline cursor-pointer inline-flex items-center gap-1">
@@ -696,7 +642,7 @@ export const SettingsView: React.FC = () => {
             {/* Card 4: Appearance (placed in left column on laptop, 4th on mobile/tablet) */}
             <section className={`${cardCls} space-y-4 order-4 lg:order-none`}>
               <div>
-                <h3 className="font-display text-[18px] font-normal tracking-[-0.01em] text-[var(--ink)]">
+                <h3 className="font-display text-[18px] font-semibold tracking-[-0.015em] text-[var(--ink)]">
                   Appearance
                 </h3>
                 <p className="text-xs text-[var(--mute)] mt-1">
@@ -749,7 +695,7 @@ export const SettingsView: React.FC = () => {
           <div className="contents lg:flex lg:flex-col lg:gap-3.5">
             {/* Card 2: Invoice defaults */}
             <section className={`${cardCls} space-y-3.5 order-2 lg:order-none`}>
-              <h3 className="font-display text-[18px] font-normal tracking-[-0.01em] text-[var(--ink)] mb-1">
+              <h3 className="font-display text-[18px] font-semibold tracking-[-0.015em] text-[var(--ink)] mb-1">
                 Invoice defaults
               </h3>
 
@@ -803,26 +749,25 @@ export const SettingsView: React.FC = () => {
                 </div>
               </div>
 
-              <div>
-                <label htmlFor="s-inv-tpl" className={labelCls}>Default template</label>
-                <select
-                  id="s-inv-tpl"
-                  value={defaultTemplate}
-                  onChange={(e) => {
-                    const nextTpl = e.target.value as InvoiceTemplateId;
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className={labelCls}>Default template</span>
+                  <span className="text-[11px] text-[var(--mute)]">
+                    {TEMPLATE_CATALOG.find((t) => t.id === defaultTemplate)?.name}
+                  </span>
+                </div>
+                <TemplateGalleryCards
+                  compact
+                  selectedTemplateId={defaultTemplate}
+                  activeColorTheme={hasCustomDefaultTheme ? defaultColorTheme : undefined}
+                  onSelect={(nextTpl) => {
                     setDefaultTemplate(nextTpl);
                     if (!hasCustomDefaultTheme) {
                       setDefaultColorTheme(TEMPLATE_DEFAULT_THEMES[nextTpl]);
                     }
                   }}
-                  className={inputCls}
-                >
-                  {TEMPLATE_CATALOG.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.code}: {t.name}
-                    </option>
-                  ))}
-                </select>
+                  onPreviewTemplate={(tplId) => setPreviewTplId(tplId)}
+                />
               </div>
 
               <div className="pt-2 border-t border-[var(--line)] space-y-3">
@@ -881,7 +826,7 @@ export const SettingsView: React.FC = () => {
             <section className={`${cardCls} space-y-4 order-3 lg:order-none`}>
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <h3 className="font-display text-[18px] font-normal tracking-[-0.01em] text-[var(--ink)]">
+                  <h3 className="font-display text-[18px] font-semibold tracking-[-0.015em] text-[var(--ink)]">
                     UPI QR code
                   </h3>
                   <p className="text-xs text-[var(--mute)] mt-0.5">
@@ -899,7 +844,7 @@ export const SettingsView: React.FC = () => {
               </div>
 
               {upiError && (
-                <div className="text-xs bg-[#e5484d]/10 border border-[#e5484d]/30 text-[var(--bad)] rounded-[12px] p-3">
+                <div className="text-xs bg-[color-mix(in_srgb,var(--bad)_10%,transparent)] border border-[color-mix(in_srgb,var(--bad)_30%,transparent)] text-[var(--bad)] rounded-[12px] p-3">
                   {upiError}
                 </div>
               )}
@@ -985,7 +930,7 @@ export const SettingsView: React.FC = () => {
                       <InlineSpinner className="w-5 h-5 text-[var(--pri)]" />
                     )
                   ) : (
-                    <QrCode className="w-7 h-7 text-[#1e78b4]" />
+                    <QrCode className="w-7 h-7 text-[var(--pri)]" />
                   )}
                 </div>
                 <div className="space-y-1.5 min-w-0 w-full">
@@ -1030,31 +975,31 @@ export const SettingsView: React.FC = () => {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
           {/* Left Card: Templates & Color Themes */}
           <div className={`lg:col-span-7 ${cardCls} space-y-5`}>
-            <h3 className="font-display text-[18px] font-normal tracking-[-0.01em] text-[var(--ink)]">
+            <h3 className="font-display text-[18px] font-semibold tracking-[-0.015em] text-[var(--ink)]">
               Templates &amp; Color Themes
             </h3>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-              <div>
-                <label className={labelCls}>Default Template</label>
-                <select
-                  value={defaultTemplate}
-                  onChange={(e) => {
-                    const nextTpl = e.target.value as InvoiceTemplateId;
-                    setDefaultTemplate(nextTpl);
-                    if (!hasCustomDefaultTheme) {
-                      setDefaultColorTheme(TEMPLATE_DEFAULT_THEMES[nextTpl]);
-                    }
-                  }}
-                  className={inputCls}
-                >
-                  {TEMPLATE_CATALOG.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.code}: {t.name}
-                    </option>
-                  ))}
-                </select>
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <span className={labelCls}>Default Template</span>
+                <span className="text-[11px] text-[var(--mute)]">
+                  Click any card to set default or preview full sheet
+                </span>
               </div>
+              <TemplateGalleryCards
+                selectedTemplateId={defaultTemplate}
+                activeColorTheme={hasCustomDefaultTheme ? defaultColorTheme : undefined}
+                onSelect={(nextTpl) => {
+                  setDefaultTemplate(nextTpl);
+                  if (!hasCustomDefaultTheme) {
+                    setDefaultColorTheme(TEMPLATE_DEFAULT_THEMES[nextTpl]);
+                  }
+                }}
+                onPreviewTemplate={(tplId) => setPreviewTplId(tplId)}
+              />
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 pt-2 border-t border-[var(--line)]">
               <div>
                 <label className={labelCls}>Website</label>
                 <input
@@ -1205,7 +1150,7 @@ export const SettingsView: React.FC = () => {
 
           {/* Right Card: Payment Links, Bank & Default Notes */}
           <div className={`lg:col-span-5 ${cardCls} space-y-4`}>
-            <h3 className="font-display text-[18px] font-normal tracking-[-0.01em] text-[var(--ink)]">
+            <h3 className="font-display text-[18px] font-semibold tracking-[-0.015em] text-[var(--ink)]">
               Payment Details &amp; Notes
             </h3>
 
@@ -1260,13 +1205,13 @@ export const SettingsView: React.FC = () => {
       {sectionView === 'account' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
           <div className={`lg:col-span-5 ${cardCls} space-y-4`}>
-            <h3 className="font-display text-[18px] font-normal tracking-[-0.01em] text-[var(--ink)]">
+            <h3 className="font-display text-[18px] font-semibold tracking-[-0.015em] text-[var(--ink)]">
               Account Profile
             </h3>
             <p className="text-xs text-[var(--mute)]">
               Signed in via{' '}
               {authMode === 'cloud'
-                ? 'Supabase Cloud Account'
+                ? 'Firebase Cloud Account'
                 : 'Demo Account — You are in a demo account now'}{' '}
               ({activeUserEmail})
             </p>
@@ -1289,46 +1234,45 @@ export const SettingsView: React.FC = () => {
                     </button>
                   </div>
                 </div>
-                <div className="space-y-2">
-                  <label className={labelCls}>New Password</label>
-                  <div className="flex flex-col sm:flex-row gap-2">
-                    <input
-                      type="password"
-                      minLength={6}
-                      value={newPassword}
-                      onChange={(e) => setNewPassword(e.target.value)}
-                      placeholder="Min 6 characters"
-                      className={`${inputCls} min-w-0 flex-1`}
-                    />
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        if (newPassword.length < 6) return;
-                        try {
-                          await changePassword(newPassword);
-                          setNewPassword('');
-                        } catch (err) {
-                          pushToast({
-                            title:
-                              err instanceof Error
-                                ? err.message
-                                : 'Re-authenticate to update password',
-                            variant: 'error',
-                          });
-                        }
-                      }}
-                      className="px-4 py-2 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] shrink-0"
-                    >
-                      Update
-                    </button>
+                {cloudUser && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--line)]">
+                    <span className="text-xs text-[var(--mute)] inline-flex items-center gap-1.5">
+                      <MailCheck className="w-3.5 h-3.5 text-[var(--pri)]" />
+                      {cloudUser.emailVerified ? 'Email verified' : 'Email not yet verified'}
+                    </span>
+                    {!cloudUser.emailVerified && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await sendEmailVerification(cloudUser);
+                            pushToast({
+                              title: 'Verification email sent',
+                              description: `Check ${cloudUser.email} to verify your email address.`,
+                              variant: 'success',
+                            });
+                          } catch (err) {
+                            pushToast({
+                              title: 'Could not send verification email',
+                              description:
+                                err instanceof Error ? err.message : 'Please try again shortly.',
+                              variant: 'error',
+                            });
+                          }
+                        }}
+                        className="text-xs font-medium text-[var(--pri)] hover:underline"
+                      >
+                        Send verification email
+                      </button>
+                    )}
                   </div>
-                </div>
+                )}
               </div>
             )}
           </div>
 
           <div className={`lg:col-span-7 ${cardCls} space-y-4`}>
-            <h3 className="font-display text-[18px] font-normal tracking-[-0.01em] text-[var(--ink)]">
+            <h3 className="font-display text-[18px] font-semibold tracking-[-0.015em] text-[var(--ink)]">
               Data Backup &amp; Workspace Actions
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
@@ -1358,23 +1302,17 @@ export const SettingsView: React.FC = () => {
                   </label>
                   <button
                     type="button"
-                    disabled={migratingFirebase}
-                    onClick={() => void handleMigrateFromFirebase()}
-                    className="min-h-[44px] sm:min-h-0 justify-center sm:justify-start px-4 py-2.5 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-2 disabled:opacity-60 transition-colors"
-                  >
-                    {migratingFirebase ? (
-                      <InlineSpinner className="w-3.5 h-3.5 text-[var(--pri)]" />
-                    ) : (
-                      <Database className="w-3.5 h-3.5 text-[var(--pri)]" />
-                    )}{' '}
-                    Migrate from Firebase Backup
-                  </button>
-                  <button
-                    type="button"
                     onClick={() => void loadSampleDataIntoCloud()}
                     className="min-h-[44px] sm:min-h-0 justify-center sm:justify-start px-4 py-2.5 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-2 transition-colors"
                   >
                     <Database className="w-3.5 h-3.5 text-[var(--pri)]" /> Load Starter Studio Data
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowLandingForSignedIn(true)}
+                    className="min-h-[44px] sm:min-h-0 justify-center sm:justify-start px-4 py-2.5 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-2 transition-colors"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5 text-[var(--pri)]" /> Visit Home Page
                   </button>
                 </>
               ) : (
@@ -1396,7 +1334,7 @@ export const SettingsView: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setConfirmDeleteAcc(true)}
-                className="min-h-[44px] sm:min-h-0 justify-center sm:justify-start px-4 py-2.5 text-xs font-medium rounded-full border border-[#e5484d]/40 text-[var(--bad)] hover:bg-[#e5484d]/10 inline-flex items-center gap-2 transition-colors"
+                className="min-h-[44px] sm:min-h-0 justify-center sm:justify-start px-4 py-2.5 text-xs font-medium rounded-full border border-[color-mix(in_srgb,var(--bad)_40%,transparent)] text-[var(--bad)] hover:bg-[color-mix(in_srgb,var(--bad)_10%,transparent)] inline-flex items-center gap-2 transition-colors"
               >
                 <Trash2 className="w-3.5 h-3.5" /> Delete Account
               </button>
@@ -1431,6 +1369,144 @@ export const SettingsView: React.FC = () => {
           setConfirmDeleteAcc(false);
         }}
       />
+
+      {previewTplId && (() => {
+        const previewTheme = hasCustomDefaultTheme
+          ? resolveInvoiceTheme(previewTplId, defaultColorTheme)
+          : TEMPLATE_DEFAULT_THEMES[previewTplId];
+        const sampleInvoice: Invoice = {
+          id: 'tpl_preview',
+          ownerId: 'preview',
+          clientId: 'preview_client',
+          documentType: 'invoice',
+          invoiceNumber: `${prefix || 'INV'}-1042`,
+          templateId: previewTplId,
+          accentColor: previewTheme.primary,
+          colorTheme: previewTheme,
+          status: 'Sent',
+          issueDate: new Date().toISOString().slice(0, 10),
+          dueDate: new Date(Date.now() + 15 * 86400000).toISOString().slice(0, 10),
+          currency: defaultCurrency,
+          paymentTerms: paymentTerms || 'Net 15',
+          referenceNumber: 'PO-2026-08',
+          taxEnabled: defaultTaxEnabled,
+          taxLabel: defaultTaxLabel || 'GST',
+          taxMode,
+          discountType: 'percentage',
+          discountValue: 0,
+          invoiceTaxRate: Number(defaultTaxRate) || 18,
+          additionalCharges: 0,
+          subtotal: 45000,
+          totalDiscounts: 0,
+          totalTaxes: defaultTaxEnabled ? 8100 : 0,
+          grandTotal: defaultTaxEnabled ? 53100 : 45000,
+          amountPaid: 0,
+          outstandingBalance: defaultTaxEnabled ? 53100 : 45000,
+          paymentInstructions: paymentInstructions || 'Bank transfer or UPI accepted.',
+          notes: defaultNotes || 'Thank you for your business.',
+          terms: 'Payment is due by the specified due date.',
+          signatureName: bizName || businessProfile.businessName,
+          businessSnapshot: {
+            businessName: bizName || businessProfile.businessName || 'Your Studio',
+            logoDataUrl: bizLogo || businessProfile.logoDataUrl,
+            email: bizEmail || 'hello@studio.example',
+            phone: bizPhone,
+            address: bizAddress || '120 Studio Avenue',
+            website: bizWebsite,
+            country: bizCountry || 'India',
+            taxNumber: bizTax,
+          },
+          clientSnapshot: {
+            name: 'Aarav Mehta',
+            company: 'Northwind Digital',
+            email: 'billing@northwind.example',
+            billingAddress: '44 Residency Road, Bengaluru',
+            country: 'India',
+          },
+          items: [
+            {
+              id: 'sample_1',
+              ownerId: 'preview',
+              invoiceId: 'tpl_preview',
+              sortOrder: 0,
+              description: 'Brand Identity & Design System',
+              quantity: 1,
+              unit: 'Project',
+              unitPrice: 30000,
+              discountType: 'fixed',
+              discountValue: 0,
+              taxRate: defaultTaxEnabled ? Number(defaultTaxRate) || 18 : 0,
+              lineTotal: 30000,
+            },
+            {
+              id: 'sample_2',
+              ownerId: 'preview',
+              invoiceId: 'tpl_preview',
+              sortOrder: 1,
+              description: 'Interactive Web Prototype',
+              quantity: 15,
+              unit: 'Hours',
+              unitPrice: 1000,
+              discountType: 'fixed',
+              discountValue: 0,
+              taxRate: defaultTaxEnabled ? Number(defaultTaxRate) || 18 : 0,
+              lineTotal: 15000,
+            },
+          ],
+        };
+
+        return (
+          <ModalPortal>
+            <div
+              className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex flex-col overflow-hidden"
+              role="dialog"
+              aria-modal="true"
+              aria-label={`Preview template ${previewTplId}`}
+            >
+              <div className="px-4 sm:px-6 py-3 bg-[var(--card)] border-b border-[var(--line)] flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    aria-label="Close template preview"
+                    onClick={() => setPreviewTplId(null)}
+                    className="w-9 h-9 rounded-full border border-[var(--line)] bg-[var(--c2)] grid place-items-center text-[var(--mute)] hover:text-[var(--ink)]"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                  <div>
+                    <h4 className="font-display text-sm font-semibold text-[var(--ink)]">
+                      {TEMPLATE_CATALOG.find((t) => t.id === previewTplId)?.name}
+                    </h4>
+                    <p className="text-[11px] text-[var(--mute)]">
+                      Sample preview using your business profile
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDefaultTemplate(previewTplId);
+                      if (!hasCustomDefaultTheme) {
+                        setDefaultColorTheme(TEMPLATE_DEFAULT_THEMES[previewTplId]);
+                      }
+                      setPreviewTplId(null);
+                    }}
+                    className="px-4 py-1.5 text-xs font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] transition-colors"
+                  >
+                    Use as default template
+                  </button>
+                </div>
+              </div>
+              <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-6 md:p-10 bg-[var(--bg)]">
+                <div className="max-w-[800px] mx-auto">
+                  <InvoiceTemplateRenderer invoice={sampleInvoice} />
+                </div>
+              </div>
+            </div>
+          </ModalPortal>
+        );
+      })()}
     </div>
   );
 };

@@ -1,18 +1,27 @@
-import React, { useId, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
 import {
   ArrowRight,
   BarChart3,
   CreditCard,
   FileText,
+  Globe2,
   Plus,
   Users,
 } from 'lucide-react';
 import { useAppData } from '../../context/AppDataContext';
 import { CURRENCIES, formatMoney } from '../../lib/currencies';
 import { computeDashboardMetrics, computeRevenueTimeSeries } from '../../lib/analytics';
-import { getEffectiveInvoiceStatus, isQuoteDocument } from '../../lib/finance';
+import {
+  convertMoney,
+  fetchExchangeRates,
+  formatRateAttribution,
+  formatRateDateLabel,
+  type ExchangeRatesResponse,
+} from '../../lib/exchangeRates';
+import { getEffectiveInvoiceStatus, isQuoteDocument, roundCurrency } from '../../lib/finance';
+import { buildDashboardGreeting } from '../../lib/greetings';
 import { ClientAvatar } from '../ui/DataViz';
-import { DashboardSkeleton } from '../ui/MotionPrimitives';
+import { AnimatedNumber, DashboardSkeleton, InlineSpinner } from '../ui/MotionPrimitives';
 import { StatusBadge } from '../ui/SharedUi';
 import type { CurrencyCode } from '../../types/models';
 
@@ -99,6 +108,10 @@ export const DashboardView: React.FC<{
   onCurrencyChange?: (code: CurrencyCode) => void;
 }> = ({ onNavigate, selectedCurrency: controlledCurrency, onCurrencyChange }) => {
   const {
+    authMode,
+    activeUserName,
+    activeUserEmail,
+    isNewUserSession,
     invoices,
     payments,
     transactions,
@@ -111,7 +124,29 @@ export const DashboardView: React.FC<{
   const selectedCurrency = controlledCurrency ?? settings.defaultCurrency;
   const [chartMonths, setChartMonths] = useState<6 | 12>(6);
   const [activeChartIdx, setActiveChartIdx] = useState<number | null>(null);
+  const [consolidateAll, setConsolidateAll] = useState(false);
+  const [ratesData, setRatesData] = useState<ExchangeRatesResponse | null>(null);
+  const [ratesLoading, setRatesLoading] = useState(false);
+  const [ratesError, setRatesError] = useState('');
+  const [now, setNow] = useState(() => new Date());
   const gradId = useId();
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 60000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const greeting = useMemo(
+    () =>
+      buildDashboardGreeting({
+        displayName: activeUserName,
+        email: activeUserEmail,
+        isNewUser: isNewUserSession,
+        authMode,
+        now,
+      }),
+    [activeUserName, activeUserEmail, isNewUserSession, authMode, now]
+  );
 
   const metrics = useMemo(
     () =>
@@ -130,6 +165,29 @@ export const DashboardView: React.FC<{
     metrics.currencyBreakdown.forEach((c) => set.add(c.currency));
     return Array.from(set);
   }, [metrics.currencyBreakdown, settings.defaultCurrency]);
+
+  useEffect(() => {
+    if (!consolidateAll || availableCurrencies.length <= 1) return;
+    let active = true;
+    setRatesLoading(true);
+    setRatesError('');
+    fetchExchangeRates(selectedCurrency)
+      .then((res) => {
+        if (active) setRatesData(res);
+      })
+      .catch((err) => {
+        if (active) {
+          setRatesError(err instanceof Error ? err.message : 'Unable to fetch exchange rates.');
+          setConsolidateAll(false);
+        }
+      })
+      .finally(() => {
+        if (active) setRatesLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [consolidateAll, selectedCurrency, availableCurrencies.length]);
 
   const recentInvoices = useMemo(
     () =>
@@ -152,17 +210,37 @@ export const DashboardView: React.FC<{
 
   // Build N-month revenue series anchored to the latest invoice/payment or current month
   const monthlySeries = useMemo(() => {
-    const raw = computeRevenueTimeSeries({
-      invoices,
-      payments,
-      currency: selectedCurrency,
-      granularity: 'monthly',
-    });
-    const byKey = new Map(raw.map((p) => [p.key, p]));
+    const useFx = consolidateAll && ratesData && availableCurrencies.length > 1;
+    const currenciesToAggregate = useFx ? availableCurrencies : [selectedCurrency];
+    const perCurrencyMap = new Map<string, { billed: number; collected: number }>();
 
-    const latestKey =
-      raw.length > 0 ? raw[raw.length - 1].key : new Date().toISOString().slice(0, 7);
-    const [yrStr, moStr] = latestKey.split('-');
+    let latestKey = '';
+    for (const cur of currenciesToAggregate) {
+      const raw = computeRevenueTimeSeries({
+        invoices,
+        payments,
+        currency: cur,
+        granularity: 'monthly',
+      });
+      for (const pt of raw) {
+        if (pt.key > latestKey) latestKey = pt.key;
+        const billedVal =
+          useFx && cur !== selectedCurrency
+            ? (convertMoney(pt.billed, cur, selectedCurrency, ratesData) ?? 0)
+            : pt.billed;
+        const collectedVal =
+          useFx && cur !== selectedCurrency
+            ? (convertMoney(pt.collected, cur, selectedCurrency, ratesData) ?? 0)
+            : pt.collected;
+        const agg = perCurrencyMap.get(pt.key) ?? { billed: 0, collected: 0 };
+        agg.billed = roundCurrency(agg.billed + billedVal, selectedCurrency);
+        agg.collected = roundCurrency(agg.collected + collectedVal, selectedCurrency);
+        perCurrencyMap.set(pt.key, agg);
+      }
+    }
+
+    const effectiveLatestKey = latestKey || new Date().toISOString().slice(0, 7);
+    const [yrStr, moStr] = effectiveLatestKey.split('-');
     const anchor = new Date(Number(yrStr) || 2026, (Number(moStr) || 1) - 1, 1);
 
     const points: { key: string; label: string; billed: number; collected: number }[] = [];
@@ -170,7 +248,7 @@ export const DashboardView: React.FC<{
       const d = new Date(anchor.getFullYear(), anchor.getMonth() - i, 1);
       const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
       const label = d.toLocaleDateString('en-US', { month: 'short' });
-      const hit = byKey.get(key);
+      const hit = perCurrencyMap.get(key);
       points.push({
         key,
         label,
@@ -179,7 +257,7 @@ export const DashboardView: React.FC<{
       });
     }
     return points;
-  }, [invoices, payments, selectedCurrency, chartMonths]);
+  }, [invoices, payments, selectedCurrency, chartMonths, consolidateAll, ratesData, availableCurrencies]);
 
   const chartMeta = useMemo(() => {
     const values = monthlySeries.map((p) => Math.max(p.billed, p.collected));
@@ -209,29 +287,70 @@ export const DashboardView: React.FC<{
     return chartMeta.peakIdx;
   }, [activeChartIdx, monthlySeries.length, chartMeta.peakIdx]);
 
+  const activeDisplayTotals = useMemo(() => {
+    if (!consolidateAll || !ratesData || availableCurrencies.length <= 1) {
+      return metrics.primaryTotals;
+    }
+    return metrics.currencyBreakdown.reduce(
+      (acc, row) => {
+        const billed = convertMoney(row.totalBilled, row.currency, selectedCurrency, ratesData) ?? 0;
+        const received = convertMoney(row.totalReceived, row.currency, selectedCurrency, ratesData) ?? 0;
+        const pending = convertMoney(row.pendingAmount, row.currency, selectedCurrency, ratesData) ?? 0;
+        const overdue = convertMoney(row.overdueAmount, row.currency, selectedCurrency, ratesData) ?? 0;
+        return {
+          ...acc,
+          totalBilled: roundCurrency(acc.totalBilled + billed, selectedCurrency),
+          totalReceived: roundCurrency(acc.totalReceived + received, selectedCurrency),
+          pendingAmount: roundCurrency(acc.pendingAmount + pending, selectedCurrency),
+          overdueAmount: roundCurrency(acc.overdueAmount + overdue, selectedCurrency),
+        };
+      },
+      {
+        currency: selectedCurrency,
+        totalBilled: 0,
+        totalReceived: 0,
+        pendingAmount: 0,
+        overdueAmount: 0,
+        refundsTotal: 0,
+        netCollected: 0,
+        openCount: metrics.primaryTotals.openCount,
+        overdueCount: metrics.primaryTotals.overdueCount,
+      }
+    );
+  }, [consolidateAll, ratesData, availableCurrencies.length, metrics.currencyBreakdown, metrics.primaryTotals, selectedCurrency]);
+
+  const foreignRateSample = useMemo(() => {
+    if (!consolidateAll || !ratesData) return null;
+    const other = availableCurrencies.find((c) => c !== selectedCurrency);
+    return other ? formatRateAttribution(other, selectedCurrency, ratesData) : null;
+  }, [consolidateAll, ratesData, availableCurrencies, selectedCurrency]);
+
   if (refreshingDashboard) {
     return <DashboardSkeleton />;
   }
 
   const pendingInvoiceCount = metrics.unpaidInvoices + metrics.partiallyPaidInvoices;
-  const totalBilled = metrics.primaryTotals.totalBilled;
-  const totalReceived = metrics.primaryTotals.totalReceived;
+  const totalBilled = activeDisplayTotals.totalBilled;
+  const totalReceived = activeDisplayTotals.totalReceived;
   const collectionPct = totalBilled > 0 ? Math.min(100, (totalReceived / totalBilled) * 100) : 0;
   const pendingPct =
-    totalBilled > 0 ? Math.min(100, (metrics.primaryTotals.pendingAmount / totalBilled) * 100) : 0;
+    totalBilled > 0 ? Math.min(100, (activeDisplayTotals.pendingAmount / totalBilled) * 100) : 0;
 
   const kpiCards = [
     {
       label: 'Total revenue',
-      value: formatMoney(totalBilled, selectedCurrency),
-      badge: `${selectedCurrency}`,
-      sub: `Across ${metrics.totalInvoices} ${metrics.totalInvoices === 1 ? 'invoice' : 'invoices'}`,
+      raw: totalBilled,
+      badge: consolidateAll && ratesData ? `${selectedCurrency} (FX)` : `${selectedCurrency}`,
+      sub:
+        consolidateAll && ratesData
+          ? `Converted across ${availableCurrencies.length} currencies`
+          : `Across ${metrics.totalInvoices} ${metrics.totalInvoices === 1 ? 'invoice' : 'invoices'}`,
       accent: true,
       dangerBadge: false,
     },
     {
       label: 'Paid',
-      value: formatMoney(totalReceived, selectedCurrency),
+      raw: totalReceived,
       badge: `${collectionPct.toFixed(0)}% rate`,
       sub: `${metrics.paidInvoices} ${metrics.paidInvoices === 1 ? 'invoice' : 'invoices'}`,
       accent: false,
@@ -239,7 +358,7 @@ export const DashboardView: React.FC<{
     },
     {
       label: 'Pending',
-      value: formatMoney(metrics.primaryTotals.pendingAmount, selectedCurrency),
+      raw: activeDisplayTotals.pendingAmount,
       badge: `${pendingPct.toFixed(0)}% open`,
       sub: `${pendingInvoiceCount} ${pendingInvoiceCount === 1 ? 'invoice' : 'invoices'}`,
       accent: false,
@@ -247,7 +366,7 @@ export const DashboardView: React.FC<{
     },
     {
       label: 'Overdue',
-      value: formatMoney(metrics.primaryTotals.overdueAmount, selectedCurrency),
+      raw: activeDisplayTotals.overdueAmount,
       badge: metrics.overdueInvoices > 0 ? `${metrics.overdueInvoices} past due` : 'On track',
       sub: `${metrics.overdueInvoices} ${metrics.overdueInvoices === 1 ? 'invoice' : 'invoices'}`,
       accent: false,
@@ -268,37 +387,57 @@ export const DashboardView: React.FC<{
 
   return (
     <div className="space-y-3.5">
-      {/* Page Header (.ph) */}
+      {/* Page Header (.ph) with Personalized Greeting */}
       <div className="flex flex-wrap items-end justify-between gap-3.5 sm:gap-4 mb-4 sm:mb-6">
         <div>
-          <h1 className="font-display font-light text-[28px] sm:text-[36px] leading-[1.1] tracking-[-0.03em] text-[var(--ink)]">
-            Overview
+          <h1 className="font-display font-bold text-[28px] sm:text-[34px] leading-[1.12] tracking-[-0.025em] text-[var(--ink)]">
+            {greeting.headline}
           </h1>
-          <p className="text-[var(--mute)] mt-1.5 text-sm">Your invoicing at a glance</p>
+          <p className="text-[var(--mute)] mt-1.5 text-sm">{greeting.subline}</p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
           {availableCurrencies.length > 1 && (
-            <div
-              className="inline-flex items-center gap-1 p-1 rounded-full bg-[var(--c2)] border border-[var(--line)] overflow-x-auto max-w-full"
-              role="group"
-              aria-label="Dashboard currency filter"
-            >
-              {availableCurrencies.map((code) => (
-                <button
-                  key={code}
-                  type="button"
-                  onClick={() => onCurrencyChange?.(code)}
-                  className={`px-3 py-1.5 sm:py-1 text-xs font-medium rounded-full transition-colors whitespace-nowrap ${
-                    selectedCurrency === code
-                      ? 'bg-[var(--ink)] text-[var(--bg)]'
-                      : 'text-[var(--mute)] hover:text-[var(--ink)]'
-                  }`}
-                >
-                  {code}
-                </button>
-              ))}
-            </div>
+            <>
+              <div
+                className="inline-flex items-center gap-1 p-1 rounded-full bg-[var(--c2)] border border-[var(--line)] overflow-x-auto max-w-full"
+                role="group"
+                aria-label="Dashboard currency filter"
+              >
+                {availableCurrencies.map((code) => (
+                  <button
+                    key={code}
+                    type="button"
+                    onClick={() => onCurrencyChange?.(code)}
+                    className={`px-3 py-1.5 sm:py-1 text-xs font-medium rounded-full transition-colors whitespace-nowrap ${
+                      selectedCurrency === code
+                        ? 'bg-[var(--ink)] text-[var(--bg)]'
+                        : 'text-[var(--mute)] hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    {code}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                aria-pressed={consolidateAll}
+                disabled={ratesLoading}
+                onClick={() => setConsolidateAll((v) => !v)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-full border inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                  consolidateAll
+                    ? 'border-[var(--pri)] bg-[color-mix(in_srgb,var(--pri)_14%,transparent)] text-[var(--pri)]'
+                    : 'border-[var(--line)] bg-[var(--c2)] text-[var(--mute)] hover:text-[var(--ink)]'
+                }`}
+              >
+                {ratesLoading ? (
+                  <InlineSpinner className="w-3 h-3" />
+                ) : (
+                  <Globe2 className="w-3.5 h-3.5" />
+                )}
+                {consolidateAll ? `All → ${selectedCurrency}` : 'Convert all'}
+              </button>
+            </>
           )}
           <button
             type="button"
@@ -310,6 +449,24 @@ export const DashboardView: React.FC<{
           </button>
         </div>
       </div>
+
+      {ratesError && (
+        <div className="text-xs px-3.5 py-2.5 rounded-[12px] bg-[color-mix(in_srgb,var(--bad)_10%,transparent)] border border-[color-mix(in_srgb,var(--bad)_25%,transparent)] text-[var(--bad)]">
+          {ratesError}
+        </div>
+      )}
+
+      {consolidateAll && ratesData && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-[12px] bg-[color-mix(in_srgb,var(--pri)_8%,transparent)] border border-[color-mix(in_srgb,var(--pri)_24%,transparent)] text-xs text-[var(--ink)]">
+          <span className="inline-flex items-center gap-1.5">
+            <Globe2 className="w-3.5 h-3.5 text-[var(--pri)]" />
+            Consolidated totals converted to <strong>{selectedCurrency}</strong> using live rates (original invoice currencies remain unchanged).
+          </span>
+          <span className="font-inter-num text-[11px] text-[var(--mute)]">
+            {foreignRateSample || `Updated ${formatRateDateLabel(ratesData.updatedAt)}`} · {ratesData.provider}
+          </span>
+        </div>
+      )}
 
       {/* 1. 4-Column KPI Row */}
       <section
@@ -329,15 +486,18 @@ export const DashboardView: React.FC<{
               <span
                 className={`ig-kpi-delta inline-flex px-2.5 py-0.5 rounded-full text-[11px] sm:text-xs font-medium font-inter-num shrink-0 ${
                   kpi.dangerBadge
-                    ? 'bg-[#e5484d]/15 text-[var(--bad)]'
-                    : 'bg-[#12a36a]/15 text-[var(--ok)]'
+                    ? 'bg-[color-mix(in_srgb,var(--bad)_15%,transparent)] text-[var(--bad)]'
+                    : 'bg-[color-mix(in_srgb,var(--ok)_15%,transparent)] text-[var(--ok)]'
                 }`}
               >
                 {kpi.badge}
               </span>
             </div>
-            <b className="block font-display font-light text-[24px] min-[460px]:text-[22px] sm:text-[25px] lg:text-[21px] xl:text-[29px] leading-[1.15] tracking-[-0.03em] tabular-nums mt-3 mb-1 whitespace-nowrap">
-              {kpi.value}
+            <b className="block font-inter-num font-bold text-[24px] min-[460px]:text-[22px] sm:text-[25px] lg:text-[21px] xl:text-[29px] leading-[1.15] tracking-[-0.025em] mt-3 mb-1 whitespace-nowrap">
+              <AnimatedNumber
+                value={kpi.raw}
+                format={(val) => formatMoney(val, selectedCurrency)}
+              />
             </b>
             <span className="text-xs text-[var(--mute)] ig-kpi-muted">{kpi.sub}</span>
           </div>
@@ -348,7 +508,7 @@ export const DashboardView: React.FC<{
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-stretch">
         <section className="lg:col-span-8 ig-card p-4 xl:p-[22px] min-w-0 h-full flex flex-col justify-between">
             <div className="flex items-center justify-between gap-3 mb-4 sm:mb-[18px]">
-              <h2 className="font-display text-[17px] sm:text-[18px] font-normal tracking-[-0.01em] text-[var(--ink)]">
+              <h2 className="font-display text-[17px] sm:text-[18px] font-semibold tracking-[-0.015em] text-[var(--ink)]">
                 Revenue overview
               </h2>
               <button
@@ -479,7 +639,7 @@ export const DashboardView: React.FC<{
         <section className="lg:col-span-4 ig-card p-4 xl:p-[22px] min-w-0 h-full flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between gap-3 mb-4 sm:mb-[18px]">
-              <h2 className="font-display text-[17px] sm:text-[18px] font-normal tracking-[-0.01em] text-[var(--ink)]">
+              <h2 className="font-display text-[17px] sm:text-[18px] font-semibold tracking-[-0.015em] text-[var(--ink)]">
                 Quick actions
               </h2>
             </div>
@@ -532,13 +692,16 @@ export const DashboardView: React.FC<{
             <div className="mt-6 grid gap-2.5 text-[var(--mute)] text-sm">
               <div className="flex items-baseline">
                 <span>Collected so far</span>
-                <b className="font-display font-light text-2xl text-[var(--ink)] ml-2 tabular-nums">
-                  {collectionPct.toFixed(1)}%
+                <b className="font-inter-num font-bold text-2xl text-[var(--ink)] ml-2">
+                  <AnimatedNumber
+                    value={collectionPct}
+                    format={(val) => `${val.toFixed(1)}%`}
+                  />
                 </b>
               </div>
               <div className="h-[7px] rounded-full bg-[var(--c2)] overflow-hidden">
                 <div
-                  className="h-full rounded-full bg-[var(--pri)] ig-meter-bar"
+                  className="h-full rounded-full bg-[var(--pri)] ig-meter-bar transition-[width] duration-700 ease-out"
                   style={{ width: `${collectionPct}%` }}
                 />
               </div>
@@ -550,7 +713,7 @@ export const DashboardView: React.FC<{
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
         <section className="lg:col-span-8 ig-card p-4 xl:p-[22px] min-w-0" data-testid="overview-recent-invoices">
             <div className="flex items-center justify-between gap-3 mb-4 sm:mb-[18px]">
-              <h2 className="font-display text-[17px] sm:text-[18px] font-normal tracking-[-0.01em] text-[var(--ink)]">
+              <h2 className="font-display text-[17px] sm:text-[18px] font-semibold tracking-[-0.015em] text-[var(--ink)]">
                 Recent invoices
               </h2>
               <button
@@ -576,7 +739,7 @@ export const DashboardView: React.FC<{
                       className="w-full py-3 text-left flex items-center justify-between gap-3 hover:opacity-85 transition-opacity"
                     >
                       <div className="min-w-0">
-                        <p className="font-inter-num text-sm font-medium text-[var(--ink)]">
+                        <p className="font-inter-num text-sm font-semibold text-[var(--ink)]">
                           {inv.invoiceNumber}
                         </p>
                         <p className="text-xs text-[var(--mute)] truncate mt-0.5">
@@ -584,7 +747,7 @@ export const DashboardView: React.FC<{
                         </p>
                       </div>
                       <div className="text-right shrink-0 space-y-1">
-                        <p className="font-inter-num text-sm font-medium text-[var(--ink)]">
+                        <p className="font-inter-num text-sm font-semibold text-[var(--ink)]">
                           {formatMoney(inv.grandTotal, inv.currency)}
                         </p>
                         <StatusBadge status={getEffectiveInvoiceStatus(inv)} />
@@ -617,13 +780,13 @@ export const DashboardView: React.FC<{
                           }}
                           className="cursor-pointer hover:bg-[color-mix(in_srgb,var(--c2)_75%,transparent)] transition-colors"
                         >
-                          <td className="px-2.5 sm:px-3 py-3.5 border-t border-[var(--line)] font-inter-num font-medium text-[var(--ink)] whitespace-nowrap">
+                          <td className="px-2.5 sm:px-3 py-3.5 border-t border-[var(--line)] font-inter-num font-semibold text-[var(--ink)] whitespace-nowrap">
                             {inv.invoiceNumber}
                           </td>
                           <td className="px-2.5 sm:px-3 py-3.5 border-t border-[var(--line)] text-[var(--ink)] truncate max-w-[200px]">
                             {inv.clientSnapshot.company || inv.clientSnapshot.name}
                           </td>
-                          <td className="px-2.5 sm:px-3 py-3.5 border-t border-[var(--line)] text-right font-inter-num text-[var(--ink)] whitespace-nowrap">
+                          <td className="px-2.5 sm:px-3 py-3.5 border-t border-[var(--line)] text-right font-inter-num font-medium text-[var(--ink)] whitespace-nowrap">
                             {formatMoney(inv.grandTotal, inv.currency)}
                           </td>
                           <td className="px-2.5 sm:px-3 py-3.5 border-t border-[var(--line)] text-right whitespace-nowrap">
@@ -640,7 +803,7 @@ export const DashboardView: React.FC<{
 
         <section className="lg:col-span-4 ig-card p-4 xl:p-[22px] min-w-0" data-testid="overview-recent-payments">
           <div className="flex items-center justify-between gap-3 mb-4 sm:mb-[18px]">
-            <h2 className="font-display text-[17px] sm:text-[18px] font-normal tracking-[-0.01em] text-[var(--ink)]">
+            <h2 className="font-display text-[17px] sm:text-[18px] font-semibold tracking-[-0.015em] text-[var(--ink)]">
               Recent payments
             </h2>
             <button
@@ -667,12 +830,12 @@ export const DashboardView: React.FC<{
                   >
                     <ClientAvatar name={clientName} />
                     <div className="flex-1 min-w-0">
-                      <b className="block text-[13px] xl:text-sm font-medium text-[var(--ink)] truncate">{clientName}</b>
+                      <b className="block text-[13px] xl:text-sm font-semibold text-[var(--ink)] truncate">{clientName}</b>
                       <small className="block text-xs text-[var(--mute)] truncate">
                         {pay.method} · {formatShortDate(pay.paymentDate)}
                       </small>
                     </div>
-                    <span className="text-[13px] xl:text-sm font-medium font-inter-num text-[var(--ink)] whitespace-nowrap shrink-0">
+                    <span className="text-[13px] xl:text-sm font-semibold font-inter-num text-[var(--ink)] whitespace-nowrap shrink-0">
                       {formatMoney(pay.amount, pay.currency)}
                     </span>
                   </div>
@@ -686,7 +849,7 @@ export const DashboardView: React.FC<{
       {/* 4. Recent Activity Timeline */}
       <section className="ig-card p-4 xl:p-[22px]" data-testid="overview-recent-activity">
         <div className="flex items-center justify-between gap-3 mb-4 sm:mb-[18px]">
-          <h2 className="font-display text-[17px] sm:text-[18px] font-normal tracking-[-0.01em] text-[var(--ink)]">
+          <h2 className="font-display text-[17px] sm:text-[18px] font-semibold tracking-[-0.015em] text-[var(--ink)]">
             Recent activity
           </h2>
           <button

@@ -159,23 +159,26 @@ export const CsvImportModal: React.FC<{
   return (
     <ModalPortal>
       <div
-        className="fixed inset-0 z-50 overflow-y-auto bg-black/50 backdrop-blur-xs p-3 sm:p-4 flex items-center justify-center"
+        className="fixed inset-0 z-50 overflow-y-auto bg-black/55 backdrop-blur-xs p-3 sm:p-4 flex items-center justify-center"
         role="dialog"
         aria-modal="true"
         aria-labelledby="csv-import-title"
       >
-        <div className="my-auto w-full max-w-2xl bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl shadow-xl overflow-hidden text-[#111827] dark:text-[#F3F6FA]">
+        <div className="my-auto w-full max-w-2xl bg-[var(--card)] border border-[var(--line)] rounded-[20px] shadow-[var(--sh)] overflow-hidden text-[var(--ink)]">
           {/* Header */}
-          <div className="px-4 py-3.5 sm:px-6 sm:py-4 border-b border-[#E5EAF0] dark:border-[#1F2A37] flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-8 h-8 rounded-lg bg-[#E5F1FA] dark:bg-[#17304A] text-[#2B82C9] dark:text-[#6FB7EE] flex items-center justify-center shrink-0">
+          <div className="px-4 py-3.5 sm:px-6 sm:py-4 border-b border-[var(--line)] flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-[12px] bg-[color-mix(in_srgb,var(--pri)_15%,transparent)] text-[var(--pri)] flex items-center justify-center shrink-0">
                 <FileSpreadsheet className="w-4 h-4" />
               </div>
               <div className="min-w-0">
-                <h2 id="csv-import-title" className="text-sm sm:text-base font-semibold leading-tight">
+                <h2
+                  id="csv-import-title"
+                  className="font-display text-base sm:text-lg font-semibold leading-tight tracking-[-0.015em] text-[var(--ink)]"
+                >
                   {mode === 'clients' ? 'Import Clients from CSV' : 'Import Invoices & Quotes from CSV'}
                 </h2>
-                <p className="text-[11px] sm:text-xs text-[#64748B] dark:text-[#94A3B8] mt-0.5">
+                <p className="text-[11px] sm:text-xs text-[var(--mute)] mt-0.5">
                   {mode === 'clients'
                     ? 'Bulk add contacts from a spreadsheet or exported CSV file'
                     : 'Bulk import invoices or quotes (rows sharing an invoice number become line items)'}
@@ -186,7 +189,7 @@ export const CsvImportModal: React.FC<{
               type="button"
               aria-label="Close CSV import modal"
               onClick={resetAndClose}
-              className="p-2 sm:p-1.5 rounded-lg text-[#64748B] hover:text-[#111827] dark:hover:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] shrink-0"
+              className="p-2 sm:p-1.5 rounded-full text-[var(--mute)] hover:text-[var(--ink)] hover:bg-[var(--c2)] transition-colors shrink-0"
             >
               <X className="w-4 h-4" />
             </button>
@@ -203,7 +206,7 @@ export const CsvImportModal: React.FC<{
                     mode === 'clients' ? CLIENTS_SAMPLE_CSV : INVOICES_SAMPLE_CSV
                   )
                 }
-                className="text-[#2B82C9] dark:text-[#6FB7EE] hover:underline inline-flex items-center gap-1.5 font-medium"
+                className="text-[var(--pri)] hover:underline inline-flex items-center gap-1.5 font-medium"
               >
                 <Download className="w-3.5 h-3.5" />
                 Download sample CSV template
@@ -212,7 +215,7 @@ export const CsvImportModal: React.FC<{
               <button
                 type="button"
                 onClick={() => setPasteMode((p) => !p)}
-                className="text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA] font-medium"
+                className="text-[var(--mute)] hover:text-[var(--ink)] font-medium transition-colors"
               >
                 {pasteMode ? 'Upload .csv file instead' : 'Or paste CSV text'}
               </button>
@@ -234,7 +237,7 @@ export const CsvImportModal: React.FC<{
                   };
                   reader.readAsText(file);
                 }}
-                className="border-2 border-dashed border-[#D3DCE6] dark:border-[#243242] hover:border-[#2B82C9] dark:hover:border-[#3B96DF] rounded-xl p-4 sm:p-6 text-center cursor-pointer bg-[#F8FAFC] dark:bg-[#0D131C]/60 transition-colors"
+                className="border-2 border-dashed border-[var(--line)] hover:border-[var(--pri)] rounded-[16px] p-5 sm:p-6 text-center cursor-pointer bg-[var(--c2)]/60 transition-colors"
               >
                 <input
                   ref={fileInputRef}
@@ -243,11 +246,11 @@ export const CsvImportModal: React.FC<{
                   onChange={handleFileChange}
                   className="hidden"
                 />
-                <Upload className="w-6 h-6 text-[#2B82C9] dark:text-[#6FB7EE] mx-auto mb-2" />
-                <p className="text-sm font-medium">
+                <Upload className="w-6 h-6 text-[var(--pri)] mx-auto mb-2" />
+                <p className="text-sm font-medium text-[var(--ink)]">
                   {fileName ? `Selected: ${fileName}` : 'Click to choose a CSV file or drag and drop'}
                 </p>
-                <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8] mt-1">
+                <p className="text-[11px] text-[var(--mute)] mt-1">
                   {mode === 'clients'
                     ? 'Columns: Name, Company, Email, Phone, Billing Address, Country, Tax ID, Notes'
                     : 'Columns: Invoice Number, Client Name, Client Email, Issue Date, Due Date, Currency, Status, Item Description, Quantity, Unit Price, Tax Rate'}
@@ -267,13 +270,13 @@ export const CsvImportModal: React.FC<{
                       ? 'Name,Company,Email,Phone\nRohan Kapoor,Kapoor Ventures,rohan@kapoor.in,+91 98201 44510'
                       : 'Invoice Number,Client Name,Issue Date,Due Date,Currency,Status,Item Description,Quantity,Unit Price\nINV-2001,Kapoor Ventures,2026-12-01,2026-12-15,INR,Sent,Design Retainer,1,45000'
                   }
-                  className="w-full px-3 py-2 text-xs font-mono rounded-lg bg-[#F8FAFC] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37] focus:outline-none focus:border-[#2B82C9]"
+                  className="w-full px-3.5 py-2.5 text-xs font-sans rounded-[12px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] placeholder-[var(--mute)] focus:outline-none focus:border-[var(--pri)] transition-colors"
                 />
               </div>
             )}
 
             {errorMsg && (
-              <div className="flex items-start gap-2 text-xs text-rose-700 dark:text-rose-300 bg-rose-500/10 border border-rose-500/20 rounded-lg p-3">
+              <div className="flex items-start gap-2 text-xs text-[var(--bad)] bg-[color-mix(in_srgb,var(--bad)_10%,transparent)] border border-[color-mix(in_srgb,var(--bad)_25%,transparent)] rounded-[12px] p-3">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>{errorMsg}</span>
               </div>
@@ -282,20 +285,20 @@ export const CsvImportModal: React.FC<{
             {/* Preview & Validation Summary */}
             {activePreview && (
               <div className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg bg-[#F4F7FA] dark:bg-[#16202C] border border-[#E5EAF0] dark:border-[#1F2A37] text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-[12px] bg-[var(--c2)] border border-[var(--line)] text-xs">
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                    <CheckCircle2 className="w-4 h-4 text-[#1D8A4E] dark:text-emerald-400 shrink-0" />
-                    <span className="font-medium">
+                    <CheckCircle2 className="w-4 h-4 text-[var(--ok)] shrink-0" />
+                    <span className="font-medium text-[var(--ink)]">
                       <span className="font-inter-num">{readyCount}</span> ready to import
                     </span>
                     {activePreview.duplicateCount > 0 && (
-                      <span className="text-[#64748B] dark:text-[#94A3B8]">
+                      <span className="text-[var(--mute)]">
                         · <span className="font-inter-num">{activePreview.duplicateCount}</span> duplicate
                         {activePreview.duplicateCount === 1 ? '' : 's'}
                       </span>
                     )}
                     {activePreview.errors.length > 0 && (
-                      <span className="text-amber-600 dark:text-amber-400">
+                      <span className="text-[var(--warn)]">
                         · <span className="font-inter-num">{activePreview.errors.length}</span> skipped error
                         {activePreview.errors.length === 1 ? '' : 's'}
                       </span>
@@ -303,12 +306,12 @@ export const CsvImportModal: React.FC<{
                   </div>
 
                   {mode === 'clients' && (
-                    <label className="inline-flex items-center gap-1.5 cursor-pointer text-[#475569] dark:text-[#CBD5E1]">
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer text-[var(--mute)] hover:text-[var(--ink)] transition-colors">
                       <input
                         type="checkbox"
                         checked={skipDuplicates}
                         onChange={(e) => setSkipDuplicates(e.target.checked)}
-                        className="rounded accent-[#2B82C9]"
+                        className="rounded accent-[var(--pri)]"
                       />
                       Skip duplicate clients
                     </label>
@@ -316,7 +319,7 @@ export const CsvImportModal: React.FC<{
                 </div>
 
                 {activePreview.errors.length > 0 && (
-                  <div className="text-xs text-amber-800 dark:text-amber-200 bg-amber-500/10 border border-amber-500/20 rounded-lg p-3 space-y-1 max-h-28 overflow-y-auto">
+                  <div className="text-xs text-[var(--warn)] bg-[color-mix(in_srgb,var(--warn)_10%,transparent)] border border-[color-mix(in_srgb,var(--warn)_25%,transparent)] rounded-[12px] p-3 space-y-1 max-h-28 overflow-y-auto">
                     {activePreview.errors.slice(0, 6).map((err, idx) => (
                       <p key={idx}>
                         Row {err.rowNumber}: {err.message}
@@ -329,37 +332,37 @@ export const CsvImportModal: React.FC<{
                 )}
 
                 {mode === 'clients' && clientPreview && clientPreview.rows.length > 0 && (
-                  <div className="border border-[#E5EAF0] dark:border-[#1F2A37] rounded-lg overflow-hidden">
+                  <div className="border border-[var(--line)] rounded-[14px] overflow-hidden">
                     <div className="overflow-x-auto max-h-56">
                       <table className="w-full text-left border-collapse text-xs">
                         <thead>
-                          <tr className="bg-[#F4F7FA] dark:bg-[#16202C] border-b border-[#E5EAF0] dark:border-[#1F2A37] text-[#64748B] dark:text-[#94A3B8]">
+                          <tr className="bg-[var(--c2)] border-b border-[var(--line)] text-[var(--mute)]">
                             <th className="py-2 px-3 font-medium">Name / Company</th>
                             <th className="py-2 px-3 font-medium">Email</th>
                             <th className="py-2 px-3 font-medium">Country</th>
                             <th className="py-2 px-3 text-right font-medium">State</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-[#E5EAF0] dark:divide-[#1F2A37]">
+                        <tbody className="divide-y divide-[var(--line)]">
                           {clientPreview.rows.slice(0, 8).map((r, idx) => (
                             <tr key={idx}>
                               <td className="py-2 px-3">
-                                <p className="font-medium text-[#111827] dark:text-[#F3F6FA]">
+                                <p className="font-medium text-[var(--ink)]">
                                   {r.company || r.name}
                                 </p>
                                 {r.company && r.name !== r.company && (
-                                  <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">{r.name}</p>
+                                  <p className="text-[11px] text-[var(--mute)]">{r.name}</p>
                                 )}
                               </td>
-                              <td className="py-2 px-3 text-[#475569] dark:text-[#CBD5E1]">{r.email || '—'}</td>
-                              <td className="py-2 px-3 text-[#475569] dark:text-[#CBD5E1]">{r.country || '—'}</td>
+                              <td className="py-2 px-3 text-[var(--mute)]">{r.email || '—'}</td>
+                              <td className="py-2 px-3 text-[var(--mute)]">{r.country || '—'}</td>
                               <td className="py-2 px-3 text-right">
                                 {r.isDuplicate && skipDuplicates ? (
-                                  <span className="text-[11px] text-amber-600 dark:text-amber-400 font-medium">
+                                  <span className="text-[11px] text-[var(--warn)] font-medium">
                                     Skip duplicate
                                   </span>
                                 ) : (
-                                  <span className="text-[11px] text-[#1D8A4E] dark:text-emerald-400 font-medium">
+                                  <span className="text-[11px] text-[var(--ok)] font-medium">
                                     Import
                                   </span>
                                 )}
@@ -370,7 +373,7 @@ export const CsvImportModal: React.FC<{
                       </table>
                     </div>
                     {clientPreview.rows.length > 8 && (
-                      <p className="px-3 py-1.5 text-[11px] text-[#64748B] dark:text-[#94A3B8] bg-[#F8FAFC] dark:bg-[#0D131C] border-t border-[#E5EAF0] dark:border-[#1F2A37]">
+                      <p className="px-3 py-1.5 text-[11px] text-[var(--mute)] bg-[var(--c2)]/60 border-t border-[var(--line)]">
                         Showing first 8 of {clientPreview.rows.length} parsed clients
                       </p>
                     )}
@@ -378,11 +381,11 @@ export const CsvImportModal: React.FC<{
                 )}
 
                 {mode === 'invoices' && invoicePreview && invoicePreview.rows.length > 0 && (
-                  <div className="border border-[#E5EAF0] dark:border-[#1F2A37] rounded-lg overflow-hidden">
+                  <div className="border border-[var(--line)] rounded-[14px] overflow-hidden">
                     <div className="overflow-x-auto max-h-56">
                       <table className="w-full text-left border-collapse text-xs">
                         <thead>
-                          <tr className="bg-[#F4F7FA] dark:bg-[#16202C] border-b border-[#E5EAF0] dark:border-[#1F2A37] text-[#64748B] dark:text-[#94A3B8]">
+                          <tr className="bg-[var(--c2)] border-b border-[var(--line)] text-[var(--mute)]">
                             <th className="py-2 px-3 font-medium">Document</th>
                             <th className="py-2 px-3 font-medium">Client</th>
                             <th className="py-2 px-3 font-medium">Items</th>
@@ -390,38 +393,38 @@ export const CsvImportModal: React.FC<{
                             <th className="py-2 px-3 text-right font-medium">State</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-[#E5EAF0] dark:divide-[#1F2A37]">
+                        <tbody className="divide-y divide-[var(--line)]">
                           {invoicePreview.rows.slice(0, 8).map((r, idx) => (
                             <tr key={idx}>
-                              <td className="py-2 px-3 font-inter-num font-semibold">
+                              <td className="py-2 px-3 font-inter-num font-semibold text-[var(--ink)]">
                                 {r.invoiceNumber}
-                                <span className="ml-1.5 text-[10px] font-sans font-normal text-[#64748B] dark:text-[#94A3B8]">
+                                <span className="ml-1.5 text-[10px] font-sans font-normal text-[var(--mute)]">
                                   ({r.documentType === 'quote' ? 'Quote' : r.status})
                                 </span>
                               </td>
                               <td className="py-2 px-3">
-                                <span className="text-[#111827] dark:text-[#F3F6FA]">
+                                <span className="text-[var(--ink)]">
                                   {r.clientCompany || r.clientName}
                                 </span>
                                 {!r.clientExists && !r.isDuplicate && (
-                                  <span className="ml-1.5 text-[10px] text-[#2B82C9] dark:text-[#6FB7EE]">
+                                  <span className="ml-1.5 text-[10px] text-[var(--pri)]">
                                     + New client
                                   </span>
                                 )}
                               </td>
-                              <td className="py-2 px-3 font-inter-num text-[#475569] dark:text-[#CBD5E1]">
+                              <td className="py-2 px-3 font-inter-num text-[var(--mute)]">
                                 {r.items.length}
                               </td>
-                              <td className="py-2 px-3 text-right font-inter-num font-medium">
+                              <td className="py-2 px-3 text-right font-inter-num font-medium text-[var(--ink)]">
                                 {formatMoney(r.totalEstimate, r.currency)}
                               </td>
                               <td className="py-2 px-3 text-right">
                                 {r.isDuplicate ? (
-                                  <span className="text-[11px] text-amber-600 dark:text-amber-400 font-medium">
+                                  <span className="text-[11px] text-[var(--warn)] font-medium">
                                     Skip duplicate
                                   </span>
                                 ) : (
-                                  <span className="text-[11px] text-[#1D8A4E] dark:text-emerald-400 font-medium">
+                                  <span className="text-[11px] text-[var(--ok)] font-medium">
                                     Import
                                   </span>
                                 )}
@@ -432,7 +435,7 @@ export const CsvImportModal: React.FC<{
                       </table>
                     </div>
                     {invoicePreview.rows.length > 8 && (
-                      <p className="px-3 py-1.5 text-[11px] text-[#64748B] dark:text-[#94A3B8] bg-[#F8FAFC] dark:bg-[#0D131C] border-t border-[#E5EAF0] dark:border-[#1F2A37]">
+                      <p className="px-3 py-1.5 text-[11px] text-[var(--mute)] bg-[var(--c2)]/60 border-t border-[var(--line)]">
                         Showing first 8 of {invoicePreview.rows.length} parsed documents
                       </p>
                     )}
@@ -443,12 +446,12 @@ export const CsvImportModal: React.FC<{
           </div>
 
           {/* Footer */}
-          <div className="px-4 py-3.5 sm:px-6 sm:py-4 border-t border-[#E5EAF0] dark:border-[#1F2A37] flex items-center justify-end gap-2.5 bg-[#F8FAFC] dark:bg-[#0D131C]/60">
+          <div className="px-4 py-3.5 sm:px-6 sm:py-4 border-t border-[var(--line)] flex items-center justify-end gap-2.5 bg-[var(--c2)]/40">
             <button
               type="button"
               disabled={importing}
               onClick={resetAndClose}
-              className="min-h-[40px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#111923] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C]"
+              className="min-h-[40px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--card)] hover:border-[var(--pri)] text-[var(--ink)] transition-colors"
             >
               Cancel
             </button>
@@ -456,7 +459,7 @@ export const CsvImportModal: React.FC<{
               type="button"
               disabled={importing || readyCount === 0}
               onClick={() => void handleImport()}
-              className="min-h-[40px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#216CAD] text-white inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors"
+              className="min-h-[40px] sm:min-h-0 px-5 py-2 text-xs font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center gap-1.5 disabled:opacity-50 transition-all duration-200 hover:-translate-y-0.5"
             >
               {importing && <InlineSpinner />}
               {importing

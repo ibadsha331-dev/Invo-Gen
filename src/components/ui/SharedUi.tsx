@@ -14,34 +14,34 @@ export const StatusBadge: React.FC<{
   size?: 'sm' | 'md';
 }> = ({ status, size = 'sm' }) => {
   const styles: Record<string, string> = {
-    Paid: 'bg-[#12a36a]/15 text-[#12a36a] dark:text-[#3ddc97]',
-    Accepted: 'bg-[#12a36a]/15 text-[#12a36a] dark:text-[#3ddc97]',
-    Received: 'bg-[#12a36a]/15 text-[#12a36a] dark:text-[#3ddc97]',
-    Completed: 'bg-[#12a36a]/15 text-[#12a36a] dark:text-[#3ddc97]',
-    Payment: 'bg-[#12a36a]/15 text-[#12a36a] dark:text-[#3ddc97]',
-    Income: 'bg-[#12a36a]/15 text-[#12a36a] dark:text-[#3ddc97]',
-    Sent: 'bg-[#1e78b4]/15 text-[#1e78b4] dark:bg-[#5ea6ff]/15 dark:text-[#5ea6ff]',
-    Viewed: 'bg-[#6f5ef0]/15 text-[#6f5ef0] dark:bg-[#a79bff]/15 dark:text-[#a79bff]',
-    Invoice: 'bg-[#6f5ef0]/15 text-[#6f5ef0] dark:bg-[#a79bff]/15 dark:text-[#a79bff]',
-    'In Progress': 'bg-[#d98a1a]/15 text-[#d98a1a] dark:bg-[#f5b44a]/15 dark:text-[#f5b44a]',
-    'Partially Paid': 'bg-[#d98a1a]/15 text-[#d98a1a] dark:bg-[#f5b44a]/15 dark:text-[#f5b44a]',
-    Pending: 'bg-[#d98a1a]/15 text-[#d98a1a] dark:bg-[#f5b44a]/15 dark:text-[#f5b44a]',
-    Expired: 'bg-[#d98a1a]/15 text-[#d98a1a] dark:bg-[#f5b44a]/15 dark:text-[#f5b44a]',
-    Adjustment: 'bg-[#d98a1a]/15 text-[#d98a1a] dark:bg-[#f5b44a]/15 dark:text-[#f5b44a]',
-    Overdue: 'bg-[#e5484d]/15 text-[#e5484d] dark:bg-[#ff6b6b]/15 dark:text-[#ff6b6b]',
-    Declined: 'bg-[#e5484d]/15 text-[#e5484d] dark:bg-[#ff6b6b]/15 dark:text-[#ff6b6b]',
-    Refund: 'bg-[#e5484d]/15 text-[#e5484d] dark:bg-[#ff6b6b]/15 dark:text-[#ff6b6b]',
-    Ghosted: 'bg-[#6f5ef0]/15 text-[#6f5ef0] dark:bg-[#a79bff]/15 dark:text-[#a79bff]',
-    'On Hold': 'bg-[#667085]/15 text-[#667085] dark:bg-[#7d889b]/15 dark:text-[#7d889b]',
-    'Not Started': 'bg-[#667085]/15 text-[#667085] dark:bg-[#7d889b]/15 dark:text-[#7d889b]',
-    Draft: 'bg-[#667085]/15 text-[#667085] dark:bg-[#7d889b]/15 dark:text-[#7d889b]',
-    Cancelled: 'bg-[#667085]/15 text-[#667085] dark:bg-[#7d889b]/15 dark:text-[#7d889b]',
-    'Manual Entry': 'bg-[#667085]/15 text-[#667085] dark:bg-[#7d889b]/15 dark:text-[#7d889b]',
+    Paid: 'bg-[color-mix(in_srgb,var(--ok)_15%,transparent)] text-[var(--ok)]',
+    Accepted: 'bg-[color-mix(in_srgb,var(--ok)_15%,transparent)] text-[var(--ok)]',
+    Received: 'bg-[color-mix(in_srgb,var(--ok)_15%,transparent)] text-[var(--ok)]',
+    Completed: 'bg-[color-mix(in_srgb,var(--ok)_15%,transparent)] text-[var(--ok)]',
+    Payment: 'bg-[color-mix(in_srgb,var(--ok)_15%,transparent)] text-[var(--ok)]',
+    Income: 'bg-[color-mix(in_srgb,var(--ok)_15%,transparent)] text-[var(--ok)]',
+    Sent: 'bg-[color-mix(in_srgb,var(--pri)_15%,transparent)] text-[var(--pri)]',
+    Viewed: 'bg-[color-mix(in_srgb,var(--vw)_15%,transparent)] text-[var(--vw)]',
+    Invoice: 'bg-[color-mix(in_srgb,var(--vw)_15%,transparent)] text-[var(--vw)]',
+    'In Progress': 'bg-[color-mix(in_srgb,var(--warn)_15%,transparent)] text-[var(--warn)]',
+    'Partially Paid': 'bg-[color-mix(in_srgb,var(--warn)_15%,transparent)] text-[var(--warn)]',
+    Pending: 'bg-[color-mix(in_srgb,var(--warn)_15%,transparent)] text-[var(--warn)]',
+    Expired: 'bg-[color-mix(in_srgb,var(--warn)_15%,transparent)] text-[var(--warn)]',
+    Adjustment: 'bg-[color-mix(in_srgb,var(--warn)_15%,transparent)] text-[var(--warn)]',
+    Overdue: 'bg-[color-mix(in_srgb,var(--bad)_15%,transparent)] text-[var(--bad)]',
+    Declined: 'bg-[color-mix(in_srgb,var(--bad)_15%,transparent)] text-[var(--bad)]',
+    Refund: 'bg-[color-mix(in_srgb,var(--bad)_15%,transparent)] text-[var(--bad)]',
+    Ghosted: 'bg-[color-mix(in_srgb,var(--vw)_15%,transparent)] text-[var(--vw)]',
+    'On Hold': 'bg-[color-mix(in_srgb,var(--mute)_15%,transparent)] text-[var(--mute)]',
+    'Not Started': 'bg-[color-mix(in_srgb,var(--mute)_15%,transparent)] text-[var(--mute)]',
+    Draft: 'bg-[color-mix(in_srgb,var(--mute)_15%,transparent)] text-[var(--mute)]',
+    Cancelled: 'bg-[color-mix(in_srgb,var(--mute)_15%,transparent)] text-[var(--mute)]',
+    'Manual Entry': 'bg-[color-mix(in_srgb,var(--mute)_15%,transparent)] text-[var(--mute)]',
   };
 
   const cls =
     styles[status] ??
-    'bg-[#667085]/15 text-[#667085] dark:bg-[#7d889b]/15 dark:text-[#7d889b]';
+    'bg-[color-mix(in_srgb,var(--mute)_15%,transparent)] text-[var(--mute)]';
 
   return (
     <span
@@ -89,14 +89,17 @@ export const ConfirmDialog: React.FC<{
             <div
               className={`p-2.5 rounded-[12px] shrink-0 ${
                 destructive
-                  ? 'bg-[#e5484d]/15 text-[var(--bad)]'
+                  ? 'bg-[color-mix(in_srgb,var(--bad)_15%,transparent)] text-[var(--bad)]'
                   : 'bg-[color-mix(in_srgb,var(--pri)_15%,transparent)] text-[var(--pri)]'
               }`}
             >
               <AlertTriangle className="w-5 h-5" />
             </div>
             <div className="space-y-1 min-w-0">
-              <h2 id="confirm-dialog-title" className="font-display text-base font-medium text-[var(--ink)]">
+              <h2
+                id="confirm-dialog-title"
+                className="font-display text-base font-semibold tracking-[-0.015em] text-[var(--ink)]"
+              >
                 {title}
               </h2>
               <p className="text-sm text-[var(--mute)]">{description}</p>
@@ -188,7 +191,7 @@ export const EmptyState: React.FC<{
 }> = ({ title, description, actionLabel, onAction, icon }) => (
   <div className="ig-card flex flex-col items-center justify-center text-center py-12 px-6">
     {icon && <div className="mb-3 text-[var(--mute)]">{icon}</div>}
-    <h3 className="font-display text-base font-normal text-[var(--ink)]">{title}</h3>
+    <h3 className="font-display text-base font-semibold text-[var(--ink)]">{title}</h3>
     <p className="text-xs text-[var(--mute)] max-w-md mt-1">{description}</p>
     {actionLabel && onAction && (
       <button

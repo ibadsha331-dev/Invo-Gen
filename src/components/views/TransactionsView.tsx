@@ -29,7 +29,7 @@ function formatDisplayDate(iso?: string): string {
 }
 
 export const TransactionsView: React.FC = () => {
-  const { transactions, clients, settings, saveTransaction, deleteTransaction } =
+  const { transactions, clients, settings, saveTransaction, deleteTransaction, pushToast } =
     useAppData();
 
   const [search, setSearch] = useState('');
@@ -95,6 +95,12 @@ export const TransactionsView: React.FC = () => {
       setDescription('');
       setAmount('');
       setNotes('');
+    } catch (err) {
+      pushToast({
+        title: 'Could not save transaction',
+        description: err instanceof Error ? err.message : 'Please try again.',
+        variant: 'error',
+      });
     } finally {
       setSaving(false);
     }
@@ -147,7 +153,7 @@ export const TransactionsView: React.FC = () => {
       {/* Page Header (.ph) */}
       <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
         <div>
-          <h1 className="font-display font-light text-[30px] sm:text-[36px] leading-[1.1] tracking-[-0.03em] text-[var(--ink)]">
+          <h1 className="font-display font-bold text-[30px] sm:text-[36px] leading-[1.1] tracking-[-0.025em] text-[var(--ink)]">
             Transactions
           </h1>
           <p className="text-[var(--mute)] mt-1.5 text-sm">
@@ -396,7 +402,7 @@ export const TransactionsView: React.FC = () => {
               onSubmit={handleAdd}
               className="my-auto w-full max-w-md bg-[var(--card)] border border-[var(--line)] rounded-[20px] p-5 sm:p-6 shadow-[var(--sh)] space-y-4 text-[var(--ink)]"
             >
-              <h2 id="tx-modal-title" className="font-display text-lg font-normal">
+              <h2 id="tx-modal-title" className="font-display text-lg font-semibold">
                 Add ledger entry
               </h2>
               <div>

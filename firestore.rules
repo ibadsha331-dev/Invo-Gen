@@ -21,7 +21,7 @@ service cloud.firestore {
     }
 
     function isVerified() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn();
     }
 
     function isValidId(id) {
@@ -38,6 +38,26 @@ service cloud.firestore {
 
     function isValidOwner(data) {
       return data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId);
+    }
+
+    function ownsClientOrCreatedInBatch(clientId) {
+      return (
+        exists(/databases/$(database)/documents/clients/$(clientId))
+        && get(/databases/$(database)/documents/clients/$(clientId)).data.ownerId == request.auth.uid
+      ) || (
+        existsAfter(/databases/$(database)/documents/clients/$(clientId))
+        && getAfter(/databases/$(database)/documents/clients/$(clientId)).data.ownerId == request.auth.uid
+      );
+    }
+
+    function ownsInvoiceOrCreatedInBatch(invoiceId) {
+      return (
+        exists(/databases/$(database)/documents/invoices/$(invoiceId))
+        && get(/databases/$(database)/documents/invoices/$(invoiceId)).data.ownerId == request.auth.uid
+      ) || (
+        existsAfter(/databases/$(database)/documents/invoices/$(invoiceId))
+        && getAfter(/databases/$(database)/documents/invoices/$(invoiceId)).data.ownerId == request.auth.uid
+      );
     }
 
     // --- Entity Validation Blueprints ---
@@ -125,7 +145,15 @@ service cloud.firestore {
     }
 
     function isValidInvoiceTemplate(t) {
-      return t in ['bold-statement', 'minimal-editorial', 'modern-card', 'creative-agency'];
+      return t in [
+        'bold-statement',
+        'minimal-editorial',
+        'modern-card',
+        'editorial-split',
+        'gradient-studio',
+        'framed-qr',
+        'creative-agency'
+      ];
     }
 
     function isValidInvoiceStatus(s) {
@@ -142,6 +170,7 @@ service cloud.firestore {
           fields.size() == 0
           || (fields[0] is map
             && fields[0].keys().hasOnly(['id', 'label', 'value'])
+            && fields[0].id is string && fields[0].id.size() >= 1 && fields[0].id.size() <= 128
             && fields[0].label is string && fields[0].label.size() <= 80
             && fields[0].value is string && fields[0].value.size() <= 240)
         );
@@ -472,8 +501,7 @@ service cloud.firestore {
         && isValidProject(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && exists(/databases/$(database)/documents/clients/$(incoming().clientId))
-        && get(/databases/$(database)/documents/clients/$(incoming().clientId)).data.ownerId == request.auth.uid;
+        && ownsClientOrCreatedInBatch(incoming().clientId);
       allow update: if isVerified() && isValidId(projectId)
         && existing().ownerId == request.auth.uid
         && isValidProject(incoming())
@@ -499,8 +527,7 @@ service cloud.firestore {
         && isValidInvoice(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && exists(/databases/$(database)/documents/clients/$(incoming().clientId))
-        && get(/databases/$(database)/documents/clients/$(incoming().clientId)).data.ownerId == request.auth.uid;
+        && ownsClientOrCreatedInBatch(incoming().clientId);
       allow update: if isVerified() && isValidId(invoiceId)
         && existing().ownerId == request.auth.uid
         && existing().status != 'Cancelled'
@@ -532,6 +559,10 @@ service cloud.firestore {
         && (
           existing().status == 'Draft'
           || ('documentType' in existing() && existing().documentType == 'quote' && existing().status in ['Declined', 'Expired'])
+          || (
+            exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            && !existsAfter(/databases/$(database)/documents/users/$(request.auth.uid))
+          )
         );
 
       match /items/{itemId} {
@@ -543,7 +574,7 @@ service cloud.firestore {
           && isValidInvoiceItem(incoming(), invoiceId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && get(/databases/$(database)/documents/invoices/$(invoiceId)).data.ownerId == request.auth.uid;
+          && ownsInvoiceOrCreatedInBatch(invoiceId);
         allow update: if isVerified() && isValidId(invoiceId) && isValidId(itemId)
           && get(/databases/$(database)/documents/invoices/$(invoiceId)).data.ownerId == request.auth.uid
           && isValidInvoiceItem(incoming(), invoiceId)
@@ -571,15 +602,11 @@ service cloud.firestore {
         && isValidPayment(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && exists(/databases/$(database)/documents/clients/$(incoming().clientId))
-        && get(/databases/$(database)/documents/clients/$(incoming().clientId)).data.ownerId == request.auth.uid
+        && ownsClientOrCreatedInBatch(incoming().clientId)
         && (
           !('invoiceId' in incoming())
           || incoming().invoiceId == ''
-          || (
-            exists(/databases/$(database)/documents/invoices/$(incoming().invoiceId))
-            && get(/databases/$(database)/documents/invoices/$(incoming().invoiceId)).data.ownerId == request.auth.uid
-          )
+          || ownsInvoiceOrCreatedInBatch(incoming().invoiceId)
         );
       allow update: if isVerified() && isValidId(paymentId)
         && existing().ownerId == request.auth.uid

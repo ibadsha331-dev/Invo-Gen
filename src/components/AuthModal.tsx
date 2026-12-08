@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowRight, CheckCircle2, Lock, Mail, X } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Eye, EyeOff, Lock, Mail, User, X } from 'lucide-react';
 import { useAppData } from '../context/AppDataContext';
+import { InlineSpinner } from './ui/MotionPrimitives';
 import { ModalPortal } from './ui/SharedUi';
 
-export type AuthModalMode = 'login' | 'signup' | 'reset' | 'update-password';
+export type AuthModalMode = 'login' | 'signup';
+type InternalAuthView = 'login' | 'signup' | 'reset';
 
 interface AuthModalProps {
   open: boolean;
@@ -11,6 +13,8 @@ interface AuthModalProps {
   onClose: () => void;
   onSuccess?: () => void;
 }
+
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export const AuthModal: React.FC<AuthModalProps> = ({
   open,
@@ -23,71 +27,100 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     signInWithEmail,
     signUpWithEmail,
     sendPasswordReset,
-    changePassword,
-    clearPasswordRecovery,
     enterSandboxMode,
   } = useAppData();
-  const [mode, setMode] = useState<AuthModalMode>(initialMode);
+
+  const [view, setView] = useState<InternalAuthView>(initialMode);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
 
   useEffect(() => {
     if (open) {
-      setMode(initialMode);
+      setView(initialMode);
       setError('');
-      setNotice('');
+      setSuccessMsg('');
       setPassword('');
+      setConfirmPassword('');
+      setShowPassword(false);
+      setShowConfirmPassword(false);
     }
   }, [open, initialMode]);
 
   if (!open) return null;
 
+  const switchView = (next: InternalAuthView) => {
+    setView(next);
+    setError('');
+    setSuccessMsg('');
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    setNotice('');
+    setSuccessMsg('');
+
+    const cleanEmail = email.trim();
+    if (!EMAIL_REGEX.test(cleanEmail)) {
+      setError('Please enter a valid email address.');
+      return;
+    }
+
+    if (view === 'reset') {
+      setBusy(true);
+      try {
+        await sendPasswordReset(cleanEmail);
+        setSuccessMsg(
+          `Password reset link sent to ${cleanEmail}. Check your inbox and spam folder.`
+        );
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Unable to send password reset email.');
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
+    if (password.length < 6) {
+      setError('Password must be at least 6 characters long.');
+      return;
+    }
+
+    if (view === 'signup') {
+      if (name.trim().length < 2) {
+        setError('Please enter your name or studio name (at least 2 characters).');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError('Passwords do not match.');
+        return;
+      }
+    }
+
     setBusy(true);
     try {
-      if (mode === 'login') {
-        await signInWithEmail(email.trim(), password);
-        onSuccess?.();
-        onClose();
-      } else if (mode === 'signup') {
-        if (!name.trim()) throw new Error('Please enter your full name.');
-        const { requiresEmailVerification } = await signUpWithEmail(
-          name.trim(),
-          email.trim(),
-          password
-        );
-        if (requiresEmailVerification) {
-          setNotice(
-            'Account created. Check your email inbox for the verification link before signing in.'
-          );
-          setMode('login');
-          setPassword('');
-        } else {
-          onSuccess?.();
-          onClose();
-        }
-      } else if (mode === 'update-password') {
-        if (password.length < 6) {
-          throw new Error('Password must be at least 6 characters.');
-        }
-        await changePassword(password);
-        clearPasswordRecovery();
-        onSuccess?.();
-        onClose();
+      if (view === 'signup') {
+        await signUpWithEmail(name, cleanEmail, password);
       } else {
-        await sendPasswordReset(email.trim());
-        setNotice('Password reset instructions have been sent to your email.');
+        await signInWithEmail(cleanEmail, password);
       }
+      onSuccess?.();
+      onClose();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Authentication failed.';
-      setError(msg);
+      setError(
+        err instanceof Error
+          ? err.message
+          : view === 'signup'
+            ? 'Unable to create account.'
+            : 'Unable to sign in.'
+      );
     } finally {
       setBusy(false);
     }
@@ -95,186 +128,261 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   const handleGoogle = async () => {
     setError('');
-    setNotice('');
+    setSuccessMsg('');
     setBusy(true);
     try {
       await signInWithGoogle();
       onSuccess?.();
       onClose();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Google sign-in failed.';
-      setError(msg);
+      setError(err instanceof Error ? err.message : 'Google sign-in failed.');
     } finally {
       setBusy(false);
     }
   };
 
   const handleSandbox = async () => {
+    setError('');
     setBusy(true);
-    await enterSandboxMode();
-    setBusy(false);
-    onSuccess?.();
-    onClose();
+    try {
+      await enterSandboxMode();
+      onSuccess?.();
+      onClose();
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const showGoogleOAuth = mode === 'login' || mode === 'signup';
+  const inputCls =
+    'w-full pl-10 pr-10 py-2.5 text-sm rounded-[12px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] placeholder-[var(--mute)] focus:outline-none focus:border-[var(--pri)] transition-colors';
+  const labelCls = 'block text-xs font-medium text-[var(--mute)] mb-1.5';
 
   return (
     <ModalPortal>
       <div
-        className="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center bg-black/55 backdrop-blur-xs p-3 sm:p-4"
+        className="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center bg-black/55 backdrop-blur-xs p-3 sm:p-4 font-sans"
         role="dialog"
         aria-modal="true"
         aria-labelledby="auth-modal-title"
       >
-        <div className="my-auto w-full max-w-md bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-5 sm:p-6 shadow-xl space-y-5 text-[#111827] dark:text-[#F3F6FA]">
+        <div className="my-auto w-full max-w-md bg-[var(--card)] border border-[var(--line)] rounded-[20px] p-5 sm:p-6 shadow-[var(--sh)] space-y-4 text-[var(--ink)]">
+          {/* Header */}
           <div className="flex items-start justify-between gap-4">
-            <div>
-              <h2 id="auth-modal-title" className="text-lg font-semibold tracking-tight">
-                {mode === 'login'
-                  ? 'Sign in to INVO GEN'
-                  : mode === 'signup'
-                    ? 'Create workspace account'
-                    : mode === 'update-password'
-                      ? 'Set a new password'
-                      : 'Reset password'}
-              </h2>
-              <p className="text-xs text-[#64748B] dark:text-[#94A3B8] mt-1">
-                {mode === 'reset'
-                  ? 'Enter your account email to receive a reset link.'
-                  : mode === 'update-password'
-                    ? 'Enter your new password to finish recovering your account.'
-                    : 'Sync your invoices, clients, and financial records.'}
-              </p>
+            <div className="space-y-2">
+              <div className="inline-flex items-center gap-2 font-display text-xs font-semibold tracking-[0.05em] text-[var(--ink)]">
+                <span className="w-6 h-6 rounded-[7px] bg-[var(--pri)] text-[var(--on)] grid place-items-center shrink-0">
+                  <span
+                    role="img"
+                    aria-label="INVO GEN logo"
+                    className="brand-logo-mark w-3.5 h-3.5 !bg-current"
+                  />
+                </span>
+                <span>INVO GEN</span>
+              </div>
+              <div>
+                <h2
+                  id="auth-modal-title"
+                  className="font-display text-lg font-semibold tracking-[-0.015em] text-[var(--ink)]"
+                >
+                  {view === 'signup'
+                    ? 'Create your workspace'
+                    : view === 'reset'
+                      ? 'Reset your password'
+                      : 'Sign in to INVO GEN'}
+                </h2>
+                <p className="text-xs text-[var(--mute)] mt-0.5">
+                  {view === 'signup'
+                    ? 'Start with a clean, private cloud workspace synced to your account.'
+                    : view === 'reset'
+                      ? 'Enter your email address and we will send a password reset link.'
+                      : 'Access your invoices, clients, and payment records across devices.'}
+                </p>
+              </div>
             </div>
             <button
               type="button"
               aria-label="Close sign in dialog"
-              onClick={() => {
-                if (mode === 'update-password') clearPasswordRecovery();
-                onClose();
-              }}
-              className="text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA] p-2 sm:p-1.5 rounded-lg hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] shrink-0"
+              onClick={onClose}
+              className="text-[var(--mute)] hover:text-[var(--ink)] p-2 sm:p-1.5 rounded-full hover:bg-[var(--c2)] transition-colors shrink-0"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
 
+          {/* Separate Sign In / Sign Up Switcher */}
+          {view !== 'reset' ? (
+            <div
+              className="grid grid-cols-2 p-1 rounded-full bg-[var(--c2)] border border-[var(--line)]"
+              role="tablist"
+              aria-label="Authentication mode"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={view === 'login'}
+                onClick={() => switchView('login')}
+                className={`py-2 text-xs font-medium rounded-full transition-colors ${
+                  view === 'login'
+                    ? 'bg-[var(--ink)] text-[var(--bg)]'
+                    : 'text-[var(--mute)] hover:text-[var(--ink)]'
+                }`}
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={view === 'signup'}
+                onClick={() => switchView('signup')}
+                className={`py-2 text-xs font-medium rounded-full transition-colors ${
+                  view === 'signup'
+                    ? 'bg-[var(--ink)] text-[var(--bg)]'
+                    : 'text-[var(--mute)] hover:text-[var(--ink)]'
+                }`}
+              >
+                Create Account
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => switchView('login')}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--pri)] hover:underline"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" /> Back to Sign In
+            </button>
+          )}
+
           {error && (
-            <div className="text-xs bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-300 rounded-lg p-3 leading-relaxed">
+            <div
+              role="alert"
+              className="text-xs bg-[color-mix(in_srgb,var(--bad)_10%,transparent)] border border-[color-mix(in_srgb,var(--bad)_28%,transparent)] text-[var(--bad)] rounded-[12px] p-3 leading-relaxed"
+            >
               {error}
             </div>
           )}
-          {notice && (
-            <div className="text-xs bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 rounded-lg p-3 flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-              <span>{notice}</span>
+
+          {successMsg && (
+            <div
+              role="status"
+              className="text-xs bg-[color-mix(in_srgb,var(--ok)_10%,transparent)] border border-[color-mix(in_srgb,var(--ok)_28%,transparent)] text-[var(--ok)] rounded-[12px] p-3 leading-relaxed flex items-start gap-2"
+            >
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{successMsg}</span>
             </div>
           )}
 
-          {showGoogleOAuth && (
-            <>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={handleGoogle}
-                className="w-full min-h-[42px] sm:min-h-0 py-2.5 sm:py-2 px-4 rounded-lg bg-white dark:bg-[#16202C] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] font-medium text-sm hover:bg-[#F4F7FA] dark:hover:bg-[#17304A]/60 transition-colors flex items-center justify-center gap-2.5 disabled:opacity-60"
-              >
-                <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
-                  <path
-                    fill="#4285F4"
-                    d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
-                  />
-                  <path
-                    fill="#34A853"
-                    d="M12 24c3.3 0 6.08-1.09 8.1-2.96l-3.88-3.05c-1.08.72-2.46 1.15-4.22 1.15-3.24 0-5.99-2.19-6.97-5.14H1.03v3.14C3.04 21.14 7.21 24 12 24Z"
-                  />
-                  <path
-                    fill="#FBBC05"
-                    d="M5.03 14a7.17 7.17 0 0 1 0-4V6.86H1.03a11.99 11.99 0 0 0 0 10.28L5.03 14Z"
-                  />
-                  <path
-                    fill="#EA4335"
-                    d="M12 4.86c1.79 0 3.4.62 4.66 1.83l3.5-3.5C18.07 1.19 15.29 0 12 0 7.21 0 3.04 2.86 1.03 6.86L5.03 10c.98-2.95 3.73-5.14 6.97-5.14Z"
-                  />
-                </svg>
-                Continue with Google
-              </button>
-
-              <div className="relative flex items-center">
-                <div className="flex-grow border-t border-[#E5EAF0] dark:border-[#1F2A37]" />
-                <span className="shrink mx-3 text-[11px] text-[#64748B] dark:text-[#94A3B8]">
-                  or email
-                </span>
-                <div className="flex-grow border-t border-[#E5EAF0] dark:border-[#1F2A37]" />
-              </div>
-            </>
-          )}
-
-          <form onSubmit={handleSubmit} className="space-y-3">
-            {mode === 'signup' && (
+          {/* Email / Password Form */}
+          <form onSubmit={handleSubmit} className="space-y-3" noValidate>
+            {view === 'signup' && (
               <div>
-                <label
-                  htmlFor="auth-name"
-                  className="block text-xs font-medium text-[#64748B] dark:text-[#94A3B8] mb-1"
-                >
-                  Full Name
-                </label>
-                <input
-                  id="auth-name"
-                  type="text"
-                  required
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Your full name"
-                  className="w-full px-3 py-2 text-sm rounded-lg bg-[#F8FAFC] dark:bg-[#0D141D] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] placeholder-[#94A3B8] focus:outline-none focus:border-[#2B82C9] dark:focus:border-[#60A5FA]"
-                />
-              </div>
-            )}
-
-            {mode !== 'update-password' && (
-              <div>
-                <label
-                  htmlFor="auth-email"
-                  className="block text-xs font-medium text-[#64748B] dark:text-[#94A3B8] mb-1"
-                >
-                  Email Address
+                <label htmlFor="auth-name" className={labelCls}>
+                  Full Name or Studio Name
                 </label>
                 <div className="relative">
-                  <Mail className="w-4 h-4 text-[#64748B] dark:text-[#94A3B8] absolute left-3 top-2.5" />
+                  <User className="w-4 h-4 text-[var(--mute)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
-                    id="auth-email"
-                    type="email"
+                    id="auth-name"
+                    type="text"
                     required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="you@studio.in"
-                    className="w-full pl-9 pr-3 py-2 text-sm rounded-lg bg-[#F8FAFC] dark:bg-[#0D141D] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] placeholder-[#94A3B8] focus:outline-none focus:border-[#2B82C9] dark:focus:border-[#60A5FA]"
+                    autoComplete="name"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Alex Morgan"
+                    className={inputCls}
                   />
                 </div>
               </div>
             )}
 
-            {mode !== 'reset' && (
+            <div>
+              <label htmlFor="auth-email" className={labelCls}>
+                Email Address
+              </label>
+              <div className="relative">
+                <Mail className="w-4 h-4 text-[var(--mute)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id="auth-email"
+                  type="email"
+                  required
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@studio.com"
+                  className={inputCls}
+                />
+              </div>
+            </div>
+
+            {view !== 'reset' && (
               <div>
-                <label
-                  htmlFor="auth-password"
-                  className="block text-xs font-medium text-[#64748B] dark:text-[#94A3B8] mb-1"
-                >
-                  {mode === 'update-password' ? 'New Password' : 'Password'}
-                </label>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label htmlFor="auth-password" className="text-xs font-medium text-[var(--mute)]">
+                    Password
+                  </label>
+                  {view === 'login' && (
+                    <button
+                      type="button"
+                      onClick={() => switchView('reset')}
+                      className="text-[11px] font-medium text-[var(--pri)] hover:underline"
+                    >
+                      Forgot password?
+                    </button>
+                  )}
+                </div>
                 <div className="relative">
-                  <Lock className="w-4 h-4 text-[#64748B] dark:text-[#94A3B8] absolute left-3 top-2.5" />
+                  <Lock className="w-4 h-4 text-[var(--mute)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     id="auth-password"
-                    type="password"
+                    type={showPassword ? 'text' : 'password'}
                     required
-                    minLength={6}
+                    autoComplete={view === 'signup' ? 'new-password' : 'current-password'}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder="••••••••"
-                    className="w-full pl-9 pr-3 py-2 text-sm rounded-lg bg-[#F8FAFC] dark:bg-[#0D141D] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] placeholder-[#94A3B8] focus:outline-none focus:border-[#2B82C9] dark:focus:border-[#60A5FA]"
+                    placeholder={view === 'signup' ? 'At least 6 characters' : 'Enter password'}
+                    className={inputCls}
                   />
+                  <button
+                    type="button"
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    onClick={() => setShowPassword((v) => !v)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[var(--mute)] hover:text-[var(--ink)]"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {view === 'signup' && (
+              <div>
+                <label htmlFor="auth-confirm-password" className={labelCls}>
+                  Confirm Password
+                </label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-[var(--mute)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    id="auth-confirm-password"
+                    type={showConfirmPassword ? 'text' : 'password'}
+                    required
+                    autoComplete="new-password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="Re-enter password"
+                    className={inputCls}
+                  />
+                  <button
+                    type="button"
+                    aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
+                    onClick={() => setShowConfirmPassword((v) => !v)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[var(--mute)] hover:text-[var(--ink)]"
+                  >
+                    {showConfirmPassword ? (
+                      <EyeOff className="w-4 h-4" />
+                    ) : (
+                      <Eye className="w-4 h-4" />
+                    )}
+                  </button>
                 </div>
               </div>
             )}
@@ -282,70 +390,66 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             <button
               type="submit"
               disabled={busy}
-              className="w-full min-h-[42px] sm:min-h-0 py-2.5 sm:py-2 px-4 rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white font-medium text-sm transition-colors flex items-center justify-center gap-2 disabled:opacity-60"
+              className="w-full min-h-[44px] py-2.5 px-5 rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] font-medium text-sm transition-all duration-200 hover:-translate-y-0.5 flex items-center justify-center gap-2 disabled:opacity-60"
             >
-              {busy
-                ? 'Please wait...'
-                : mode === 'login'
-                  ? 'Sign In'
-                  : mode === 'signup'
-                    ? 'Create Account'
-                    : mode === 'update-password'
-                      ? 'Update Password'
-                      : 'Send Reset Link'}
-              <ArrowRight className="w-4 h-4" />
+              {busy && <InlineSpinner className="w-4 h-4" />}
+              {view === 'signup'
+                ? busy
+                  ? 'Creating account...'
+                  : 'Create Free Account'
+                : view === 'reset'
+                  ? busy
+                    ? 'Sending reset link...'
+                    : 'Send Password Reset Email'
+                  : busy
+                    ? 'Signing in...'
+                    : 'Sign In with Email'}
             </button>
           </form>
 
-          {mode !== 'update-password' && (
+          {view !== 'reset' && (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#64748B] dark:text-[#94A3B8]">
-                {mode === 'login' ? (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setError('');
-                        setNotice('');
-                        setMode('signup');
-                      }}
-                      className="hover:text-[#111827] dark:hover:text-[#F3F6FA]"
-                    >
-                      Create an account
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setError('');
-                        setNotice('');
-                        setMode('reset');
-                      }}
-                      className="hover:text-[#111827] dark:hover:text-[#F3F6FA]"
-                    >
-                      Forgot password?
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setError('');
-                      setNotice('');
-                      setMode('login');
-                    }}
-                    className="hover:text-[#111827] dark:hover:text-[#F3F6FA]"
-                  >
-                    Back to Sign In
-                  </button>
-                )}
+              <div className="relative flex items-center">
+                <div className="flex-grow border-t border-[var(--line)]" />
+                <span className="shrink mx-3 text-[11px] text-[var(--mute)]">or</span>
+                <div className="flex-grow border-t border-[var(--line)]" />
               </div>
 
-              <div className="pt-3 border-t border-[#E5EAF0] dark:border-[#1F2A37]">
+              <div className="space-y-2.5">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleGoogle}
+                  className="w-full min-h-[42px] py-2.5 px-5 rounded-full border border-[var(--line)] bg-[var(--card)] hover:border-[var(--pri)] text-[var(--ink)] font-medium text-xs transition-colors flex items-center justify-center gap-2.5 disabled:opacity-60"
+                >
+                  <span className="w-4 h-4 rounded-full bg-white flex items-center justify-center shrink-0">
+                    <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" aria-hidden="true">
+                      <path
+                        fill="#4285F4"
+                        d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                      />
+                      <path
+                        fill="#34A853"
+                        d="M12 24c3.3 0 6.08-1.09 8.1-2.96l-3.88-3.05c-1.08.72-2.46 1.15-4.22 1.15-3.24 0-5.99-2.19-6.97-5.14H1.03v3.14C3.04 21.14 7.21 24 12 24Z"
+                      />
+                      <path
+                        fill="#FBBC05"
+                        d="M5.03 14a7.17 7.17 0 0 1 0-4V6.86H1.03a11.99 11.99 0 0 0 0 10.28L5.03 14Z"
+                      />
+                      <path
+                        fill="#EA4335"
+                        d="M12 4.86c1.79 0 3.4.62 4.66 1.83l3.5-3.5C18.07 1.19 15.29 0 12 0 7.21 0 3.04 2.86 1.03 6.86L5.03 10c.98-2.95 3.73-5.14 6.97-5.14Z"
+                      />
+                    </svg>
+                  </span>
+                  Continue with Google
+                </button>
+
                 <button
                   type="button"
                   disabled={busy}
                   onClick={handleSandbox}
-                  className="w-full min-h-[42px] sm:min-h-0 py-2.5 sm:py-2 px-4 rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F8FAFC] dark:bg-[#16202C] hover:bg-[#F4F7FA] dark:hover:bg-[#17304A]/60 text-xs font-medium text-[#111827] dark:text-[#F3F6FA] transition-colors flex items-center justify-center gap-2"
+                  className="w-full min-h-[40px] py-2 px-5 rounded-full border border-[var(--line)] bg-[var(--c2)] hover:border-[var(--pri)] text-xs font-medium text-[var(--mute)] hover:text-[var(--ink)] transition-colors flex items-center justify-center gap-2 disabled:opacity-60"
                 >
                   Explore Demo Account (Beyond Motion)
                 </button>

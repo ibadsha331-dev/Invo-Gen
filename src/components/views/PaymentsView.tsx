@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { CreditCard, Download, Edit3, Plus, Receipt, Search } from 'lucide-react';
+import { CreditCard, Download, Edit3, Plus, Receipt, Search, Trash2 } from 'lucide-react';
 import { useAppData } from '../../context/AppDataContext';
 import { CURRENCY_LIST, formatMoney } from '../../lib/currencies';
 import {
@@ -10,8 +10,8 @@ import {
 import { generatePaymentReceiptPdf } from '../../lib/pdfGenerator';
 import { PaymentReceiptModal } from '../invoices/PaymentReceiptModal';
 import { ClientAvatar, DonutChart, type DonutSegment } from '../ui/DataViz';
-import { InlineSpinner } from '../ui/MotionPrimitives';
-import { EmptyState, ModalPortal, StatusBadge } from '../ui/SharedUi';
+import { AnimatedNumber, InlineSpinner } from '../ui/MotionPrimitives';
+import { ConfirmDialog, EmptyState, ModalPortal, StatusBadge } from '../ui/SharedUi';
 import type { WorkspaceNavTarget } from './DashboardView';
 import type { CurrencyCode, Payment, PaymentMethod } from '../../types/models';
 
@@ -30,8 +30,8 @@ const METHOD_COLORS: Record<PaymentMethod, string> = {
   'Bank Transfer': 'var(--vw)',
   Cash: 'var(--warn)',
   PayPal: 'var(--ok)',
-  Stripe: '#60a5fa',
-  Wise: '#34d399',
+  Stripe: 'color-mix(in srgb, var(--pri) 65%, var(--vw))',
+  Wise: 'color-mix(in srgb, var(--ok) 72%, var(--pri))',
   Other: 'var(--mute)',
 };
 
@@ -49,14 +49,25 @@ export const PaymentsView: React.FC<{
   initialOpenRecord?: boolean;
   onNavigate?: (target: WorkspaceNavTarget) => void;
 }> = ({ initialOpenRecord = false, onNavigate }) => {
-  const { businessProfile, clients, payments, invoices, settings, recordPayment, editPayment } =
-    useAppData();
+  const {
+    businessProfile,
+    clients,
+    payments,
+    invoices,
+    settings,
+    recordPayment,
+    editPayment,
+    deletePayment,
+    pushToast,
+  } = useAppData();
 
   const [search, setSearch] = useState('');
   const [methodFilter, setMethodFilter] = useState('ALL');
   const [modalOpen, setModalOpen] = useState(initialOpenRecord);
   const [editingPay, setEditingPay] = useState<Payment | null>(null);
   const [receiptPayment, setReceiptPayment] = useState<Payment | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Payment | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const collectibleInvoices = useMemo(
     () =>
@@ -219,8 +230,12 @@ export const PaymentsView: React.FC<{
           setReceiptPayment(created);
         }
       }
-    } catch {
-      // Toast notifies error
+    } catch (err) {
+      pushToast({
+        title: 'Could not save payment',
+        description: err instanceof Error ? err.message : 'Please try again.',
+        variant: 'error',
+      });
     } finally {
       setBusy(false);
     }
@@ -299,7 +314,7 @@ export const PaymentsView: React.FC<{
       {/* Page Header (.ph) */}
       <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
         <div>
-          <h1 className="font-display font-light text-[30px] sm:text-[36px] leading-[1.1] tracking-[-0.03em] text-[var(--ink)]">
+          <h1 className="font-display font-bold text-[30px] sm:text-[36px] leading-[1.1] tracking-[-0.025em] text-[var(--ink)]">
             Payments
           </h1>
           <p className="text-[var(--mute)] mt-1.5 text-sm">
@@ -336,8 +351,11 @@ export const PaymentsView: React.FC<{
               {receivedSummary.currency}
             </span>
           </div>
-          <b className="block font-display font-light text-[25px] md:text-[22px] lg:text-[24px] xl:text-[31px] leading-[1.15] tracking-[-0.03em] mt-3 sm:mt-3.5 mb-1.5 font-inter-num whitespace-nowrap">
-            {formatMoney(receivedSummary.total, receivedSummary.currency)}
+          <b className="block font-inter-num font-bold text-[25px] md:text-[22px] lg:text-[24px] xl:text-[31px] leading-[1.15] tracking-[-0.025em] mt-3 sm:mt-3.5 mb-1.5 whitespace-nowrap">
+            <AnimatedNumber
+              value={receivedSummary.total}
+              format={(val) => formatMoney(val, receivedSummary.currency)}
+            />
           </b>
           <span className="text-xs ig-kpi-muted font-inter-num">
             {receivedSummary.count} {receivedSummary.count === 1 ? 'payment' : 'payments'}
@@ -351,8 +369,11 @@ export const PaymentsView: React.FC<{
               Avg
             </span>
           </div>
-          <b className="block font-display font-light text-[25px] md:text-[22px] lg:text-[24px] xl:text-[31px] leading-[1.15] tracking-[-0.03em] mt-3 sm:mt-3.5 mb-1.5 text-[var(--ink)] font-inter-num whitespace-nowrap">
-            {formatMoney(receivedSummary.avg, receivedSummary.currency)}
+          <b className="block font-inter-num font-bold text-[25px] md:text-[22px] lg:text-[24px] xl:text-[31px] leading-[1.15] tracking-[-0.025em] mt-3 sm:mt-3.5 mb-1.5 text-[var(--ink)] whitespace-nowrap">
+            <AnimatedNumber
+              value={receivedSummary.avg}
+              format={(val) => formatMoney(val, receivedSummary.currency)}
+            />
           </b>
           <span className="text-xs text-[var(--mute)]">Per payment</span>
         </div>
@@ -364,8 +385,11 @@ export const PaymentsView: React.FC<{
               Open
             </span>
           </div>
-          <b className="block font-display font-light text-[25px] md:text-[22px] lg:text-[24px] xl:text-[31px] leading-[1.15] tracking-[-0.03em] mt-3 sm:mt-3.5 mb-1.5 text-[var(--ink)] font-inter-num whitespace-nowrap">
-            {formatMoney(awaitingStats.total, awaitingStats.currency)}
+          <b className="block font-inter-num font-bold text-[25px] md:text-[22px] lg:text-[24px] xl:text-[31px] leading-[1.15] tracking-[-0.025em] mt-3 sm:mt-3.5 mb-1.5 text-[var(--ink)] whitespace-nowrap">
+            <AnimatedNumber
+              value={awaitingStats.total}
+              format={(val) => formatMoney(val, awaitingStats.currency)}
+            />
           </b>
           <span className="text-xs text-[var(--mute)] font-inter-num">
             {awaitingStats.totalAllCount} {awaitingStats.totalAllCount === 1 ? 'open invoice' : 'open invoices'}
@@ -377,7 +401,7 @@ export const PaymentsView: React.FC<{
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
         <div className="lg:col-span-8 ig-card p-4 sm:p-[22px] min-w-0">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-[18px]">
-            <h3 className="font-display text-[18px] font-normal tracking-[-0.01em] text-[var(--ink)]">
+            <h3 className="font-display text-[18px] font-semibold tracking-[-0.015em] text-[var(--ink)]">
               Received
             </h3>
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
@@ -508,10 +532,30 @@ export const PaymentsView: React.FC<{
                         </button>
                         <button
                           type="button"
+                          disabled={linkedInv?.status === 'Cancelled'}
+                          title={
+                            linkedInv?.status === 'Cancelled'
+                              ? 'Cancelled invoice payments cannot be edited'
+                              : 'Edit payment'
+                          }
                           onClick={() => openEdit(pay)}
-                          className="min-h-[34px] sm:min-h-[32px] px-3 py-1.5 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] inline-flex items-center gap-1"
+                          className="min-h-[34px] sm:min-h-[32px] px-3 py-1.5 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] inline-flex items-center gap-1 disabled:opacity-45"
                         >
                           <Edit3 className="w-3.5 h-3.5" /> Edit
+                        </button>
+                        <button
+                          type="button"
+                          disabled={linkedInv?.status === 'Cancelled'}
+                          title={
+                            linkedInv?.status === 'Cancelled'
+                              ? 'Cancelled invoice payments cannot be deleted'
+                              : 'Delete payment'
+                          }
+                          aria-label={`Delete payment ${rcptNum}`}
+                          onClick={() => setDeleteTarget(pay)}
+                          className="min-h-[34px] sm:min-h-[32px] px-3 py-1.5 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--bad)] inline-flex items-center gap-1 disabled:opacity-45"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" /> Delete
                         </button>
                       </div>
                     </div>
@@ -623,12 +667,31 @@ export const PaymentsView: React.FC<{
                               </button>
                               <button
                                 type="button"
-                                title="Edit Payment"
+                                disabled={linkedInv?.status === 'Cancelled'}
+                                title={
+                                  linkedInv?.status === 'Cancelled'
+                                    ? 'Cancelled invoice payments cannot be edited'
+                                    : 'Edit Payment'
+                                }
                                 aria-label={`Edit payment ${pay.id}`}
                                 onClick={() => openEdit(pay)}
-                                className="p-1.5 rounded-full text-[var(--mute)] hover:text-[var(--ink)] hover:bg-[var(--c2)] transition-colors"
+                                className="p-1.5 rounded-full text-[var(--mute)] hover:text-[var(--ink)] hover:bg-[var(--c2)] transition-colors disabled:opacity-40 disabled:pointer-events-none"
                               >
                                 <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={linkedInv?.status === 'Cancelled'}
+                                title={
+                                  linkedInv?.status === 'Cancelled'
+                                    ? 'Cancelled invoice payments cannot be deleted'
+                                    : 'Delete Payment'
+                                }
+                                aria-label={`Delete payment ${rcptNum}`}
+                                onClick={() => setDeleteTarget(pay)}
+                                className="p-1.5 rounded-full text-[var(--mute)] hover:text-[var(--bad)] hover:bg-[var(--c2)] transition-colors disabled:opacity-40 disabled:pointer-events-none"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
                               </button>
                             </div>
                           </td>
@@ -645,7 +708,7 @@ export const PaymentsView: React.FC<{
         {/* Right Card: By Method Donut */}
         <div className="lg:col-span-4 ig-card p-4 sm:p-[22px] min-w-0">
           <div className="flex items-center justify-between gap-2 mb-[18px]">
-            <h3 className="font-display text-[18px] font-normal tracking-[-0.01em] text-[var(--ink)]">
+            <h3 className="font-display text-[18px] font-semibold tracking-[-0.015em] text-[var(--ink)]">
               By method
             </h3>
             <span className="text-xs font-inter-num text-[var(--mute)]">
@@ -672,7 +735,7 @@ export const PaymentsView: React.FC<{
               onSubmit={handleSave}
               className="my-auto w-full max-w-md bg-[var(--card)] border border-[var(--line)] rounded-[20px] p-5 sm:p-6 shadow-[var(--sh)] space-y-4 text-[var(--ink)]"
             >
-              <h2 id="payment-modal-title" className="font-display text-lg font-normal">
+              <h2 id="payment-modal-title" className="font-display text-lg font-semibold">
                 {editingPay
                   ? 'Edit payment'
                   : receiptMode === 'standalone'
@@ -930,6 +993,45 @@ export const PaymentsView: React.FC<{
         }
         colorTheme={settings.defaultColorTheme}
         onClose={() => setReceiptPayment(null)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title={
+          deleteTarget
+            ? `Delete payment ${getPaymentReceiptNumber(deleteTarget)}?`
+            : 'Delete payment?'
+        }
+        description={
+          deleteTarget?.invoiceNumber
+            ? `This permanently removes this payment and its linked ledger entry, and recalculates the balance due on ${deleteTarget.invoiceNumber}.`
+            : 'This permanently removes this standalone payment receipt and its linked ledger entry.'
+        }
+        confirmLabel="Delete Payment"
+        destructive
+        busy={deleting}
+        onCancel={() => {
+          if (!deleting) setDeleteTarget(null);
+        }}
+        onConfirm={async () => {
+          if (!deleteTarget || deleting) return;
+          setDeleting(true);
+          try {
+            await deletePayment(deleteTarget.id);
+            if (receiptPayment?.id === deleteTarget.id) {
+              setReceiptPayment(null);
+            }
+            setDeleteTarget(null);
+          } catch (err) {
+            pushToast({
+              title: 'Could not delete payment',
+              description: err instanceof Error ? err.message : 'Please try again.',
+              variant: 'error',
+            });
+          } finally {
+            setDeleting(false);
+          }
+        }}
       />
     </div>
   );

@@ -10,10 +10,8 @@ import {
   LayoutGrid,
   LogOut,
   Menu,
-  Moon,
   Search,
   Settings,
-  Sun,
   Users,
   X,
 } from 'lucide-react';
@@ -64,7 +62,7 @@ export const WorkspaceShell: React.FC = () => {
     notifications,
     markNotificationRead,
     markAllNotificationsRead,
-    updateSettings,
+    setShowLandingForSignedIn,
     logout,
   } = useAppData();
 
@@ -214,21 +212,36 @@ export const WorkspaceShell: React.FC = () => {
             collapsed ? 'flex-col justify-center px-0' : 'justify-between px-2.5 pt-0.5'
           }`}
         >
-          <div className="flex items-center gap-2.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => {
+              if (authMode === 'cloud') {
+                setShowLandingForSignedIn(true);
+              } else {
+                navigate({ page: 'dashboard' });
+              }
+            }}
+            title={authMode === 'cloud' ? 'Visit INVO GEN Home' : 'Overview'}
+            className="flex items-center gap-2.5 min-w-0 text-left hover:opacity-85 transition-opacity"
+          >
             <span className="w-[30px] h-[30px] rounded-[9px] bg-[var(--pri)] text-[var(--on)] grid place-items-center shrink-0">
-              <FileText className="w-4 h-4" />
+              <span
+                role="img"
+                aria-label="INVO GEN logo"
+                className="brand-logo-mark w-4 h-4 !bg-current"
+              />
             </span>
             {!collapsed && (
-              <span className="font-display text-[15px] font-medium tracking-[0.06em] text-[var(--ink)] whitespace-nowrap">
+              <span className="font-display text-[15px] font-semibold tracking-[0.05em] text-[var(--ink)] whitespace-nowrap">
                 INVO GEN
               </span>
             )}
-          </div>
+          </button>
           <button
             type="button"
             aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             onClick={() => setSidebarCollapsed((c) => !c)}
-            className="hidden lg:inline-flex p-1.5 rounded-lg text-[var(--mute)] hover:text-[var(--ink)] hover:bg-[var(--c2)] transition-colors"
+            className="hidden lg:inline-flex p-1.5 rounded-full text-[var(--mute)] hover:text-[var(--ink)] hover:bg-[var(--c2)] transition-colors"
           >
             {sidebarCollapsed ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronLeft className="w-3.5 h-3.5" />}
           </button>
@@ -236,7 +249,7 @@ export const WorkspaceShell: React.FC = () => {
             type="button"
             aria-label="Close navigation menu"
             onClick={() => setMobileNavOpen(false)}
-            className="lg:hidden p-1.5 rounded-lg text-[var(--mute)] hover:text-[var(--ink)]"
+            className="lg:hidden p-1.5 rounded-full text-[var(--mute)] hover:text-[var(--ink)] hover:bg-[var(--c2)] transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
@@ -306,7 +319,7 @@ export const WorkspaceShell: React.FC = () => {
               className="w-8 h-8 rounded-[10px] object-cover shrink-0 border border-[var(--line)]"
             />
           ) : (
-            <div className="w-8 h-8 rounded-[10px] bg-[color-mix(in_srgb,var(--pri)_15%,transparent)] text-[var(--pri)] flex items-center justify-center font-display text-xs font-medium shrink-0">
+            <div className="w-8 h-8 rounded-[10px] bg-[color-mix(in_srgb,var(--pri)_15%,transparent)] text-[var(--pri)] flex items-center justify-center font-display text-xs font-semibold shrink-0">
               {initials}
             </div>
           )}
@@ -322,7 +335,7 @@ export const WorkspaceShell: React.FC = () => {
               aria-label="Sign out"
               title="Sign out"
               onClick={() => void logout()}
-              className="p-1.5 rounded-lg text-[var(--mute)] hover:text-[var(--bad)] transition-colors"
+              className="p-1.5 rounded-full text-[var(--mute)] hover:text-[var(--bad)] hover:bg-[var(--c2)] transition-colors"
             >
               <LogOut className="w-3.5 h-3.5" />
             </button>
@@ -374,9 +387,13 @@ export const WorkspaceShell: React.FC = () => {
             </button>
             <div className="flex items-center gap-2">
               <span className="w-7 h-7 rounded-[8px] bg-[var(--pri)] text-[var(--on)] grid place-items-center shrink-0">
-                <FileText className="w-3.5 h-3.5" />
+                <span
+                  role="img"
+                  aria-label="INVO GEN logo"
+                  className="brand-logo-mark w-3.5 h-3.5 !bg-current"
+                />
               </span>
-              <span className="hidden min-[420px]:inline font-display text-sm font-medium tracking-[0.06em] text-[var(--ink)] whitespace-nowrap">
+              <span className="hidden min-[420px]:inline font-display text-sm font-semibold tracking-[0.05em] text-[var(--ink)] whitespace-nowrap">
                 INVO GEN
               </span>
             </div>
@@ -439,17 +456,6 @@ export const WorkspaceShell: React.FC = () => {
               )}
             </div>
 
-            {/* Circular Theme Toggle */}
-            <button
-              type="button"
-              aria-label={settings.theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-              title={settings.theme === 'dark' ? 'Switch to light' : 'Switch to dark'}
-              onClick={() => void updateSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' })}
-              className="w-11 h-11 sm:w-10 sm:h-10 lg:w-[38px] lg:h-[38px] rounded-full border border-[var(--line)] bg-[var(--c2)] grid place-items-center text-[var(--ink)] hover:border-[var(--pri)] transition-colors shrink-0"
-            >
-              {settings.theme === 'dark' ? <Moon className="w-[18px] h-[18px]" /> : <Sun className="w-[18px] h-[18px]" />}
-            </button>
-
             {/* Circular Notifications Bell */}
             <div ref={notifContainerRef} className="relative shrink-0">
               <button
@@ -470,7 +476,7 @@ export const WorkspaceShell: React.FC = () => {
               {notifOpen && (
                 <div className="fixed sm:absolute left-3.5 right-3.5 sm:left-auto sm:right-0 top-[62px] sm:top-full sm:mt-2 sm:w-80 bg-[var(--card)] border border-[var(--line)] rounded-[20px] shadow-[var(--sh)] p-4 space-y-2.5 z-50">
                   <div className="flex items-center justify-between px-1">
-                    <span className="font-display text-sm font-medium text-[var(--ink)]">Notifications</span>
+                    <span className="font-display text-sm font-semibold text-[var(--ink)]">Notifications</span>
                     {unreadCount > 0 && (
                       <button
                         type="button"

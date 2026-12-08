@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   BookmarkPlus,
@@ -11,12 +12,19 @@ import {
   Printer,
   RotateCcw,
   Save,
+  ScanLine,
   Trash2,
   UserPlus,
   X,
 } from 'lucide-react';
 import { useAppData } from '../../context/AppDataContext';
 import { CURRENCY_LIST, formatMoney } from '../../lib/currencies';
+import {
+  convertMoney,
+  fetchExchangeRates,
+  formatRateAttribution,
+  type ExchangeRatesResponse,
+} from '../../lib/exchangeRates';
 import { generateId } from '../../lib/ids';
 import {
   calculateInvoiceTotals,
@@ -39,7 +47,9 @@ import {
 } from '../../lib/invoiceColors';
 import { generateInvoicePdf } from '../../lib/pdfGenerator';
 import { validateUpiId } from '../../lib/upi';
+import { type OcrReviewedDraft } from '../invoices/DocumentScannerModal';
 import { InvoiceTemplateRenderer, TEMPLATE_CATALOG } from '../invoices/InvoiceTemplateRenderer';
+import { TemplateGalleryCards } from '../invoices/TemplateGalleryCards';
 import { InlineSpinner } from '../ui/MotionPrimitives';
 import { ModalPortal } from '../ui/SharedUi';
 import type {
@@ -62,6 +72,7 @@ interface Props {
   editingInvoice?: Invoice | null;
   initialDocumentType?: DocumentType;
   prefillClientId?: string;
+  ocrDraft?: OcrReviewedDraft | null;
   onClose: () => void;
   onSaved?: (inv: Invoice) => void;
 }
@@ -71,6 +82,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
   editingInvoice,
   initialDocumentType = 'invoice',
   prefillClientId,
+  ocrDraft,
   onClose,
   onSaved,
 }) => {
@@ -84,20 +96,46 @@ export const InvoiceEditorModal: React.FC<Props> = ({
     pushToast,
   } = useAppData();
 
-  const initialClient = useMemo(() => {
-    const cid =
-      editingInvoice?.clientId ||
-      prefillClientId ||
-      clients[0]?.id ||
-      '';
-    return clients.find((c) => c.id === cid);
-  }, [editingInvoice, prefillClientId, clients]);
+  const matchedOcrClient = useMemo(() => {
+    if (editingInvoice || !ocrDraft) return undefined;
+    const emailQ = ocrDraft.clientEmail.trim().toLowerCase();
+    const companyQ = ocrDraft.clientCompany.trim().toLowerCase();
+    const nameQ = ocrDraft.clientName.trim().toLowerCase();
+    return clients.find((c) => {
+      if (emailQ && c.email && c.email.toLowerCase() === emailQ) return true;
+      if (companyQ && c.company && c.company.toLowerCase() === companyQ) return true;
+      if (nameQ && c.name && c.name.toLowerCase() === nameQ) return true;
+      return false;
+    });
+  }, [editingInvoice, ocrDraft, clients]);
 
-  const [documentType, setDocumentType] = useState<DocumentType>(() =>
-    editingInvoice ? (isQuoteDocument(editingInvoice) ? 'quote' : 'invoice') : initialDocumentType
+  const hasUnmatchedOcrClientInfo = Boolean(
+    !editingInvoice &&
+      ocrDraft &&
+      !matchedOcrClient &&
+      (ocrDraft.clientName.trim() || ocrDraft.clientCompany.trim() || ocrDraft.clientEmail.trim())
   );
+
+  const initialClient = useMemo(() => {
+    if (editingInvoice) {
+      return clients.find((c) => c.id === editingInvoice.clientId);
+    }
+    if (ocrDraft) {
+      return matchedOcrClient;
+    }
+    const cid = prefillClientId || clients[0]?.id || '';
+    return clients.find((c) => c.id === cid);
+  }, [editingInvoice, ocrDraft, matchedOcrClient, prefillClientId, clients]);
+
+  const [documentType, setDocumentType] = useState<DocumentType>(() => {
+    if (editingInvoice) return isQuoteDocument(editingInvoice) ? 'quote' : 'invoice';
+    if (ocrDraft) return ocrDraft.documentType;
+    return initialDocumentType;
+  });
   const isQuote = documentType === 'quote';
-  const [numberTouched, setNumberTouched] = useState(Boolean(editingInvoice));
+  const [numberTouched, setNumberTouched] = useState(
+    Boolean(editingInvoice || ocrDraft?.invoiceNumber?.trim())
+  );
 
   const getDefaultNumber = (docType: DocumentType) =>
     docType === 'quote'
@@ -105,7 +143,10 @@ export const InvoiceEditorModal: React.FC<Props> = ({
       : computeNextInvoiceNumber(settings.invoicePrefix, settings.nextInvoiceNumber);
 
   const [invoiceNumber, setInvoiceNumber] = useState(
-    () => editingInvoice?.invoiceNumber || getDefaultNumber(documentType)
+    () =>
+      editingInvoice?.invoiceNumber ||
+      ocrDraft?.invoiceNumber?.trim() ||
+      getDefaultNumber(documentType)
   );
   const [templateId, setTemplateId] = useState<InvoiceTemplateId>(
     normalizeTemplateId(editingInvoice?.templateId || settings.defaultTemplate)
@@ -141,37 +182,47 @@ export const InvoiceEditorModal: React.FC<Props> = ({
   const [status] = useState<InvoiceStatus>(editingInvoice?.status || 'Draft');
   const [clientId, setClientId] = useState(initialClient?.id || '');
   const [issueDate, setIssueDate] = useState(
-    editingInvoice?.issueDate || new Date().toISOString().slice(0, 10)
+    editingInvoice?.issueDate || ocrDraft?.issueDate || new Date().toISOString().slice(0, 10)
   );
   const [dueDate, setDueDate] = useState(
-    editingInvoice?.dueDate || new Date(Date.now() + 15 * 86400000).toISOString().slice(0, 10)
+    editingInvoice?.dueDate ||
+      ocrDraft?.dueDate ||
+      new Date(Date.now() + 15 * 86400000).toISOString().slice(0, 10)
   );
   const [currency, setCurrency] = useState<CurrencyCode>(
-    editingInvoice?.currency || settings.defaultCurrency
+    editingInvoice?.currency || ocrDraft?.currency || settings.defaultCurrency
   );
   const [paymentTerms, setPaymentTerms] = useState(
-    editingInvoice?.paymentTerms || settings.defaultPaymentTerms
+    editingInvoice?.paymentTerms || ocrDraft?.paymentTerms || settings.defaultPaymentTerms
   );
-  const [referenceNumber, setReferenceNumber] = useState(editingInvoice?.referenceNumber || '');
+  const [referenceNumber, setReferenceNumber] = useState(
+    editingInvoice?.referenceNumber || ocrDraft?.referenceNumber || ''
+  );
 
   // Optional Tax toggle (default OFF unless enabled on invoice or in settings)
-  const [taxEnabled, setTaxEnabled] = useState<boolean>(() =>
-    editingInvoice ? isInvoiceTaxEnabled(editingInvoice) : Boolean(settings.defaultTaxEnabled)
-  );
+  const [taxEnabled, setTaxEnabled] = useState<boolean>(() => {
+    if (editingInvoice) return isInvoiceTaxEnabled(editingInvoice);
+    if (ocrDraft) return Boolean(ocrDraft.taxEnabled);
+    return Boolean(settings.defaultTaxEnabled);
+  });
   const [taxLabel, setTaxLabel] = useState<string>(
-    editingInvoice?.taxLabel || settings.defaultTaxLabel || 'GST'
+    editingInvoice?.taxLabel || ocrDraft?.taxLabel || settings.defaultTaxLabel || 'GST'
   );
   const [taxMode, setTaxMode] = useState<TaxMode>(editingInvoice?.taxMode || settings.taxMode);
-  const [invoiceTaxRate, setInvoiceTaxRate] = useState(
-    String(editingInvoice?.invoiceTaxRate ?? (settings.defaultTaxRate || 18))
-  );
+  const [invoiceTaxRate, setInvoiceTaxRate] = useState(() => {
+    if (editingInvoice?.invoiceTaxRate !== undefined) return String(editingInvoice.invoiceTaxRate);
+    if (ocrDraft) return String(ocrDraft.taxRate ?? (settings.defaultTaxRate || 18));
+    return String(settings.defaultTaxRate || 18);
+  });
 
   const [discountType, setDiscountType] = useState<DiscountType>(
-    editingInvoice?.discountType || 'percentage'
+    editingInvoice?.discountType || ocrDraft?.discountType || 'percentage'
   );
-  const [discountValue, setDiscountValue] = useState(String(editingInvoice?.discountValue ?? 0));
+  const [discountValue, setDiscountValue] = useState(
+    String(editingInvoice?.discountValue ?? ocrDraft?.discountValue ?? 0)
+  );
   const [additionalCharges, setAdditionalCharges] = useState(
-    String(editingInvoice?.additionalCharges ?? 0)
+    String(editingInvoice?.additionalCharges ?? ocrDraft?.additionalCharges ?? 0)
   );
 
   // Essential business & client fields + Additional Details
@@ -188,7 +239,10 @@ export const InvoiceEditorModal: React.FC<Props> = ({
     editingInvoice?.businessSnapshot.taxNumber || businessProfile.taxNumber || ''
   );
   const [clientAddressOverride, setClientAddressOverride] = useState(
-    editingInvoice?.clientSnapshot.billingAddress || initialClient?.billingAddress || ''
+    editingInvoice?.clientSnapshot.billingAddress ||
+      ocrDraft?.clientAddress ||
+      initialClient?.billingAddress ||
+      ''
   );
 
   const [paymentInstructions, setPaymentInstructions] = useState(
@@ -201,7 +255,9 @@ export const InvoiceEditorModal: React.FC<Props> = ({
         .filter(Boolean)
         .join('\n')
   );
-  const [notes, setNotes] = useState(editingInvoice?.notes || settings.defaultNotes);
+  const [notes, setNotes] = useState(
+    editingInvoice?.notes || ocrDraft?.notes || settings.defaultNotes
+  );
   const [terms, setTerms] = useState(
     editingInvoice?.terms || 'Payment is due by the specified due date.'
   );
@@ -224,19 +280,43 @@ export const InvoiceEditorModal: React.FC<Props> = ({
 
   // Inline Quick Client Create
   const [justCreatedClient, setJustCreatedClient] = useState<Client | null>(null);
-  const [newClientOpen, setNewClientOpen] = useState(false);
-  const [newClientName, setNewClientName] = useState('');
-  const [newClientCompany, setNewClientCompany] = useState('');
-  const [newClientEmail, setNewClientEmail] = useState('');
-  const [newClientAddress, setNewClientAddress] = useState('');
+  const [newClientOpen, setNewClientOpen] = useState(hasUnmatchedOcrClientInfo);
+  const [newClientName, setNewClientName] = useState(
+    hasUnmatchedOcrClientInfo
+      ? ocrDraft?.clientName || ocrDraft?.clientCompany || ''
+      : ''
+  );
+  const [newClientCompany, setNewClientCompany] = useState(
+    hasUnmatchedOcrClientInfo ? ocrDraft?.clientCompany || '' : ''
+  );
+  const [newClientEmail, setNewClientEmail] = useState(
+    hasUnmatchedOcrClientInfo ? ocrDraft?.clientEmail || '' : ''
+  );
+  const [newClientAddress, setNewClientAddress] = useState(
+    hasUnmatchedOcrClientInfo ? ocrDraft?.clientAddress || '' : ''
+  );
   const [creatingClient, setCreatingClient] = useState(false);
 
   // Accordion for secondary fields (collapsed by default)
-  const [showAdditional, setShowAdditional] = useState(false);
+  const [showAdditional, setShowAdditional] = useState(Boolean(ocrDraft?.referenceNumber));
 
   const [items, setItems] = useState<Omit<InvoiceItem, 'ownerId' | 'invoiceId'>[]>(() => {
     if (editingInvoice?.items && editingInvoice.items.length > 0) {
       return editingInvoice.items.map((it) => ({ ...it }));
+    }
+    if (ocrDraft?.items && ocrDraft.items.length > 0) {
+      return ocrDraft.items.map((it, idx) => ({
+        id: it.id || generateId('item'),
+        sortOrder: idx,
+        description: it.description,
+        quantity: it.quantity || 1,
+        unit: it.unit || 'Item',
+        unitPrice: it.unitPrice || 0,
+        discountType: 'fixed',
+        discountValue: 0,
+        taxRate: ocrDraft.taxEnabled ? Number(it.taxRate ?? ocrDraft.taxRate ?? 0) : 0,
+        lineTotal: (it.quantity || 1) * (it.unitPrice || 0),
+      }));
     }
     return [
       {
@@ -258,6 +338,25 @@ export const InvoiceEditorModal: React.FC<Props> = ({
   const [pdfBusy, setPdfBusy] = useState(false);
   const [error, setError] = useState('');
   const [mobileTab, setMobileTab] = useState<'edit' | 'preview'>('edit');
+  const [fxRates, setFxRates] = useState<ExchangeRatesResponse | null>(null);
+
+  useEffect(() => {
+    if (!open || currency === settings.defaultCurrency) {
+      setFxRates(null);
+      return;
+    }
+    let cancelled = false;
+    void fetchExchangeRates(currency)
+      .then((payload) => {
+        if (!cancelled) setFxRates(payload);
+      })
+      .catch(() => {
+        if (!cancelled) setFxRates(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, currency, settings.defaultCurrency]);
 
   const selectableClients = useMemo(() => {
     const active = clients.filter((c) => !c.archived || c.id === clientId);
@@ -669,55 +768,55 @@ export const InvoiceEditorModal: React.FC<Props> = ({
   };
 
   const inputCls =
-    'w-full px-3 py-2 text-sm rounded-lg bg-[#F8FAFC] dark:bg-[#0D141D] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] focus:outline-none focus:border-[#2B82C9] dark:focus:border-[#60A5FA]';
-  const labelCls = 'block text-xs font-medium text-[#64748B] dark:text-[#94A3B8] mb-1.5';
+    'w-full px-3.5 py-2 text-sm rounded-[12px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] placeholder-[var(--mute)] focus:outline-none focus:border-[var(--pri)] transition-colors';
+  const labelCls = 'block text-xs font-medium text-[var(--mute)] mb-1.5';
   const hasUpiConfigured = settingsHasUpi || Boolean(editingInvoice?.upiSnapshot?.upiId);
 
   return (
     <ModalPortal>
       <div
-        className="fixed inset-0 z-50 bg-[#F8FAFC] dark:bg-[#0A0F16] text-[#111827] dark:text-[#F3F6FA] flex flex-col overflow-hidden"
+        className="fixed inset-0 z-50 bg-[var(--bg)] text-[var(--ink)] flex flex-col overflow-hidden"
         role="dialog"
         aria-modal="true"
         aria-label={isQuote ? 'Quote Editor' : 'Invoice Editor'}
       >
       {/* Top Bar */}
-      <div className="no-print px-3.5 sm:px-6 py-2.5 sm:py-3.5 bg-white dark:bg-[#111923] border-b border-[#E5EAF0] dark:border-[#1F2A37] flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 shrink-0">
+      <div className="no-print px-3.5 sm:px-6 py-2.5 sm:py-3.5 bg-[var(--card)] border-b border-[var(--line)] flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 shrink-0">
         <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1 sm:flex-initial">
           <button
             type="button"
             aria-label="Close document editor"
             onClick={onClose}
-            className="w-10 h-10 sm:w-8 sm:h-8 grid place-items-center rounded-lg text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#16202C] transition-colors shrink-0"
+            className="w-10 h-10 sm:w-8 sm:h-8 grid place-items-center rounded-full text-[var(--mute)] hover:text-[var(--ink)] hover:bg-[var(--c2)] transition-colors shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
           <div className="min-w-0">
-            <h2 className="text-sm sm:text-base font-bold tracking-tight text-[#111827] dark:text-[#F3F6FA] truncate">
+            <h2 className="font-display text-sm sm:text-base font-semibold tracking-[-0.015em] text-[var(--ink)] truncate">
               {editingInvoice
                 ? `Edit ${editingInvoice.invoiceNumber}`
                 : isQuote
                   ? 'New quote'
                   : 'New invoice'}
             </h2>
-            <p className="text-[11px] sm:text-xs text-[#64748B] dark:text-[#94A3B8] font-inter-num truncate">
+            <p className="text-[11px] sm:text-xs text-[var(--mute)] font-inter-num truncate">
               {invoiceNumber || (isQuote ? 'QT-1001' : 'INV-0001')} · {status}
             </p>
           </div>
 
           {!editingInvoice && (
             <div
-              className="inline-flex items-center p-0.5 rounded-lg bg-[#F1F5F9] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37] ml-auto sm:ml-2 shrink-0"
+              className="inline-flex items-center p-0.5 rounded-full bg-[var(--c2)] border border-[var(--line)] ml-auto sm:ml-2 shrink-0"
               role="group"
               aria-label="Document type"
             >
               <button
                 type="button"
                 onClick={() => handleDocumentTypeSwitch('invoice')}
-                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
+                className={`px-3 py-1 text-xs font-medium rounded-full transition-colors ${
                   !isQuote
-                    ? 'bg-white dark:bg-[#16202C] text-[#111827] dark:text-[#F3F6FA] shadow-2xs'
-                    : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA]'
+                    ? 'bg-[var(--card)] text-[var(--ink)] shadow-2xs'
+                    : 'text-[var(--mute)] hover:text-[var(--ink)]'
                 }`}
               >
                 Invoice
@@ -725,10 +824,10 @@ export const InvoiceEditorModal: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => handleDocumentTypeSwitch('quote')}
-                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
+                className={`px-3 py-1 text-xs font-medium rounded-full transition-colors ${
                   isQuote
-                    ? 'bg-white dark:bg-[#16202C] text-[#111827] dark:text-[#F3F6FA] shadow-2xs'
-                    : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA]'
+                    ? 'bg-[var(--card)] text-[var(--ink)] shadow-2xs'
+                    : 'text-[var(--mute)] hover:text-[var(--ink)]'
                 }`}
               >
                 Quote
@@ -742,35 +841,41 @@ export const InvoiceEditorModal: React.FC<Props> = ({
             type="button"
             disabled={pdfBusy}
             onClick={() => void handleDownloadPdf()}
-            className="min-h-[38px] sm:min-h-0 px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#16202C] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#1F2A37] inline-flex items-center justify-center gap-1.5 disabled:opacity-60 transition-colors"
+            className="min-h-[38px] sm:min-h-0 px-3 sm:px-3.5 py-1.5 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center justify-center gap-1.5 disabled:opacity-60 transition-colors"
           >
             {pdfBusy ? (
-              <InlineSpinner className="w-3.5 h-3.5 text-[#2B82C9] dark:text-[#60A5FA]" />
+              <InlineSpinner className="w-3.5 h-3.5 text-[var(--pri)]" />
             ) : (
-              <Download className="w-3.5 h-3.5 text-[#2B82C9] dark:text-[#60A5FA]" />
+              <Download className="w-3.5 h-3.5 text-[var(--pri)]" />
             )}
             {pdfBusy ? 'Exporting...' : 'PDF'}
           </button>
           <button
             type="button"
             onClick={() => window.print()}
-            className="min-h-[38px] sm:min-h-0 px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#16202C] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#1F2A37] inline-flex items-center justify-center gap-1.5 transition-colors"
+            className="min-h-[38px] sm:min-h-0 px-3 sm:px-3.5 py-1.5 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center justify-center gap-1.5 transition-colors"
           >
-            <Printer className="w-3.5 h-3.5 text-[#64748B] dark:text-[#94A3B8]" /> Print
+            <Printer className="w-3.5 h-3.5 text-[var(--mute)]" /> Print
           </button>
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => void handlePersist('Draft')}
-            className="flex-1 sm:flex-initial min-h-[38px] sm:min-h-0 px-3 sm:px-3.5 py-1.5 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#16202C] text-[#111827] dark:text-[#F3F6FA] hover:bg-[#F4F7FA] dark:hover:bg-[#1F2A37] disabled:opacity-60 transition-colors whitespace-nowrap"
-          >
-            Save draft
-          </button>
+          {(!editingInvoice ||
+            (editingInvoice.amountPaid <= 0 &&
+              editingInvoice.status !== 'Paid' &&
+              editingInvoice.status !== 'Partially Paid' &&
+              editingInvoice.status !== 'Cancelled')) && (
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void handlePersist('Draft')}
+              className="flex-1 sm:flex-initial min-h-[38px] sm:min-h-0 px-3.5 sm:px-4 py-1.5 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--card)] text-[var(--ink)] hover:border-[var(--pri)] disabled:opacity-60 transition-colors whitespace-nowrap"
+            >
+              Save draft
+            </button>
+          )}
           <button
             type="button"
             disabled={saving}
             onClick={() => void handlePersist(status === 'Draft' ? 'Sent' : status)}
-            className="flex-1 sm:flex-initial min-h-[38px] sm:min-h-0 px-3.5 sm:px-4 py-1.5 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center justify-center gap-1.5 disabled:opacity-60 transition-colors whitespace-nowrap"
+            className="flex-1 sm:flex-initial min-h-[38px] sm:min-h-0 px-4 sm:px-5 py-1.5 text-xs font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center justify-center gap-1.5 disabled:opacity-60 transition-all duration-200 hover:-translate-y-0.5 whitespace-nowrap"
           >
             {saving ? <InlineSpinner className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5" />}
             {saving ? 'Saving...' : editingInvoice ? 'Save changes' : isQuote ? 'Send quote' : 'Send'}
@@ -779,9 +884,9 @@ export const InvoiceEditorModal: React.FC<Props> = ({
       </div>
 
       {/* Mobile / Tablet Details vs Live Preview Switcher */}
-      <div className="no-print xl:hidden px-3.5 py-2 bg-white dark:bg-[#111923] border-b border-[#E5EAF0] dark:border-[#1F2A37] shrink-0">
+      <div className="no-print xl:hidden px-3.5 py-2 bg-[var(--card)] border-b border-[var(--line)] shrink-0">
         <div
-          className="grid grid-cols-2 p-1 rounded-xl bg-[#F1F5F9] dark:bg-[#0D131C] border border-[#E5EAF0] dark:border-[#1F2A37]"
+          className="grid grid-cols-2 p-1 rounded-full bg-[var(--c2)] border border-[var(--line)]"
           role="tablist"
           aria-label="Editor view"
         >
@@ -790,10 +895,10 @@ export const InvoiceEditorModal: React.FC<Props> = ({
             role="tab"
             aria-selected={mobileTab === 'edit'}
             onClick={() => setMobileTab('edit')}
-            className={`min-h-[40px] py-1.5 px-2 text-xs font-medium rounded-lg transition-colors ${
+            className={`min-h-[40px] py-1.5 px-3 text-xs font-medium rounded-full transition-colors ${
               mobileTab === 'edit'
-                ? 'bg-white dark:bg-[#16202C] text-[#111827] dark:text-[#F3F6FA] shadow-2xs'
-                : 'text-[#64748B] dark:text-[#94A3B8]'
+                ? 'bg-[var(--card)] text-[var(--ink)] shadow-2xs'
+                : 'text-[var(--mute)] hover:text-[var(--ink)]'
             }`}
           >
             Edit Details
@@ -803,10 +908,10 @@ export const InvoiceEditorModal: React.FC<Props> = ({
             role="tab"
             aria-selected={mobileTab === 'preview'}
             onClick={() => setMobileTab('preview')}
-            className={`min-h-[40px] py-1.5 px-2 text-xs font-medium rounded-lg transition-colors font-inter-num truncate ${
+            className={`min-h-[40px] py-1.5 px-3 text-xs font-medium rounded-full transition-colors font-inter-num truncate ${
               mobileTab === 'preview'
-                ? 'bg-white dark:bg-[#16202C] text-[#111827] dark:text-[#F3F6FA] shadow-2xs'
-                : 'text-[#64748B] dark:text-[#94A3B8]'
+                ? 'bg-[var(--card)] text-[var(--ink)] shadow-2xs'
+                : 'text-[var(--mute)] hover:text-[var(--ink)]'
             }`}
           >
             Preview · {formatMoney(liveTotals.grandTotal, currency)}
@@ -818,28 +923,45 @@ export const InvoiceEditorModal: React.FC<Props> = ({
       <div className="flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-12 overflow-hidden">
         {/* Left Form Controls */}
         <div
-          className={`no-print xl:col-span-6 h-full min-h-0 overflow-y-auto p-3.5 sm:p-6 space-y-4 border-b xl:border-b-0 xl:border-r border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F8FAFC] dark:bg-[#0A0F16] ${
+          className={`no-print xl:col-span-6 h-full min-h-0 overflow-y-auto p-3.5 sm:p-6 space-y-4 border-b xl:border-b-0 xl:border-r border-[var(--line)] bg-[var(--bg)] ${
             mobileTab === 'edit' ? 'block' : 'hidden xl:block'
           }`}
         >
           {error && (
-            <div className="text-xs bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-300 rounded-xl p-3">
+            <div className="text-xs bg-[color-mix(in_srgb,var(--bad)_10%,transparent)] border border-[color-mix(in_srgb,var(--bad)_25%,transparent)] text-[var(--bad)] rounded-[12px] p-3">
               {error}
             </div>
           )}
 
+          {!editingInvoice && ocrDraft && (
+            <div className="text-xs bg-[color-mix(in_srgb,var(--pri)_10%,transparent)] border border-[color-mix(in_srgb,var(--pri)_30%,transparent)] text-[var(--ink)] rounded-[12px] p-3 flex items-start gap-2.5">
+              <ScanLine className="w-4 h-4 text-[var(--pri)] shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <p className="font-medium">
+                  Scanned draft loaded — review details before saving.
+                </p>
+                {ocrDraft.uncertainFields.length > 0 && (
+                  <p className="text-[11px] text-[var(--warn)] inline-flex items-center gap-1 flex-wrap">
+                    <AlertTriangle className="w-3 h-3 shrink-0" />
+                    Double-check: {ocrDraft.uncertainFields.map((u) => u.field).join(', ')}
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* Primary Metadata Card (Bill to, Currency, Dates, Sender) */}
-          <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-4 sm:p-5 space-y-4">
+          <div className="ig-card p-4 sm:p-5 space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div>
                 <div className="flex items-center justify-between mb-1.5">
-                  <label htmlFor="inv-client" className="text-xs font-medium text-[#64748B] dark:text-[#94A3B8]">
+                  <label htmlFor="inv-client" className="text-xs font-medium text-[var(--mute)]">
                     {isQuote ? 'Prepared for *' : 'Bill to *'}
                   </label>
                   <button
                     type="button"
                     onClick={() => setNewClientOpen((v) => !v)}
-                    className="text-xs font-medium text-[#2B82C9] dark:text-[#60A5FA] hover:underline inline-flex items-center gap-1"
+                    className="text-xs font-medium text-[var(--pri)] hover:underline inline-flex items-center gap-1"
                   >
                     <UserPlus className="w-3.5 h-3.5" />
                     {newClientOpen ? 'Cancel' : 'New client'}
@@ -880,8 +1002,8 @@ export const InvoiceEditorModal: React.FC<Props> = ({
 
               {/* Inline New Client Quick Form */}
               {newClientOpen && (
-                <div className="sm:col-span-2 p-3.5 rounded-xl bg-[#F8FAFC] dark:bg-[#0D141D] border border-[#7FB6E3] dark:border-[#244E74] space-y-2.5">
-                  <p className="text-xs font-semibold text-[#111827] dark:text-[#F3F6FA]">
+                <div className="sm:col-span-2 p-3.5 rounded-[14px] bg-[var(--c2)] border border-[color-mix(in_srgb,var(--pri)_35%,var(--line))] space-y-2.5">
+                  <p className="font-display text-xs font-semibold text-[var(--ink)]">
                     Quick create client
                   </p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -890,14 +1012,14 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                       placeholder="Contact name *"
                       value={newClientName}
                       onChange={(e) => setNewClientName(e.target.value)}
-                      className={inputCls}
+                      className="w-full px-3.5 py-2 text-sm rounded-[12px] bg-[var(--card)] border border-[var(--line)] text-[var(--ink)] placeholder-[var(--mute)] focus:outline-none focus:border-[var(--pri)] transition-colors"
                     />
                     <input
                       aria-label="New client company"
                       placeholder="Company (optional)"
                       value={newClientCompany}
                       onChange={(e) => setNewClientCompany(e.target.value)}
-                      className={inputCls}
+                      className="w-full px-3.5 py-2 text-sm rounded-[12px] bg-[var(--card)] border border-[var(--line)] text-[var(--ink)] placeholder-[var(--mute)] focus:outline-none focus:border-[var(--pri)] transition-colors"
                     />
                     <input
                       aria-label="New client email"
@@ -905,21 +1027,21 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                       placeholder="Email (optional)"
                       value={newClientEmail}
                       onChange={(e) => setNewClientEmail(e.target.value)}
-                      className={inputCls}
+                      className="w-full px-3.5 py-2 text-sm rounded-[12px] bg-[var(--card)] border border-[var(--line)] text-[var(--ink)] placeholder-[var(--mute)] focus:outline-none focus:border-[var(--pri)] transition-colors"
                     />
                     <input
                       aria-label="New client billing address"
                       placeholder="Address / City (optional)"
                       value={newClientAddress}
                       onChange={(e) => setNewClientAddress(e.target.value)}
-                      className={inputCls}
+                      className="w-full px-3.5 py-2 text-sm rounded-[12px] bg-[var(--card)] border border-[var(--line)] text-[var(--ink)] placeholder-[var(--mute)] focus:outline-none focus:border-[var(--pri)] transition-colors"
                     />
                   </div>
                   <div className="flex justify-end gap-2">
                     <button
                       type="button"
                       onClick={() => setNewClientOpen(false)}
-                      className="px-3 py-1.5 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] text-[#64748B] dark:text-[#94A3B8] hover:bg-white dark:hover:bg-[#16202C]"
+                      className="px-3.5 py-1.5 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--card)] text-[var(--mute)] hover:text-[var(--ink)] hover:border-[var(--pri)] transition-colors"
                     >
                       Cancel
                     </button>
@@ -927,7 +1049,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                       type="button"
                       disabled={creatingClient}
                       onClick={() => void handleQuickCreateClient()}
-                      className="px-3.5 py-1.5 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white disabled:opacity-60"
+                      className="px-4 py-1.5 text-xs font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] disabled:opacity-60 transition-colors"
                     >
                       {creatingClient ? 'Creating...' : 'Save & select'}
                     </button>
@@ -1002,12 +1124,12 @@ export const InvoiceEditorModal: React.FC<Props> = ({
           </div>
 
           {/* Line Items Card */}
-          <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-4 sm:p-5 space-y-3">
+          <div className="ig-card p-4 sm:p-5 space-y-3">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-[#111827] dark:text-[#F3F6FA]">
+              <h3 className="font-display text-sm sm:text-base font-semibold tracking-[-0.01em] text-[var(--ink)]">
                 Line items
               </h3>
-              <span className="text-xs text-[#64748B] dark:text-[#94A3B8] font-inter-num">
+              <span className="text-xs text-[var(--mute)] font-inter-num">
                 {items.length} {items.length === 1 ? 'item' : 'items'}
               </span>
             </div>
@@ -1024,10 +1146,10 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                 return (
                   <div
                     key={item.id}
-                    className="p-3 rounded-lg bg-[#F8FAFC] dark:bg-[#0D141D] border border-[#E5EAF0] dark:border-[#1F2A37] space-y-2.5"
+                    className="p-3.5 rounded-[14px] bg-[var(--c2)] border border-[var(--line)] space-y-2.5"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-inter-num text-[#64748B] dark:text-[#94A3B8]">
+                      <span className="text-[11px] font-inter-num text-[var(--mute)]">
                         Item #{idx + 1} · {formatMoney(lineCalc.lineTotal, currency)}
                       </span>
                       <div className="flex items-center gap-0.5 sm:gap-1">
@@ -1035,7 +1157,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                           type="button"
                           aria-label={`Move item ${idx + 1} up`}
                           onClick={() => moveItem(idx, -1)}
-                          className="p-2 sm:p-1 text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA]"
+                          className="p-2 sm:p-1.5 rounded-[8px] text-[var(--mute)] hover:text-[var(--ink)] hover:bg-[var(--card)] transition-colors"
                         >
                           <ArrowUp className="w-3.5 h-3.5" />
                         </button>
@@ -1043,7 +1165,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                           type="button"
                           aria-label={`Move item ${idx + 1} down`}
                           onClick={() => moveItem(idx, 1)}
-                          className="p-2 sm:p-1 text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA]"
+                          className="p-2 sm:p-1.5 rounded-[8px] text-[var(--mute)] hover:text-[var(--ink)] hover:bg-[var(--card)] transition-colors"
                         >
                           <ArrowDown className="w-3.5 h-3.5" />
                         </button>
@@ -1052,7 +1174,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                           aria-label={`Remove item ${idx + 1}`}
                           onClick={() => removeItem(idx)}
                           disabled={items.length <= 1}
-                          className="p-2 sm:p-1 text-[#64748B] dark:text-[#94A3B8] hover:text-rose-500 disabled:opacity-30"
+                          className="p-2 sm:p-1.5 rounded-[8px] text-[var(--mute)] hover:text-[var(--bad)] hover:bg-[var(--card)] disabled:opacity-30 transition-colors"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -1064,7 +1186,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                       value={item.description}
                       onChange={(e) => updateItem(idx, { description: e.target.value })}
                       placeholder="Service or deliverable description"
-                      className="w-full px-3 py-1.5 text-sm rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] focus:outline-none focus:border-[#2B82C9] dark:focus:border-[#60A5FA]"
+                      className="w-full px-3.5 py-2 text-sm rounded-[12px] bg-[var(--card)] border border-[var(--line)] text-[var(--ink)] placeholder-[var(--mute)] focus:outline-none focus:border-[var(--pri)] transition-colors"
                     />
 
                     <div
@@ -1073,7 +1195,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                       } gap-2`}
                     >
                       <div>
-                        <label className="block text-[10px] text-[#64748B] dark:text-[#94A3B8] mb-0.5">
+                        <label className="block text-[10px] text-[var(--mute)] mb-0.5">
                           Qty
                         </label>
                         <input
@@ -1085,11 +1207,11 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                           onChange={(e) =>
                             updateItem(idx, { quantity: Number(e.target.value) || 0 })
                           }
-                          className="w-full px-2.5 py-1.5 text-xs font-inter-num rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] focus:outline-none focus:border-[#2B82C9]"
+                          className="w-full px-2.5 py-1.5 text-xs font-inter-num rounded-[10px] bg-[var(--card)] border border-[var(--line)] text-[var(--ink)] focus:outline-none focus:border-[var(--pri)] transition-colors"
                         />
                       </div>
                       <div>
-                        <label className="block text-[10px] text-[#64748B] dark:text-[#94A3B8] mb-0.5">
+                        <label className="block text-[10px] text-[var(--mute)] mb-0.5">
                           Unit
                         </label>
                         <input
@@ -1097,11 +1219,11 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                           value={item.unit || ''}
                           onChange={(e) => updateItem(idx, { unit: e.target.value })}
                           placeholder="Item"
-                          className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] focus:outline-none focus:border-[#2B82C9]"
+                          className="w-full px-2.5 py-1.5 text-xs rounded-[10px] bg-[var(--card)] border border-[var(--line)] text-[var(--ink)] placeholder-[var(--mute)] focus:outline-none focus:border-[var(--pri)] transition-colors"
                         />
                       </div>
                       <div>
-                        <label className="block text-[10px] text-[#64748B] dark:text-[#94A3B8] mb-0.5">
+                        <label className="block text-[10px] text-[var(--mute)] mb-0.5">
                           Unit Price
                         </label>
                         <input
@@ -1113,11 +1235,11 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                           onChange={(e) =>
                             updateItem(idx, { unitPrice: Number(e.target.value) || 0 })
                           }
-                          className="w-full px-2.5 py-1.5 text-xs font-inter-num rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] focus:outline-none focus:border-[#2B82C9]"
+                          className="w-full px-2.5 py-1.5 text-xs font-inter-num rounded-[10px] bg-[var(--card)] border border-[var(--line)] text-[var(--ink)] focus:outline-none focus:border-[var(--pri)] transition-colors"
                         />
                       </div>
                       <div>
-                        <label className="block text-[10px] text-[#64748B] dark:text-[#94A3B8] mb-0.5">
+                        <label className="block text-[10px] text-[var(--mute)] mb-0.5">
                           Disc.
                         </label>
                         <input
@@ -1129,12 +1251,12 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                           onChange={(e) =>
                             updateItem(idx, { discountValue: Number(e.target.value) || 0 })
                           }
-                          className="w-full px-2.5 py-1.5 text-xs font-inter-num rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] focus:outline-none focus:border-[#2B82C9]"
+                          className="w-full px-2.5 py-1.5 text-xs font-inter-num rounded-[10px] bg-[var(--card)] border border-[var(--line)] text-[var(--ink)] focus:outline-none focus:border-[var(--pri)] transition-colors"
                         />
                       </div>
                       {taxEnabled && (
                         <div>
-                          <label className="block text-[10px] text-[#64748B] dark:text-[#94A3B8] mb-0.5">
+                          <label className="block text-[10px] text-[var(--mute)] mb-0.5">
                             {taxLabel || 'Tax'} %
                           </label>
                           <input
@@ -1147,7 +1269,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                             onChange={(e) =>
                               updateItem(idx, { taxRate: Number(e.target.value) || 0 })
                             }
-                            className="w-full px-2.5 py-1.5 text-xs font-inter-num rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] focus:outline-none focus:border-[#2B82C9]"
+                            className="w-full px-2.5 py-1.5 text-xs font-inter-num rounded-[10px] bg-[var(--card)] border border-[var(--line)] text-[var(--ink)] focus:outline-none focus:border-[var(--pri)] transition-colors"
                           />
                         </div>
                       )}
@@ -1161,7 +1283,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={addItem}
-                className="px-3.5 py-1.5 text-xs font-medium rounded-lg border border-[#E5EAF0] dark:border-[#1F2A37] bg-white dark:bg-[#16202C] hover:bg-[#F4F7FA] dark:hover:bg-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] inline-flex items-center gap-1.5 transition-colors"
+                className="px-4 py-1.5 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] hover:border-[var(--pri)] text-[var(--ink)] inline-flex items-center gap-1.5 transition-colors"
               >
                 <Plus className="w-3.5 h-3.5" /> Add item
               </button>
@@ -1169,14 +1291,14 @@ export const InvoiceEditorModal: React.FC<Props> = ({
           </div>
 
           {/* Tax, Discount & Summary Card */}
-          <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-4 sm:p-5 space-y-3.5">
+          <div className="ig-card p-4 sm:p-5 space-y-3.5">
             {/* Tax Row with Off / On pill switch */}
             <div className="flex items-center justify-between gap-3">
               <div>
-                <span className="text-sm font-medium text-[#111827] dark:text-[#F3F6FA]">
+                <span className="font-display text-sm font-semibold text-[var(--ink)]">
                   Tax ({taxLabel || 'GST'})
                 </span>
-                <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
+                <p className="text-[11px] text-[var(--mute)]">
                   Apply GST, VAT, or custom tax rates
                 </p>
               </div>
@@ -1199,10 +1321,10 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                     );
                   }
                 }}
-                className={`px-3 py-1 rounded-full text-xs font-medium border transition-colors ${
+                className={`px-3.5 py-1 rounded-full text-xs font-medium border transition-colors ${
                   taxEnabled
-                    ? 'bg-[#E5F1FA] dark:bg-[#17304A] border-[#7FB6E3] dark:border-[#244E74] text-[#1E6BA8] dark:text-[#7CC4F8]'
-                    : 'bg-[#F8FAFC] dark:bg-[#0D141D] border-[#E5EAF0] dark:border-[#1F2A37] text-[#64748B] dark:text-[#94A3B8]'
+                    ? 'bg-[color-mix(in_srgb,var(--pri)_14%,transparent)] border-[color-mix(in_srgb,var(--pri)_45%,transparent)] text-[var(--pri)]'
+                    : 'bg-[var(--c2)] border-[var(--line)] text-[var(--mute)] hover:text-[var(--ink)]'
                 }`}
               >
                 {taxEnabled ? 'On' : 'Off'}
@@ -1261,7 +1383,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
             )}
 
             {/* Discount & Additional Charges */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-[#E5EAF0] dark:border-[#1F2A37]">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-[var(--line)]">
               <div>
                 <label className={labelCls}>Discount</label>
                 <div className="flex gap-1.5">
@@ -1269,7 +1391,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                     aria-label="Invoice discount type"
                     value={discountType}
                     onChange={(e) => setDiscountType(e.target.value as DiscountType)}
-                    className="px-2.5 py-2 text-xs rounded-lg bg-[#F8FAFC] dark:bg-[#0D141D] border border-[#E5EAF0] dark:border-[#1F2A37] focus:outline-none focus:border-[#2B82C9]"
+                    className="px-2.5 py-2 text-xs rounded-[12px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] focus:outline-none focus:border-[var(--pri)] transition-colors"
                   >
                     <option value="percentage">%</option>
                     <option value="fixed">Flat</option>
@@ -1301,48 +1423,69 @@ export const InvoiceEditorModal: React.FC<Props> = ({
               </div>
             </div>
 
-            {/* Clean Total Summary matching Page 9 */}
-            <div className="pt-3 border-t border-[#E5EAF0] dark:border-[#1F2A37] space-y-1.5">
+            {/* Clean Total Summary */}
+            <div className="pt-3 border-t border-[var(--line)] space-y-1.5">
               {(liveTotals.totalDiscounts > 0 || liveTotals.totalTaxes > 0 || Number(additionalCharges) > 0) && (
-                <div className="flex items-center justify-between text-xs text-[#64748B] dark:text-[#94A3B8]">
+                <div className="flex items-center justify-between text-xs text-[var(--mute)]">
                   <span>Subtotal</span>
                   <span className="font-inter-num">{formatMoney(liveTotals.subtotal, currency)}</span>
                 </div>
               )}
               {liveTotals.totalTaxes > 0 && (
-                <div className="flex items-center justify-between text-xs text-[#64748B] dark:text-[#94A3B8]">
+                <div className="flex items-center justify-between text-xs text-[var(--mute)]">
                   <span>{taxLabel || 'Tax'}</span>
                   <span className="font-inter-num">{formatMoney(liveTotals.totalTaxes, currency)}</span>
                 </div>
               )}
               <div className="flex items-baseline justify-between pt-0.5">
-                <span className="text-sm font-semibold text-[#111827] dark:text-[#F3F6FA]">
+                <span className="font-display text-sm font-semibold text-[var(--ink)]">
                   Total ({currency})
                 </span>
-                <span className="font-inter-num text-xl font-bold text-[#111827] dark:text-[#F3F6FA]">
+                <span className="font-inter-num text-xl font-bold text-[var(--ink)]">
                   {formatMoney(liveTotals.grandTotal, currency)}
                 </span>
               </div>
+              {currency !== settings.defaultCurrency && fxRates && liveTotals.grandTotal > 0 && (() => {
+                const converted = convertMoney(
+                  liveTotals.grandTotal,
+                  currency,
+                  settings.defaultCurrency,
+                  fxRates
+                );
+                if (converted === null) return null;
+                return (
+                  <div className="flex items-center justify-between text-[11px] text-[var(--mute)] pt-0.5">
+                    <span>
+                      {formatRateAttribution(currency, settings.defaultCurrency, fxRates)}
+                    </span>
+                    <span className="font-inter-num font-medium text-[var(--ink)]">
+                      ≈ {formatMoney(converted, settings.defaultCurrency)}
+                    </span>
+                  </div>
+                );
+              })()}
             </div>
           </div>
 
           {/* UPI QR Card (Invoices only) */}
           {!isQuote && (
-            <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-4 sm:p-5 space-y-3">
+            <div className="ig-card p-4 sm:p-5 space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-semibold text-[#111827] dark:text-[#F3F6FA]">UPI QR</h3>
-                <span className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
+                <h3 className="font-display text-sm sm:text-base font-semibold tracking-[-0.01em] text-[var(--ink)]">
+                  UPI QR
+                </h3>
+                <span className="text-[11px] text-[var(--mute)]">
                   {includeUpiQr && hasUpiConfigured ? 'Active on sheet' : 'Optional'}
                 </span>
               </div>
 
               <label
-                className={`block w-full rounded-xl border border-dashed p-4 text-center transition-colors ${
+                className={`block w-full rounded-[14px] border border-dashed p-4 text-center transition-colors ${
                   hasUpiConfigured ? 'cursor-pointer' : 'cursor-not-allowed opacity-70'
                 } ${
                   includeUpiQr && hasUpiConfigured
-                    ? 'border-[#2B82C9] dark:border-[#60A5FA] bg-[#E5F1FA]/60 dark:bg-[#17304A]/60'
-                    : 'border-[#7FB6E3] dark:border-[#244E74] bg-[#F3F8FD] dark:bg-[#0D1926] hover:bg-[#EAF3FB] dark:hover:bg-[#112131]'
+                    ? 'border-[var(--pri)] bg-[color-mix(in_srgb,var(--pri)_12%,transparent)]'
+                    : 'border-[color-mix(in_srgb,var(--pri)_40%,var(--line))] bg-[var(--c2)] hover:border-[var(--pri)]'
                 }`}
               >
                 <input
@@ -1353,7 +1496,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                   onChange={(e) => setIncludeUpiQr(e.target.checked)}
                   className="sr-only"
                 />
-                <span className="block text-xs font-medium text-[#1E6BA8] dark:text-[#7CC4F8]">
+                <span className="block text-xs font-medium text-[var(--pri)]">
                   {hasUpiConfigured
                     ? includeUpiQr
                       ? `UPI QR included · ${resolvedUpiSnapshot?.upiId || settings.upiId} (${
@@ -1367,40 +1510,32 @@ export const InvoiceEditorModal: React.FC<Props> = ({
           )}
 
           {/* Template & Multi-Token Color Theme */}
-          <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl p-4 sm:p-5 space-y-4">
+          <div className="ig-card p-4 sm:p-5 space-y-4">
             <div>
-              <label className="block text-[11px] font-semibold tracking-wider text-[#64748B] dark:text-[#94A3B8] mb-2">
-                TEMPLATE
-              </label>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                {TEMPLATE_CATALOG.map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => handleTemplateSwitch(t.id)}
-                    className={`p-2.5 rounded-lg border text-left transition-colors ${
-                      templateId === t.id
-                        ? 'border-[#2B82C9] dark:border-[#60A5FA] bg-[#E5F1FA] dark:bg-[#17304A] text-[#111827] dark:text-[#F3F6FA]'
-                        : 'border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F8FAFC] dark:bg-[#0D141D] text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA]'
-                    }`}
-                  >
-                    <p className="text-[10px] font-inter-num text-[#1E6BA8] dark:text-[#7CC4F8]">
-                      {t.code}
-                    </p>
-                    <p className="text-xs font-medium mt-0.5 truncate">{t.name}</p>
-                  </button>
-                ))}
+              <div className="flex items-center justify-between mb-2.5">
+                <label className="block text-[11px] font-semibold tracking-wider text-[var(--mute)]">
+                  TEMPLATE
+                </label>
+                <span className="text-[11px] text-[var(--mute)]">
+                  {TEMPLATE_CATALOG.find((t) => t.id === safeTemplateId)?.name}
+                </span>
               </div>
+              <TemplateGalleryCards
+                compact
+                selectedTemplateId={safeTemplateId}
+                activeColorTheme={colorTheme}
+                onSelect={handleTemplateSwitch}
+              />
             </div>
 
             {/* Coordinated Color Theme Selector */}
-            <div className="pt-3 border-t border-[#E5EAF0] dark:border-[#1F2A37] space-y-3">
+            <div className="pt-3 border-t border-[var(--line)] space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <span className="text-[11px] font-semibold tracking-wider text-[#64748B] dark:text-[#94A3B8]">
+                  <span className="text-[11px] font-semibold tracking-wider text-[var(--mute)]">
                     COLOR THEME
                   </span>
-                  <span className="ml-2 text-xs font-medium text-[#111827] dark:text-[#F3F6FA]">
+                  <span className="ml-2 text-xs font-medium text-[var(--ink)]">
                     {colorTheme.name}
                   </span>
                 </div>
@@ -1408,7 +1543,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                   <button
                     type="button"
                     onClick={() => setShowThemeStudio((v) => !v)}
-                    className="text-[11px] font-medium text-[#2B82C9] dark:text-[#60A5FA] hover:underline inline-flex items-center gap-1"
+                    className="text-[11px] font-medium text-[var(--pri)] hover:underline inline-flex items-center gap-1"
                   >
                     <Palette className="w-3.5 h-3.5" />
                     {showThemeStudio ? 'Hide Customizer' : 'Customize Colors'}
@@ -1417,7 +1552,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                     <button
                       type="button"
                       onClick={handleResetTheme}
-                      className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F3F6FA] inline-flex items-center gap-1"
+                      className="text-[11px] font-medium text-[var(--mute)] hover:text-[var(--ink)] inline-flex items-center gap-1 transition-colors"
                     >
                       <RotateCcw className="w-3 h-3" /> Reset
                     </button>
@@ -1444,10 +1579,10 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                         setCustomThemeName(`${preset.name} Custom`);
                         setHasCustomThemeOverride(true);
                       }}
-                      className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border transition-colors ${
+                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[10px] border transition-colors ${
                         selected
-                          ? 'border-[#2B82C9] dark:border-[#60A5FA] bg-[#E5F1FA] dark:bg-[#17304A]'
-                          : 'border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F8FAFC] dark:bg-[#0D141D] hover:border-[#CBD5E1] dark:hover:border-[#334155]'
+                          ? 'border-[var(--pri)] bg-[color-mix(in_srgb,var(--pri)_12%,transparent)]'
+                          : 'border-[var(--line)] bg-[var(--c2)] hover:border-[var(--pri)]'
                       }`}
                     >
                       <span
@@ -1470,7 +1605,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
               {/* Saved Custom Themes (if any) */}
               {(settings.customThemes?.length ?? 0) > 0 && (
                 <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <span className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
+                  <span className="text-[11px] text-[var(--mute)]">
                     Saved:
                   </span>
                   {settings.customThemes!.map((saved) => {
@@ -1486,14 +1621,14 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                           setColorTheme(saved.theme);
                           setHasCustomThemeOverride(true);
                         }}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors ${
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-medium transition-colors ${
                           active
-                            ? 'border-[#2B82C9] dark:border-[#60A5FA] bg-[#E5F1FA] dark:bg-[#17304A] text-[#111827] dark:text-[#F3F6FA]'
-                            : 'border-[#E5EAF0] dark:border-[#1F2A37] bg-[#F8FAFC] dark:bg-[#0D141D] text-[#64748B] dark:text-[#94A3B8]'
+                            ? 'border-[var(--pri)] bg-[color-mix(in_srgb,var(--pri)_12%,transparent)] text-[var(--ink)]'
+                            : 'border-[var(--line)] bg-[var(--c2)] text-[var(--mute)] hover:text-[var(--ink)]'
                         }`}
                       >
                         <span
-                          className="w-2.5 h-2.5 rounded-xs border border-black/10"
+                          className="w-2.5 h-2.5 rounded-full border border-black/10"
                           style={{ backgroundColor: saved.theme.primary }}
                         />
                         {saved.theme.name}
@@ -1505,13 +1640,13 @@ export const InvoiceEditorModal: React.FC<Props> = ({
 
               {/* Custom 5-Token Theme Studio */}
               {showThemeStudio && (
-                <div className="p-3.5 rounded-xl bg-[#F8FAFC] dark:bg-[#0D141D] border border-[#E5EAF0] dark:border-[#1F2A37] space-y-3">
+                <div className="p-3.5 rounded-[14px] bg-[var(--c2)] border border-[var(--line)] space-y-3">
                   <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2.5">
                     <label className="block space-y-1 cursor-pointer">
-                      <span className="block text-[10px] font-medium text-[#64748B] dark:text-[#94A3B8]">
+                      <span className="block text-[10px] font-medium text-[var(--mute)]">
                         Main Color
                       </span>
-                      <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37]">
+                      <div className="flex items-center gap-1.5 px-2 py-1 rounded-[10px] bg-[var(--card)] border border-[var(--line)]">
                         <input
                           type="color"
                           aria-label="Theme main color"
@@ -1519,16 +1654,16 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                           onChange={(e) => handlePrimaryColorPick(e.target.value)}
                           className="w-5 h-5 p-0 border-0 rounded cursor-pointer bg-transparent"
                         />
-                        <span className="text-[10px] font-inter-num text-[#64748B] dark:text-[#94A3B8]">
+                        <span className="text-[10px] font-inter-num text-[var(--mute)]">
                           {colorTheme.primary}
                         </span>
                       </div>
                     </label>
                     <label className="block space-y-1 cursor-pointer">
-                      <span className="block text-[10px] font-medium text-[#64748B] dark:text-[#94A3B8]">
+                      <span className="block text-[10px] font-medium text-[var(--mute)]">
                         Secondary
                       </span>
-                      <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37]">
+                      <div className="flex items-center gap-1.5 px-2 py-1 rounded-[10px] bg-[var(--card)] border border-[var(--line)]">
                         <input
                           type="color"
                           aria-label="Theme secondary color"
@@ -1536,16 +1671,16 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                           onChange={(e) => handleTokenColorPick('secondary', e.target.value)}
                           className="w-5 h-5 p-0 border-0 rounded cursor-pointer bg-transparent"
                         />
-                        <span className="text-[10px] font-inter-num text-[#64748B] dark:text-[#94A3B8]">
+                        <span className="text-[10px] font-inter-num text-[var(--mute)]">
                           {colorTheme.secondary}
                         </span>
                       </div>
                     </label>
                     <label className="block space-y-1 cursor-pointer">
-                      <span className="block text-[10px] font-medium text-[#64748B] dark:text-[#94A3B8]">
+                      <span className="block text-[10px] font-medium text-[var(--mute)]">
                         Light Tint
                       </span>
-                      <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37]">
+                      <div className="flex items-center gap-1.5 px-2 py-1 rounded-[10px] bg-[var(--card)] border border-[var(--line)]">
                         <input
                           type="color"
                           aria-label="Theme light background"
@@ -1553,16 +1688,16 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                           onChange={(e) => handleTokenColorPick('lightBg', e.target.value)}
                           className="w-5 h-5 p-0 border-0 rounded cursor-pointer bg-transparent"
                         />
-                        <span className="text-[10px] font-inter-num text-[#64748B] dark:text-[#94A3B8]">
+                        <span className="text-[10px] font-inter-num text-[var(--mute)]">
                           {colorTheme.lightBg}
                         </span>
                       </div>
                     </label>
                     <label className="block space-y-1 cursor-pointer">
-                      <span className="block text-[10px] font-medium text-[#64748B] dark:text-[#94A3B8]">
+                      <span className="block text-[10px] font-medium text-[var(--mute)]">
                         Table Header
                       </span>
-                      <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37]">
+                      <div className="flex items-center gap-1.5 px-2 py-1 rounded-[10px] bg-[var(--card)] border border-[var(--line)]">
                         <input
                           type="color"
                           aria-label="Theme table header color"
@@ -1570,16 +1705,16 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                           onChange={(e) => handleTokenColorPick('tableHeader', e.target.value)}
                           className="w-5 h-5 p-0 border-0 rounded cursor-pointer bg-transparent"
                         />
-                        <span className="text-[10px] font-inter-num text-[#64748B] dark:text-[#94A3B8]">
+                        <span className="text-[10px] font-inter-num text-[var(--mute)]">
                           {colorTheme.tableHeader}
                         </span>
                       </div>
                     </label>
                     <label className="block space-y-1 cursor-pointer">
-                      <span className="block text-[10px] font-medium text-[#64748B] dark:text-[#94A3B8]">
+                      <span className="block text-[10px] font-medium text-[var(--mute)]">
                         Total Highlight
                       </span>
-                      <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37]">
+                      <div className="flex items-center gap-1.5 px-2 py-1 rounded-[10px] bg-[var(--card)] border border-[var(--line)]">
                         <input
                           type="color"
                           aria-label="Theme total highlight color"
@@ -1589,7 +1724,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                           }
                           className="w-5 h-5 p-0 border-0 rounded cursor-pointer bg-transparent"
                         />
-                        <span className="text-[10px] font-inter-num text-[#64748B] dark:text-[#94A3B8]">
+                        <span className="text-[10px] font-inter-num text-[var(--mute)]">
                           {colorTheme.totalHighlight}
                         </span>
                       </div>
@@ -1602,13 +1737,13 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                       value={customThemeName}
                       onChange={(e) => setCustomThemeName(e.target.value)}
                       placeholder="Custom theme name"
-                      className="flex-1 min-w-[160px] px-2.5 py-1.5 text-xs rounded-lg bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] text-[#111827] dark:text-[#F3F6FA] focus:outline-none focus:border-[#2B82C9]"
+                      className="flex-1 min-w-[160px] px-3 py-1.5 text-xs rounded-[12px] bg-[var(--card)] border border-[var(--line)] text-[var(--ink)] placeholder-[var(--mute)] focus:outline-none focus:border-[var(--pri)] transition-colors"
                     />
                     <button
                       type="button"
                       disabled={savingTheme}
                       onClick={() => void handleSaveCustomTheme()}
-                      className="px-3 py-1.5 text-xs font-medium rounded-lg bg-[#2B82C9] hover:bg-[#1E6BA8] text-white inline-flex items-center gap-1.5 disabled:opacity-60"
+                      className="px-3.5 py-1.5 text-xs font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center gap-1.5 disabled:opacity-60 transition-colors"
                     >
                       <BookmarkPlus className="w-3.5 h-3.5" />
                       {savingTheme ? 'Saving...' : 'Save Custom Theme'}
@@ -1620,30 +1755,30 @@ export const InvoiceEditorModal: React.FC<Props> = ({
           </div>
 
           {/* Collapsed Additional Details Accordion */}
-          <div className="bg-white dark:bg-[#111923] border border-[#E5EAF0] dark:border-[#1F2A37] rounded-xl overflow-hidden">
+          <div className="ig-card overflow-hidden">
             <button
               type="button"
               onClick={() => setShowAdditional((v) => !v)}
               aria-expanded={showAdditional}
-              className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between text-left hover:bg-[#F8FAFC] dark:hover:bg-[#16202C] transition-colors"
+              className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between text-left hover:bg-[var(--c2)]/60 transition-colors"
             >
               <div>
-                <span className="text-xs font-semibold text-[#111827] dark:text-[#F3F6FA]">
+                <span className="font-display text-sm font-semibold text-[var(--ink)]">
                   Additional details
                 </span>
-                <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
+                <p className="text-[11px] text-[var(--mute)]">
                   Addresses, tax IDs, payment instructions, notes, signature & custom fields
                 </p>
               </div>
               {showAdditional ? (
-                <ChevronDown className="w-4 h-4 text-[#64748B] dark:text-[#94A3B8]" />
+                <ChevronDown className="w-4 h-4 text-[var(--mute)]" />
               ) : (
-                <ChevronRight className="w-4 h-4 text-[#64748B] dark:text-[#94A3B8]" />
+                <ChevronRight className="w-4 h-4 text-[var(--mute)]" />
               )}
             </button>
 
             {showAdditional && (
-              <div className="p-4 sm:p-5 pt-3 border-t border-[#E5EAF0] dark:border-[#1F2A37] space-y-3.5">
+              <div className="p-4 sm:p-5 pt-3 border-t border-[var(--line)] space-y-3.5">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label htmlFor="inv-terms" className={labelCls}>
@@ -1764,21 +1899,21 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                 </div>
 
                 {/* Custom Fields */}
-                <div className="pt-2 border-t border-[#E5EAF0] dark:border-[#1F2A37] space-y-2">
+                <div className="pt-2 border-t border-[var(--line)] space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-medium text-[#64748B] dark:text-[#94A3B8]">
+                    <span className="text-xs font-medium text-[var(--mute)]">
                       Custom Fields
                     </span>
                     <button
                       type="button"
                       onClick={addCustomField}
-                      className="text-xs font-medium text-[#2B82C9] dark:text-[#60A5FA] hover:underline inline-flex items-center gap-1"
+                      className="text-xs font-medium text-[var(--pri)] hover:underline inline-flex items-center gap-1"
                     >
                       <Plus className="w-3 h-3" /> Add Field
                     </button>
                   </div>
                   {customFields.length === 0 ? (
-                    <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
+                    <p className="text-[11px] text-[var(--mute)]">
                       Optional key-value metadata (e.g., SAC Code, Project Code).
                     </p>
                   ) : (
@@ -1796,7 +1931,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                                 )
                               )
                             }
-                            className="w-1/3 px-2.5 py-1.5 text-xs rounded-lg bg-[#F8FAFC] dark:bg-[#0D141D] border border-[#E5EAF0] dark:border-[#1F2A37] focus:outline-none focus:border-[#2B82C9]"
+                            className="w-1/3 px-3 py-1.5 text-xs rounded-[10px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] placeholder-[var(--mute)] focus:outline-none focus:border-[var(--pri)] transition-colors"
                           />
                           <input
                             aria-label={`Custom field ${i + 1} value`}
@@ -1809,7 +1944,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                                 )
                               )
                             }
-                            className="flex-1 px-2.5 py-1.5 text-xs rounded-lg bg-[#F8FAFC] dark:bg-[#0D141D] border border-[#E5EAF0] dark:border-[#1F2A37] focus:outline-none focus:border-[#2B82C9]"
+                            className="flex-1 px-3 py-1.5 text-xs rounded-[10px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] placeholder-[var(--mute)] focus:outline-none focus:border-[var(--pri)] transition-colors"
                           />
                           <button
                             type="button"
@@ -1817,7 +1952,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                             onClick={() =>
                               setCustomFields((prev) => prev.filter((row) => row.id !== cf.id))
                             }
-                            className="p-1 text-[#64748B] hover:text-rose-500"
+                            className="p-1.5 rounded-[8px] text-[var(--mute)] hover:text-[var(--bad)] transition-colors"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -1833,7 +1968,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
 
         {/* Right Live A4 White-Paper Preview */}
         <div
-          className={`xl:col-span-6 h-full min-h-0 overflow-y-auto p-2.5 sm:p-6 bg-[#F1F5F9] dark:bg-[#0A0F16] ${
+          className={`xl:col-span-6 h-full min-h-0 overflow-y-auto p-2.5 sm:p-6 bg-[var(--bg)] ${
             mobileTab === 'preview' ? 'block' : 'hidden xl:block'
           }`}
         >

@@ -29,7 +29,7 @@ import {
   resolveInvoiceTheme,
 } from './invoiceColors';
 import { buildUpiUri, validateUpiId } from './upi';
-import { createSeedWorkspace } from './seedData';
+import { createEmptyCloudWorkspace, createSeedWorkspace } from './seedData';
 import type { Client, Invoice, Payment, Transaction } from '../types/models';
 
 test('decimal-safe line item and subtotal math avoids IEEE 754 float drift', () => {
@@ -626,4 +626,53 @@ test('demo workspace seed has realistic client/invoice counts and consistent tot
     );
     assert.equal(effective, inv.status, `${inv.invoiceNumber} status mismatch`);
   }
+});
+
+test('createEmptyCloudWorkspace isolates cloud/guest defaults from demo seed records', () => {
+  const empty = createEmptyCloudWorkspace('uid_real', 'Priya Nair', 'priya@example.com');
+  assert.equal(empty.clients.length, 0);
+  assert.equal(empty.invoices.length, 0);
+  assert.equal(empty.payments.length, 0);
+  assert.equal(empty.transactions.length, 0);
+  assert.equal(empty.notifications.length, 0);
+  assert.equal(empty.activityLogs.length, 0);
+  assert.equal(empty.businessProfile.businessName, 'Priya Nair Studio');
+  assert.equal(empty.businessProfile.email, 'priya@example.com');
+  assert.equal(empty.settings.bankDetails, '');
+  assert.equal(empty.settings.upiId, '');
+  assert.equal(empty.settings.upiEnabled, false);
+  assert.equal(JSON.stringify(empty).includes('BEYOND MOTION'), false);
+  assert.equal(JSON.stringify(empty).includes('HDFC'), false);
+});
+
+test('payment deletion reverts invoice status from Paid to Partially Paid, Sent, or Overdue cleanly', () => {
+  const today = '2026-12-03';
+  assert.equal(
+    computeInvoiceStatus(
+      { currentStatus: 'Sent', grandTotal: 1000, amountPaid: 400, dueDate: '2026-12-20' },
+      today
+    ),
+    'Partially Paid'
+  );
+  assert.equal(
+    computeInvoiceStatus(
+      { currentStatus: 'Sent', grandTotal: 1000, amountPaid: 0, dueDate: '2026-12-20' },
+      today
+    ),
+    'Sent'
+  );
+  assert.equal(
+    computeInvoiceStatus(
+      { currentStatus: 'Sent', grandTotal: 1000, amountPaid: 400, dueDate: '2026-11-20' },
+      today
+    ),
+    'Overdue'
+  );
+  assert.equal(
+    computeInvoiceStatus(
+      { currentStatus: 'Sent', grandTotal: 1000, amountPaid: 0, dueDate: '2026-11-20' },
+      today
+    ),
+    'Overdue'
+  );
 });
