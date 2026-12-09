@@ -131,7 +131,7 @@ export const AnimatedNumber: React.FC<{
   format?: (val: number) => string;
   durationMs?: number;
   className?: string;
-}> = ({ value, format, durationMs = 720, className = '' }) => {
+}> = ({ value, format, durationMs = 950, className = '' }) => {
   const safeTarget = Number.isFinite(value) ? value : 0;
   const prefersReduced =
     typeof window !== 'undefined' &&
@@ -142,6 +142,8 @@ export const AnimatedNumber: React.FC<{
   );
   const currentRef = useRef<number>(prefersReduced ? safeTarget : 0);
   const targetRef = useRef<number | null>(null);
+  const durationRef = useRef<number>(durationMs);
+  durationRef.current = durationMs;
 
   useEffect(() => {
     if (prefersReduced) {
@@ -151,14 +153,17 @@ export const AnimatedNumber: React.FC<{
       return;
     }
 
-    if (targetRef.current === safeTarget) {
+    if (
+      targetRef.current !== null &&
+      Math.abs(targetRef.current - safeTarget) < 0.0001
+    ) {
       return;
     }
 
     const from = targetRef.current === null ? 0 : currentRef.current;
     targetRef.current = safeTarget;
 
-    if (from === safeTarget) {
+    if (Math.abs(from - safeTarget) < 0.0001) {
       currentRef.current = safeTarget;
       setDisplayValue(safeTarget);
       return;
@@ -166,11 +171,12 @@ export const AnimatedNumber: React.FC<{
 
     let rafId = 0;
     const startTime = performance.now();
+    const activeDuration = Math.max(250, durationRef.current);
 
     const step = (now: number) => {
       const elapsed = now - startTime;
-      const progress = Math.min(1, elapsed / durationMs);
-      const eased = 1 - Math.pow(1 - progress, 3);
+      const progress = Math.min(1, elapsed / activeDuration);
+      const eased = 1 - Math.pow(1 - progress, 4);
       const next = from + (safeTarget - from) * eased;
       currentRef.current = next;
       setDisplayValue(next);
@@ -186,7 +192,7 @@ export const AnimatedNumber: React.FC<{
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
     };
-  }, [safeTarget, durationMs, prefersReduced]);
+  }, [safeTarget, prefersReduced]);
 
   const text = format
     ? format(displayValue)

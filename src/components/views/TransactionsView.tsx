@@ -3,6 +3,7 @@ import { ArrowLeftRight, Download, Plus, Search, Trash2 } from 'lucide-react';
 import { useAppData } from '../../context/AppDataContext';
 import { CURRENCY_LIST, formatMoney } from '../../lib/currencies';
 import { buildCsv, downloadCsv } from '../../lib/csv';
+import { extractReadableError } from '../../lib/firebase';
 import { InlineSpinner } from '../ui/MotionPrimitives';
 import { ConfirmDialog, EmptyState, ModalPortal, StatusBadge } from '../ui/SharedUi';
 import type { CurrencyCode, PaymentMethod, TransactionType } from '../../types/models';
@@ -38,6 +39,7 @@ export const TransactionsView: React.FC = () => {
   const [dateTo, setDateTo] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [description, setDescription] = useState('');
@@ -98,7 +100,7 @@ export const TransactionsView: React.FC = () => {
     } catch (err) {
       pushToast({
         title: 'Could not save transaction',
-        description: err instanceof Error ? err.message : 'Please try again.',
+        description: extractReadableError(err, 'Please try again.'),
         variant: 'error',
       });
     } finally {
@@ -557,10 +559,25 @@ export const TransactionsView: React.FC = () => {
         description="This permanently deletes the manual ledger entry."
         confirmLabel="Remove"
         destructive
-        onCancel={() => setDeleteId(null)}
+        busy={deleting}
+        onCancel={() => {
+          if (!deleting) setDeleteId(null);
+        }}
         onConfirm={async () => {
-          if (deleteId) await deleteTransaction(deleteId);
-          setDeleteId(null);
+          if (!deleteId || deleting) return;
+          setDeleting(true);
+          try {
+            await deleteTransaction(deleteId);
+            setDeleteId(null);
+          } catch (err) {
+            pushToast({
+              title: 'Could not remove transaction',
+              description: extractReadableError(err, 'Please try again.'),
+              variant: 'error',
+            });
+          } finally {
+            setDeleting(false);
+          }
         }}
       />
     </div>

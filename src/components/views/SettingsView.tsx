@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useAppData } from '../../context/AppDataContext';
 import { CURRENCY_LIST } from '../../lib/currencies';
+import { extractReadableError } from '../../lib/firebase';
 import {
   importWorkspacePayloadToFirestore,
   summarizeWorkspaceImportReport,
@@ -29,6 +30,7 @@ import {
   TEMPLATE_DEFAULT_THEMES,
   buildThemeFromPrimary,
   cleanColorThemeForStorage,
+  isDefaultThemeForTemplate,
   normalizeTemplateId,
   resolveInvoiceTheme,
 } from '../../lib/invoiceColors';
@@ -122,8 +124,13 @@ export const SettingsView: React.FC = () => {
           settings.defaultAccentColor
         )
   );
-  const [hasCustomDefaultTheme, setHasCustomDefaultTheme] = useState<boolean>(() =>
-    Boolean(settings.defaultColorTheme?.primary || settings.defaultAccentColor)
+  const [hasCustomDefaultTheme, setHasCustomDefaultTheme] = useState<boolean>(
+    () =>
+      !isDefaultThemeForTemplate(
+        settings.defaultTemplate,
+        settings.defaultColorTheme,
+        settings.defaultAccentColor
+      )
   );
 
   // UPI Payments form
@@ -185,7 +192,11 @@ export const SettingsView: React.FC = () => {
           )
     );
     setHasCustomDefaultTheme(
-      Boolean(settings.defaultColorTheme?.primary || settings.defaultAccentColor)
+      !isDefaultThemeForTemplate(
+        settings.defaultTemplate,
+        settings.defaultColorTheme,
+        settings.defaultAccentColor
+      )
     );
     setAppearanceChoice((prev) => (prev === 'system' ? prev : settings.theme));
     setUpiEnabled(Boolean(settings.upiEnabled));
@@ -202,6 +213,9 @@ export const SettingsView: React.FC = () => {
     setDisplayName(activeUserName);
   }, [activeUserName]);
   const [confirmDeleteAcc, setConfirmDeleteAcc] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [savingName, setSavingName] = useState(false);
+  const [savingTemplate, setSavingTemplate] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [uploadingQr, setUploadingQr] = useState(false);
   const [savingAll, setSavingAll] = useState(false);
@@ -234,7 +248,7 @@ export const SettingsView: React.FC = () => {
     } catch (err) {
       pushToast({
         title: 'Logo upload failed',
-        description: err instanceof Error ? err.message : undefined,
+        description: extractReadableError(err, 'Could not upload logo.'),
         variant: 'error',
       });
     } finally {
@@ -255,7 +269,7 @@ export const SettingsView: React.FC = () => {
     } catch (err) {
       pushToast({
         title: 'Static QR upload failed',
-        description: err instanceof Error ? err.message : undefined,
+        description: extractReadableError(err, 'Could not upload QR image.'),
         variant: 'error',
       });
     } finally {
@@ -282,7 +296,7 @@ export const SettingsView: React.FC = () => {
     } catch (err) {
       pushToast({
         title: 'Backup import failed',
-        description: err instanceof Error ? err.message : 'Invalid backup JSON file.',
+        description: extractReadableError(err, 'Invalid backup JSON file.'),
         variant: 'error',
       });
     } finally {
@@ -377,7 +391,7 @@ export const SettingsView: React.FC = () => {
     } catch (err) {
       pushToast({
         title: 'Could not save settings',
-        description: err instanceof Error ? err.message : 'Please try again.',
+        description: extractReadableError(err, 'Please try again.'),
         variant: 'error',
       });
     } finally {
@@ -385,15 +399,51 @@ export const SettingsView: React.FC = () => {
     }
   };
 
-  const handleThemeChoice = (choice: 'light' | 'dark' | 'system') => {
+  const handleSelectDefaultTemplate = async (nextTpl: InvoiceTemplateId) => {
+    const safeNext = normalizeTemplateId(nextTpl);
+    const nextTheme = hasCustomDefaultTheme
+      ? defaultColorTheme
+      : TEMPLATE_DEFAULT_THEMES[safeNext];
+    setDefaultTemplate(safeNext);
+    if (!hasCustomDefaultTheme) {
+      setDefaultColorTheme(nextTheme);
+    }
+    setSavingTemplate(true);
+    try {
+      const cleaned = cleanColorThemeForStorage(nextTheme);
+      await updateSettings({
+        defaultTemplate: safeNext,
+        defaultAccentColor: hasCustomDefaultTheme ? nextTheme.primary : '',
+        ...(cleaned ? { defaultColorTheme: cleaned } : {}),
+      });
+    } catch (err) {
+      pushToast({
+        title: 'Could not save default template',
+        description: extractReadableError(err, 'Please try again.'),
+        variant: 'error',
+      });
+    } finally {
+      setSavingTemplate(false);
+    }
+  };
+
+  const handleThemeChoice = async (choice: 'light' | 'dark' | 'system') => {
     setAppearanceChoice(choice);
-    if (choice === 'system') {
-      const prefersDark =
-        typeof window !== 'undefined' &&
-        window.matchMedia?.('(prefers-color-scheme: dark)').matches;
-      void updateSettings({ theme: prefersDark ? 'dark' : 'light' });
-    } else {
-      void updateSettings({ theme: choice });
+    const resolvedTheme =
+      choice === 'system'
+        ? typeof window !== 'undefined' &&
+          window.matchMedia?.('(prefers-color-scheme: dark)').matches
+          ? 'dark'
+          : 'light'
+        : choice;
+    try {
+      await updateSettings({ theme: resolvedTheme });
+    } catch (err) {
+      pushToast({
+        title: 'Theme preference failed',
+        description: extractReadableError(err, 'Could not save theme.'),
+        variant: 'error',
+      });
     }
   };
 
@@ -432,7 +482,7 @@ export const SettingsView: React.FC = () => {
           {(
             [
               ['overview', 'General & Defaults'],
-              ['extended', 'Templates, Themes & Bank'],
+              ['extended', 'Templates & Details'],
               ['account', 'Account & Data'],
             ] as const
           ).map(([id, label]) => (
@@ -655,7 +705,7 @@ export const SettingsView: React.FC = () => {
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
-                    onClick={() => handleThemeChoice('dark')}
+                    onClick={() => void handleThemeChoice('dark')}
                     className={`flex-1 min-w-[90px] px-4 py-2.5 rounded-full border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors ${
                       appearanceChoice === 'dark' && settings.theme === 'dark'
                         ? 'bg-[var(--ink)] text-[var(--bg)] border-[var(--ink)]'
@@ -666,7 +716,7 @@ export const SettingsView: React.FC = () => {
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleThemeChoice('light')}
+                    onClick={() => void handleThemeChoice('light')}
                     className={`flex-1 min-w-[90px] px-4 py-2.5 rounded-full border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors ${
                       appearanceChoice === 'light' && settings.theme === 'light'
                         ? 'bg-[var(--ink)] text-[var(--bg)] border-[var(--ink)]'
@@ -677,7 +727,7 @@ export const SettingsView: React.FC = () => {
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleThemeChoice('system')}
+                    onClick={() => void handleThemeChoice('system')}
                     className={`flex-1 min-w-[90px] px-4 py-2.5 rounded-full border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors ${
                       appearanceChoice === 'system'
                         ? 'bg-[var(--ink)] text-[var(--bg)] border-[var(--ink)]'
@@ -747,27 +797,6 @@ export const SettingsView: React.FC = () => {
                     className={`${inputCls} font-inter-num`}
                   />
                 </div>
-              </div>
-
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className={labelCls}>Default template</span>
-                  <span className="text-[11px] text-[var(--mute)]">
-                    {TEMPLATE_CATALOG.find((t) => t.id === defaultTemplate)?.name}
-                  </span>
-                </div>
-                <TemplateGalleryCards
-                  compact
-                  selectedTemplateId={defaultTemplate}
-                  activeColorTheme={hasCustomDefaultTheme ? defaultColorTheme : undefined}
-                  onSelect={(nextTpl) => {
-                    setDefaultTemplate(nextTpl);
-                    if (!hasCustomDefaultTheme) {
-                      setDefaultColorTheme(TEMPLATE_DEFAULT_THEMES[nextTpl]);
-                    }
-                  }}
-                  onPreviewTemplate={(tplId) => setPreviewTplId(tplId)}
-                />
               </div>
 
               <div className="pt-2 border-t border-[var(--line)] space-y-3">
@@ -980,42 +1009,27 @@ export const SettingsView: React.FC = () => {
             </h3>
 
             <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <span className={labelCls}>Default Template</span>
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <span className={labelCls}>Default Invoice Template</span>
+                  <p className="text-[11px] text-[var(--mute)]">
+                    Selected:{' '}
+                    <strong className="text-[var(--ink)]">
+                      {TEMPLATE_CATALOG.find((t) => t.id === defaultTemplate)?.name}
+                    </strong>
+                    {savingTemplate ? ' · Saving...' : ''}
+                  </p>
+                </div>
                 <span className="text-[11px] text-[var(--mute)]">
-                  Click any card to set default or preview full sheet
+                  Click any card to select or preview full sheet
                 </span>
               </div>
               <TemplateGalleryCards
                 selectedTemplateId={defaultTemplate}
                 activeColorTheme={hasCustomDefaultTheme ? defaultColorTheme : undefined}
-                onSelect={(nextTpl) => {
-                  setDefaultTemplate(nextTpl);
-                  if (!hasCustomDefaultTheme) {
-                    setDefaultColorTheme(TEMPLATE_DEFAULT_THEMES[nextTpl]);
-                  }
-                }}
+                onSelect={(nextTpl) => void handleSelectDefaultTemplate(nextTpl)}
                 onPreviewTemplate={(tplId) => setPreviewTplId(tplId)}
               />
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 pt-2 border-t border-[var(--line)]">
-              <div>
-                <label className={labelCls}>Website</label>
-                <input
-                  value={bizWebsite}
-                  onChange={(e) => setBizWebsite(e.target.value)}
-                  className={inputCls}
-                />
-              </div>
-              <div>
-                <label className={labelCls}>Country</label>
-                <input
-                  value={bizCountry}
-                  onChange={(e) => setBizCountry(e.target.value)}
-                  className={inputCls}
-                />
-              </div>
             </div>
 
           {/* Default Invoice Color Theme */}
@@ -1031,8 +1045,20 @@ export const SettingsView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => {
-                    setDefaultColorTheme(TEMPLATE_DEFAULT_THEMES[defaultTemplate]);
+                    const tplTheme = TEMPLATE_DEFAULT_THEMES[defaultTemplate];
+                    setDefaultColorTheme(tplTheme);
                     setHasCustomDefaultTheme(false);
+                    const cleaned = cleanColorThemeForStorage(tplTheme);
+                    void updateSettings({
+                      defaultAccentColor: '',
+                      ...(cleaned ? { defaultColorTheme: cleaned } : {}),
+                    }).catch((err) => {
+                      pushToast({
+                        title: 'Could not reset color theme',
+                        description: extractReadableError(err, 'Please try again.'),
+                        variant: 'error',
+                      });
+                    });
                   }}
                   className="text-[11px] text-[var(--pri)] hover:underline inline-flex items-center gap-1"
                 >
@@ -1128,13 +1154,21 @@ export const SettingsView: React.FC = () => {
                         <button
                           type="button"
                           aria-label={`Delete saved theme ${saved.theme.name}`}
-                          onClick={() =>
-                            void updateSettings({
-                              customThemes: (settings.customThemes ?? []).filter(
-                                (item) => item.id !== saved.id
-                              ),
-                            })
-                          }
+                          onClick={async () => {
+                            try {
+                              await updateSettings({
+                                customThemes: (settings.customThemes ?? []).filter(
+                                  (item) => item.id !== saved.id
+                                ),
+                              });
+                            } catch (err) {
+                              pushToast({
+                                title: 'Could not delete saved theme',
+                                description: extractReadableError(err, 'Please try again.'),
+                                variant: 'error',
+                              });
+                            }
+                          }}
                           className="text-[var(--mute)] hover:text-[var(--bad)]"
                         >
                           <Trash2 className="w-3 h-3" />
@@ -1227,10 +1261,24 @@ export const SettingsView: React.FC = () => {
                     />
                     <button
                       type="button"
-                      onClick={() => void updateUserDisplayName(displayName)}
-                      className="px-4 py-2 text-xs font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] shrink-0"
+                      disabled={savingName}
+                      onClick={async () => {
+                        setSavingName(true);
+                        try {
+                          await updateUserDisplayName(displayName);
+                        } catch (err) {
+                          pushToast({
+                            title: 'Could not update display name',
+                            description: extractReadableError(err, 'Please try again.'),
+                            variant: 'error',
+                          });
+                        } finally {
+                          setSavingName(false);
+                        }
+                      }}
+                      className="px-4 py-2 text-xs font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] shrink-0 disabled:opacity-60"
                     >
-                      Save
+                      {savingName ? 'Saving...' : 'Save'}
                     </button>
                   </div>
                 </div>
@@ -1254,8 +1302,10 @@ export const SettingsView: React.FC = () => {
                           } catch (err) {
                             pushToast({
                               title: 'Could not send verification email',
-                              description:
-                                err instanceof Error ? err.message : 'Please try again shortly.',
+                              description: extractReadableError(
+                                err,
+                                'Please try again shortly.'
+                              ),
                               variant: 'error',
                             });
                           }
@@ -1363,10 +1413,21 @@ export const SettingsView: React.FC = () => {
         description="This permanently deletes your profile and signs you out."
         confirmLabel="Delete Account"
         destructive
-        onCancel={() => setConfirmDeleteAcc(false)}
+        busy={deletingAccount}
+        onCancel={() => {
+          if (!deletingAccount) setConfirmDeleteAcc(false);
+        }}
         onConfirm={async () => {
-          await deleteAccount();
-          setConfirmDeleteAcc(false);
+          if (deletingAccount) return;
+          setDeletingAccount(true);
+          try {
+            await deleteAccount();
+            setConfirmDeleteAcc(false);
+          } catch {
+            // Error toast handled by deleteAccount
+          } finally {
+            setDeletingAccount(false);
+          }
         }}
       />
 
@@ -1486,10 +1547,7 @@ export const SettingsView: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => {
-                      setDefaultTemplate(previewTplId);
-                      if (!hasCustomDefaultTheme) {
-                        setDefaultColorTheme(TEMPLATE_DEFAULT_THEMES[previewTplId]);
-                      }
+                      void handleSelectDefaultTemplate(previewTplId);
                       setPreviewTplId(null);
                     }}
                     className="px-4 py-1.5 text-xs font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] transition-colors"

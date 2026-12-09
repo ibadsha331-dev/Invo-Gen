@@ -9,6 +9,7 @@ import {
   parseInvoicesCsv,
 } from '../../lib/csv';
 import { formatMoney } from '../../lib/currencies';
+import { extractReadableError } from '../../lib/firebase';
 import { InlineSpinner } from '../ui/MotionPrimitives';
 import { ModalPortal } from '../ui/SharedUi';
 import type { DocumentType } from '../../types/models';
@@ -151,7 +152,7 @@ export const CsvImportModal: React.FC<{
       }
       resetAndClose();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to complete CSV import.');
+      setErrorMsg(extractReadableError(err, 'Unable to complete CSV import.'));
       setImporting(false);
     }
   };

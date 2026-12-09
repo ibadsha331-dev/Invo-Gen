@@ -27,7 +27,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     signInWithEmail,
     signUpWithEmail,
     sendPasswordReset,
-    enterSandboxMode,
   } = useAppData();
 
   const [view, setView] = useState<InternalAuthView>(initialMode);
@@ -136,18 +135,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Google sign-in failed.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleSandbox = async () => {
-    setError('');
-    setBusy(true);
-    try {
-      await enterSandboxMode();
-      onSuccess?.();
-      onClose();
     } finally {
       setBusy(false);
     }
@@ -443,15 +430,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     </svg>
                   </span>
                   Continue with Google
-                </button>
-
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={handleSandbox}
-                  className="w-full min-h-[40px] py-2 px-5 rounded-full border border-[var(--line)] bg-[var(--c2)] hover:border-[var(--pri)] text-xs font-medium text-[var(--mute)] hover:text-[var(--ink)] transition-colors flex items-center justify-center gap-2 disabled:opacity-60"
-                >
-                  Explore Demo Account (Beyond Motion)
                 </button>
               </div>
             </>

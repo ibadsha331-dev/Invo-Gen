@@ -24,6 +24,7 @@ import {
   getPaymentReceiptNumber,
   isQuoteDocument,
 } from '../../lib/finance';
+import { extractReadableError } from '../../lib/firebase';
 import { CsvImportModal } from '../modals/CsvImportModal';
 import { ClientAvatar } from '../ui/DataViz';
 import { InlineSpinner } from '../ui/MotionPrimitives';
@@ -52,6 +53,7 @@ export const ClientsView: React.FC<{
     saveClient,
     archiveClient,
     deleteClient,
+    pushToast,
   } = useAppData();
 
   const [selectedClientId, setSelectedClientId] = useState<string | null>(initialClientId || null);
@@ -70,6 +72,8 @@ export const ClientsView: React.FC<{
   const [importOpen, setImportOpen] = useState(false);
   const [editingClient, setEditingClient] = useState<Client | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingClient, setDeletingClient] = useState(false);
+  const [archivingId, setArchivingId] = useState<string | null>(null);
 
   // Form state
   const [name, setName] = useState('');
@@ -141,9 +145,24 @@ export const ClientsView: React.FC<{
         setSelectedClientId(saved.id);
       }
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Unable to save client.');
+      setFormError(extractReadableError(err, 'Unable to save client.'));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleToggleArchive = async (client: Client) => {
+    setArchivingId(client.id);
+    try {
+      await archiveClient(client.id, !client.archived);
+    } catch (err) {
+      pushToast({
+        title: client.archived ? 'Unable to restore client' : 'Unable to archive client',
+        description: extractReadableError(err, 'Please try again.'),
+        variant: 'error',
+      });
+    } finally {
+      setArchivingId(null);
     }
   };
 
@@ -194,7 +213,8 @@ export const ClientsView: React.FC<{
     'w-full px-3.5 py-2.5 text-sm rounded-[12px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] focus:outline-none focus:border-[var(--pri)]';
   const labelCls = 'block text-xs font-medium text-[var(--mute)] mb-1.5';
 
-  if (profileClient) {
+  const renderProfileView = () => {
+    if (!profileClient) return null;
     const summary = computeClientFinancialSummary(
       profileClient.id,
       invoices,
@@ -205,7 +225,7 @@ export const ClientsView: React.FC<{
     const displayName = profileClient.company || profileClient.name;
 
     return (
-      <div className="space-y-4">
+      <>
         <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
           <button
             type="button"
@@ -396,12 +416,16 @@ export const ClientsView: React.FC<{
             )}
           </div>
         </div>
-      </div>
+      </>
     );
-  }
+  };
 
   return (
     <div className="space-y-4">
+      {profileClient ? (
+        renderProfileView()
+      ) : (
+        <>
       {/* Page Header (.ph) */}
       <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
         <div>
@@ -532,10 +556,11 @@ export const ClientsView: React.FC<{
                     </button>
                     <button
                       type="button"
+                      disabled={archivingId === client.id}
                       aria-label={client.archived ? `Restore ${displayName}` : `Archive ${displayName}`}
                       title={client.archived ? 'Restore client' : 'Archive client'}
-                      onClick={() => void archiveClient(client.id, !client.archived)}
-                      className="min-w-[36px] min-h-[36px] sm:min-w-[32px] sm:min-h-[32px] grid place-items-center rounded-full text-[var(--mute)] hover:text-[var(--warn)] hover:bg-[var(--c2)] transition-colors"
+                      onClick={() => void handleToggleArchive(client)}
+                      className="min-w-[36px] min-h-[36px] sm:min-w-[32px] sm:min-h-[32px] grid place-items-center rounded-full text-[var(--mute)] hover:text-[var(--warn)] hover:bg-[var(--c2)] disabled:opacity-45 transition-colors"
                     >
                       {client.archived ? (
                         <RotateCcw className="w-3.5 h-3.5" />
@@ -592,6 +617,8 @@ export const ClientsView: React.FC<{
             );
           })}
         </div>
+      )}
+        </>
       )}
 
       {/* Client Add/Edit Modal */}
@@ -738,16 +765,28 @@ export const ClientsView: React.FC<{
         description="Clients with linked invoices or payments cannot be deleted to preserve financial integrity. Clients with no records will be permanently removed."
         confirmLabel="Delete Client"
         destructive
-        onCancel={() => setConfirmDeleteId(null)}
+        busy={deletingClient}
+        onCancel={() => {
+          if (!deletingClient) setConfirmDeleteId(null);
+        }}
         onConfirm={async () => {
-          if (confirmDeleteId) {
-            try {
-              await deleteClient(confirmDeleteId);
-            } catch {
-              // Toast already shown by deleteClient
+          if (!confirmDeleteId || deletingClient) return;
+          setDeletingClient(true);
+          try {
+            await deleteClient(confirmDeleteId);
+            if (selectedClientId === confirmDeleteId) {
+              setSelectedClientId(null);
             }
+            setConfirmDeleteId(null);
+          } catch (err) {
+            pushToast({
+              title: 'Unable to delete client',
+              description: extractReadableError(err, 'Client could not be removed.'),
+              variant: 'error',
+            });
+          } finally {
+            setDeletingClient(false);
           }
-          setConfirmDeleteId(null);
         }}
       />
 

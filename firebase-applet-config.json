@@ -6,5 +6,7 @@
   "firestoreDatabaseId": "ai-studio-4cab961d-7040-474a-9f3e-8345f3b859a2",
   "storageBucket": "invogen-app.firebasestorage.app",
   "messagingSenderId": "675895062467",
-  "measurementId": "G-SV0E0P6HXD"
+  "measurementId": "G-SV0E0P6HXD",
+  "oAuthClientId": "675895062467-vp98o7eokigu3sut86k393ddl4ppm480.apps.googleusercontent.com",
+  "recaptchaSiteKey": ""
 }

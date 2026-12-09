@@ -1,10 +1,13 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { CheckCircle2, Download, Printer, X } from 'lucide-react';
+import { useAppData } from '../../context/AppDataContext';
 import { formatMoney } from '../../lib/currencies';
 import { getPaymentReceiptNumber } from '../../lib/finance';
+import { extractReadableError } from '../../lib/firebase';
 import { getContrastTextHex, mixWithWhite, relativeLuminance, resolveInvoiceTheme } from '../../lib/invoiceColors';
 import { generatePaymentReceiptPdf } from '../../lib/pdfGenerator';
 import { useResolvedAssetUrl } from '../../lib/storage';
+import { InlineSpinner } from '../ui/MotionPrimitives';
 import { ModalPortal, StatusBadge } from '../ui/SharedUi';
 import type { BusinessProfile, Client, Invoice, InvoiceColorTheme, Payment } from '../../types/models';
 
@@ -26,6 +29,8 @@ export const PaymentReceiptModal: React.FC<Props> = ({
   onClose,
 }) => {
   const resolvedLogoUrl = useResolvedAssetUrl(businessProfile.logoDataUrl);
+  const { pushToast } = useAppData();
+  const [pdfBusy, setPdfBusy] = useState(false);
 
   if (!payment) return null;
 
@@ -57,14 +62,25 @@ export const PaymentReceiptModal: React.FC<Props> = ({
   const clientAddress = invoice?.clientSnapshot.billingAddress || client?.billingAddress;
   const clientTax = invoice?.clientSnapshot.taxNumber || client?.taxNumber;
 
-  const handleDownload = () => {
-    void generatePaymentReceiptPdf({
-      payment,
-      businessProfile,
-      invoice,
-      client,
-      colorTheme,
-    });
+  const handleDownload = async () => {
+    setPdfBusy(true);
+    try {
+      await generatePaymentReceiptPdf({
+        payment,
+        businessProfile,
+        invoice,
+        client,
+        colorTheme,
+      });
+    } catch (err) {
+      pushToast({
+        title: 'Unable to export receipt PDF',
+        description: extractReadableError(err, 'PDF generation failed.'),
+        variant: 'error',
+      });
+    } finally {
+      setPdfBusy(false);
+    }
   };
 
   return (
@@ -93,11 +109,12 @@ export const PaymentReceiptModal: React.FC<Props> = ({
           <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 w-full sm:w-auto justify-end">
             <button
               type="button"
-              onClick={handleDownload}
-              className="flex-1 sm:flex-initial min-h-[38px] sm:min-h-0 justify-center px-4 py-2 text-xs font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center gap-1.5 transition-colors"
+              disabled={pdfBusy}
+              onClick={() => void handleDownload()}
+              className="flex-1 sm:flex-initial min-h-[38px] sm:min-h-0 justify-center px-4 py-2 text-xs font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center gap-1.5 disabled:opacity-60 transition-colors"
             >
-              <Download className="w-3.5 h-3.5" />
-              Download PDF
+              {pdfBusy ? <InlineSpinner className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5" />}
+              {pdfBusy ? 'Exporting...' : 'Download PDF'}
             </button>
             <button
               type="button"

@@ -338,3 +338,33 @@ export function cleanColorThemeForStorage(theme?: InvoiceColorTheme | null): Inv
   }
   return out;
 }
+
+export function areColorThemesEqual(
+  a?: Partial<InvoiceColorTheme> | null,
+  b?: Partial<InvoiceColorTheme> | null
+): boolean {
+  if (!a || !b) return false;
+  return (
+    normalizeHexColor(a.primary, '') === normalizeHexColor(b.primary, '') &&
+    normalizeHexColor(a.tableHeader, '') === normalizeHexColor(b.tableHeader, '') &&
+    normalizeHexColor(a.totalHighlight, '') === normalizeHexColor(b.totalHighlight, '') &&
+    normalizeHexColor(a.lightBg, '') === normalizeHexColor(b.lightBg, '')
+  );
+}
+
+export function isDefaultThemeForTemplate(
+  templateId: InvoiceTemplateId | string | undefined,
+  colorTheme?: Partial<InvoiceColorTheme> | null,
+  legacyAccentColor?: string
+): boolean {
+  const safeId = normalizeTemplateId(templateId);
+  const templateDefault = TEMPLATE_DEFAULT_THEMES[safeId];
+  if (colorTheme?.primary) {
+    return areColorThemesEqual(colorTheme, templateDefault);
+  }
+  if (legacyAccentColor) {
+    const clean = normalizeHexColor(legacyAccentColor, '');
+    return !clean || clean === templateDefault.primary;
+  }
+  return true;
+}

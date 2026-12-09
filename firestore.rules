@@ -190,16 +190,7 @@ service cloud.firestore {
         ])
         && (!('presetId' in t) || (t.presetId is string && t.presetId.size() <= 48))
         && t.name is string && t.name.size() >= 1 && t.name.size() <= 60
-        && t.primary is string && t.primary.size() <= 16
-        && t.darkPrimary is string && t.darkPrimary.size() <= 16
-        && t.secondary is string && t.secondary.size() <= 16
-        && t.lightBg is string && t.lightBg.size() <= 16
-        && t.surface is string && t.surface.size() <= 16
-        && t.tableHeader is string && t.tableHeader.size() <= 16
-        && t.totalHighlight is string && t.totalHighlight.size() <= 16
-        && t.border is string && t.border.size() <= 16
-        && t.textPrimary is string && t.textPrimary.size() <= 16
-        && t.textInverse is string && t.textInverse.size() <= 16;
+        && t.primary is string && t.primary.size() <= 16;
     }
 
     function isValidSavedThemes(listVal) {
@@ -535,25 +526,15 @@ service cloud.firestore {
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && (
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'amountPaid', 'outstandingBalance', 'status', 'updatedAt'
-          ])
-          ||
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'status', 'templateId', 'accentColor', 'colorTheme', 'updatedAt'
-          ])
-          ||
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'clientId', 'projectId', 'documentType', 'invoiceNumber', 'templateId', 'accentColor', 'colorTheme', 'status',
-            'issueDate', 'dueDate', 'currency', 'paymentTerms', 'referenceNumber',
-            'taxEnabled', 'taxLabel', 'taxMode', 'discountType', 'discountValue',
-            'invoiceTaxRate', 'additionalCharges', 'subtotal', 'totalDiscounts',
-            'totalTaxes', 'grandTotal', 'amountPaid', 'outstandingBalance',
-            'paymentInstructions', 'notes', 'terms', 'signatureName',
-            'customFields', 'upiSnapshot', 'businessSnapshot', 'clientSnapshot', 'updatedAt'
-          ])
-        );
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'clientId', 'projectId', 'documentType', 'invoiceNumber', 'templateId', 'accentColor', 'colorTheme', 'status',
+          'issueDate', 'dueDate', 'currency', 'paymentTerms', 'referenceNumber',
+          'taxEnabled', 'taxLabel', 'taxMode', 'discountType', 'discountValue',
+          'invoiceTaxRate', 'additionalCharges', 'subtotal', 'totalDiscounts',
+          'totalTaxes', 'grandTotal', 'amountPaid', 'outstandingBalance',
+          'paymentInstructions', 'notes', 'terms', 'signatureName',
+          'customFields', 'upiSnapshot', 'businessSnapshot', 'clientSnapshot', 'updatedAt'
+        ]);
       allow delete: if isVerified() && isValidId(invoiceId)
         && existing().ownerId == request.auth.uid
         && (

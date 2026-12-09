@@ -15,12 +15,13 @@ import {
   computeNextInvoiceNumber,
   computeNextQuoteNumber,
   computeNextReceiptNumber,
+  getEffectiveInvoiceStatus,
   isInvoiceTaxEnabled,
   isQuoteDocument,
   normalizeItemsWithTotals,
   roundCurrency,
 } from '../lib/finance';
-import { auth, googleProvider, testConnection } from '../lib/firebase';
+import { auth, extractReadableError, googleProvider, testConnection } from '../lib/firebase';
 import {
   appendActivityLogFirestore,
   archiveClientFirestore,
@@ -194,22 +195,6 @@ function normalizeSettingsRecord(
   };
 }
 
-function extractReadableError(err: unknown, fallback: string): string {
-  if (!(err instanceof Error)) return fallback;
-  try {
-    const parsed = JSON.parse(err.message) as { error?: string; operationType?: string; path?: string };
-    if (parsed?.error) {
-      if (parsed.error.toLowerCase().includes('permission') || parsed.error.toLowerCase().includes('insufficient')) {
-        return `Firestore permission denied (${parsed.operationType || 'read'} ${parsed.path || ''}). Make sure firestore.rules are published on your invogen-app Firestore database.`;
-      }
-      return parsed.error;
-    }
-  } catch {
-    // plain Error message
-  }
-  return err.message || fallback;
-}
-
 function mapFirebaseAuthError(err: unknown, fallback: string): string {
   const code = (err as { code?: string })?.code || '';
   switch (code) {
@@ -251,6 +236,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [loadingData, setLoadingData] = useState(false);
   const [refreshingDashboard, setRefreshingDashboard] = useState(false);
   const [cloudUser, setCloudUser] = useState<User | null>(null);
+  const [cloudDisplayNameOverride, setCloudDisplayNameOverride] = useState<string | null>(null);
   const [isNewUserSession, setIsNewUserSession] = useState(false);
   const [showLandingForSignedIn, setShowLandingForSignedIn] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
@@ -409,6 +395,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setAuthReady(true);
       } else {
         setCloudUser(null);
+        setCloudDisplayNameOverride(null);
         if ((autoStart || hasActiveSandbox) && !sandboxInitialized.current) {
           sandboxInitialized.current = true;
           await enterSandboxMode();
@@ -505,10 +492,11 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [authMode, cloudUser, pushToast]
   );
 
-  // Hydrate cloud workspace & subscribe to Firestore Realtime updates
+  // Hydrate cloud workspace & subscribe to Firestore Realtime updates strictly after bootstrap + initial fetch
   useEffect(() => {
     if (authMode !== 'cloud' || !cloudUser) return;
     let active = true;
+    let unsubscribeRealtime: (() => void) | null = null;
     setLoadingData(true);
 
     const emptyBase = createEmptyCloudWorkspace(
@@ -539,6 +527,37 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           notifications: loaded.notifications ?? [],
           activityLogs: loaded.activityLogs ?? [],
         });
+
+        unsubscribeRealtime = subscribeWorkspaceRealtime(cloudUser.uid, {
+          onPatch: (patch) => {
+            if (!active) return;
+            setDataset((prev) => ({
+              ...prev,
+              ...(patch.businessProfile ? { businessProfile: patch.businessProfile } : {}),
+              ...(patch.settings
+                ? { settings: normalizeSettingsRecord(cloudUser.uid, patch.settings) }
+                : {}),
+              ...(patch.clients ? { clients: patch.clients } : {}),
+              ...(patch.invoices ? { invoices: patch.invoices } : {}),
+              ...(patch.payments ? { payments: patch.payments } : {}),
+              ...(patch.transactions ? { transactions: patch.transactions } : {}),
+              ...(patch.notifications ? { notifications: patch.notifications } : {}),
+              ...(patch.activityLogs ? { activityLogs: patch.activityLogs } : {}),
+            }));
+          },
+          getExistingInvoices: () => latestInvoicesRef.current,
+          onError: (err) => {
+            if (!active) return;
+            if (!syncWarnedRef.current) {
+              syncWarnedRef.current = true;
+              pushToast({
+                title: 'Cloud sync interrupted',
+                description: extractReadableError(err, 'Firestore listener error.'),
+                variant: 'warning',
+              });
+            }
+          },
+        });
       } catch (err) {
         const msg = extractReadableError(err, 'Failed loading cloud workspace.');
         if (!syncWarnedRef.current) {
@@ -556,39 +575,10 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     void bootCloudWorkspace();
 
-    const unsubscribe = subscribeWorkspaceRealtime(cloudUser.uid, {
-      onPatch: (patch) => {
-        if (!active) return;
-        setDataset((prev) => ({
-          ...prev,
-          ...(patch.businessProfile ? { businessProfile: patch.businessProfile } : {}),
-          ...(patch.settings
-            ? { settings: normalizeSettingsRecord(cloudUser.uid, patch.settings) }
-            : {}),
-          ...(patch.clients ? { clients: patch.clients } : {}),
-          ...(patch.invoices ? { invoices: patch.invoices } : {}),
-          ...(patch.payments ? { payments: patch.payments } : {}),
-          ...(patch.transactions ? { transactions: patch.transactions } : {}),
-          ...(patch.notifications ? { notifications: patch.notifications } : {}),
-          ...(patch.activityLogs ? { activityLogs: patch.activityLogs } : {}),
-        }));
-      },
-      getExistingInvoices: () => latestInvoicesRef.current,
-      onError: (err) => {
-        if (!syncWarnedRef.current) {
-          syncWarnedRef.current = true;
-          pushToast({
-            title: 'Cloud sync interrupted',
-            description: extractReadableError(err, 'Firestore listener error.'),
-            variant: 'warning',
-          });
-        }
-      },
-    });
-
     return () => {
       active = false;
-      unsubscribe();
+      unsubscribeRealtime?.();
+      unsubscribeRealtime = null;
     };
   }, [authMode, cloudUser, pushToast]);
 
@@ -652,6 +642,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     try {
       const cred = await signInWithPopup(auth, googleProvider);
       if (cred.user) {
+        setCloudDisplayNameOverride(null);
         activateCloudSession(cred.user);
         pushToast({
           title: 'Signed in',
@@ -673,6 +664,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       try {
         const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
         if (cred.user) {
+          setCloudDisplayNameOverride(null);
           activateCloudSession(cred.user, { isNew: false });
           pushToast({
             title: 'Signed in',
@@ -704,6 +696,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         pendingDisplayNameRef.current = cleanName;
         const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
         if (cred.user) {
+          setCloudDisplayNameOverride(cleanName);
           await updateProfile(cred.user, { displayName: cleanName }).catch(() => {});
           await ensureFirestoreUserBootstrap(cred.user, cleanName);
           activateCloudSession(cred.user, { isNew: true });
@@ -715,6 +708,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }
       } catch (err: unknown) {
         pendingDisplayNameRef.current = undefined;
+        setCloudDisplayNameOverride(null);
         throw new Error(mapFirebaseAuthError(err, 'Account registration failed.'));
       }
     },
@@ -738,6 +732,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       await signOut(auth);
       setCloudUser(null);
     }
+    setCloudDisplayNameOverride(null);
     sandboxInitialized.current = false;
     setIsNewUserSession(false);
     setShowLandingForSignedIn(false);
@@ -867,9 +862,12 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const updateUserDisplayName = useCallback(
     async (displayName: string) => {
       const clean = displayName.trim();
-      if (!clean) return;
+      if (!clean) {
+        throw new Error('Display name cannot be empty.');
+      }
       if (authMode === 'cloud' && cloudUser) {
         await updateUserDisplayNameFirestore(cloudUser.uid, clean);
+        setCloudDisplayNameOverride(clean);
         if (auth.currentUser) {
           await updateProfile(auth.currentUser, { displayName: clean }).catch(() => {});
           setCloudUser(auth.currentUser);
@@ -1250,10 +1248,12 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const updateInvoiceStatus = useCallback(
     async (invoiceId: string, status: InvoiceStatus) => {
       const target = dataset.invoices.find((i) => i.id === invoiceId);
-      if (!target) return;
+      if (!target) {
+        throw new Error('Document could not be found.');
+      }
       if (target.status === 'Cancelled') {
         pushToast({ title: 'Cancelled invoices cannot be reopened', variant: 'error' });
-        return;
+        throw new Error('Cancelled invoices cannot be reopened.');
       }
 
       if (authMode === 'cloud' && cloudUser) {
@@ -1286,9 +1286,12 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       patch: { templateId?: InvoiceTemplateId; accentColor?: string; colorTheme?: InvoiceColorTheme }
     ) => {
       const target = dataset.invoices.find((i) => i.id === invoiceId);
-      if (target?.status === 'Cancelled') {
+      if (!target) {
+        throw new Error('Document could not be found.');
+      }
+      if (target.status === 'Cancelled') {
         pushToast({ title: 'Cancelled invoices cannot be modified', variant: 'error' });
-        return;
+        throw new Error('Cancelled invoices cannot be modified.');
       }
       const cleanedTheme = patch.colorTheme ? cleanColorThemeForStorage(patch.colorTheme) : undefined;
       if (authMode === 'cloud' && cloudUser) {
@@ -1423,20 +1426,31 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const deleteDraftInvoice = useCallback(
     async (invoiceId: string) => {
       const target = dataset.invoices.find((i) => i.id === invoiceId);
-      if (!target) return;
+      if (!target) {
+        throw new Error('Document could not be found.');
+      }
+      const effectiveStatus = getEffectiveInvoiceStatus(target);
       const canDelete =
         target.status === 'Draft' ||
-        (isQuoteDocument(target) && (target.status === 'Declined' || target.status === 'Expired'));
+        (isQuoteDocument(target) &&
+          (effectiveStatus === 'Declined' || effectiveStatus === 'Expired'));
       if (!canDelete) {
         pushToast({
           title: 'Only Draft documents can be deleted',
           description: 'Cancel issued documents instead.',
           variant: 'error',
         });
-        return;
+        throw new Error('Only Draft invoices or Declined/Expired quotes can be deleted.');
       }
 
       if (authMode === 'cloud' && cloudUser) {
+        if (
+          isQuoteDocument(target) &&
+          effectiveStatus === 'Expired' &&
+          target.status !== 'Expired'
+        ) {
+          await updateInvoiceStatusFirestore(invoiceId, 'Expired');
+        }
         await deleteDraftInvoiceAtomicFirestore(invoiceId);
         setDataset((prev) => ({
           ...prev,
@@ -1885,20 +1899,24 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       patch: Partial<Pick<Payment, 'amount' | 'paymentDate' | 'method' | 'referenceNumber' | 'notes'>>
     ) => {
       const existingPay = dataset.payments.find((p) => p.id === paymentId);
-      if (!existingPay) return;
+      if (!existingPay) {
+        throw new Error('Payment record could not be found.');
+      }
       const invoice = existingPay.invoiceId
         ? dataset.invoices.find((i) => i.id === existingPay.invoiceId)
         : undefined;
-      if (existingPay.invoiceId && !invoice) return;
+      if (existingPay.invoiceId && !invoice) {
+        throw new Error('The linked invoice could not be found.');
+      }
       if (invoice?.status === 'Cancelled') {
         pushToast({ title: 'Cancelled invoice payments cannot be edited', variant: 'error' });
-        return;
+        throw new Error('Payments linked to a cancelled invoice cannot be edited.');
       }
 
       const updatedAmount = patch.amount !== undefined ? Number(patch.amount) : existingPay.amount;
       if (!Number.isFinite(updatedAmount) || updatedAmount <= 0) {
         pushToast({ title: 'Amount must be greater than zero', variant: 'error' });
-        return;
+        throw new Error('Amount must be greater than zero.');
       }
 
       let newPaid = 0;
@@ -1914,7 +1932,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         newPaid = roundCurrency(otherPaid + updatedAmount, invoice.currency);
         if (newPaid > invoice.grandTotal + 0.009) {
           pushToast({ title: 'Total payments cannot exceed invoice total', variant: 'error' });
-          return;
+          throw new Error('Total payments cannot exceed invoice total.');
         }
         newOutstanding = roundCurrency(Math.max(0, invoice.grandTotal - newPaid), invoice.currency);
         newStatus = computeInvoiceStatus({
@@ -2020,7 +2038,9 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const deletePayment = useCallback(
     async (paymentId: string) => {
       const existingPay = dataset.payments.find((p) => p.id === paymentId);
-      if (!existingPay) return;
+      if (!existingPay) {
+        throw new Error('Payment record could not be found.');
+      }
       const invoice = existingPay.invoiceId
         ? dataset.invoices.find((i) => i.id === existingPay.invoiceId)
         : undefined;
@@ -2191,13 +2211,16 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const deleteTransaction = useCallback(
     async (txId: string) => {
       const target = dataset.transactions.find((t) => t.id === txId);
-      if (target?.paymentId) {
+      if (!target) {
+        throw new Error('Transaction record could not be found.');
+      }
+      if (target.paymentId) {
         pushToast({
           title: 'Linked payment transaction',
           description: 'Edit the payment record instead to keep invoice balances synchronized.',
           variant: 'warning',
         });
-        return;
+        throw new Error('Edit the linked payment record instead to keep balances synchronized.');
       }
       if (authMode === 'cloud' && cloudUser) {
         await deleteTransactionFirestore(txId);
@@ -2253,7 +2276,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const activeUserName =
     authMode === 'cloud'
-      ? cloudUser?.displayName || cloudUser?.email?.split('@')[0] || 'Account'
+      ? cloudDisplayNameOverride || cloudUser?.displayName || cloudUser?.email?.split('@')[0] || 'Account'
       : dataset.businessProfile.businessName || 'My Studio';
   const activeUserEmail =
     authMode === 'cloud'

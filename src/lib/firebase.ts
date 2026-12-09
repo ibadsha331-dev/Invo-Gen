@@ -85,6 +85,49 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
+export function extractReadableError(
+  err: unknown,
+  fallback = 'An unexpected error occurred. Please try again.'
+): string {
+  if (!(err instanceof Error)) {
+    return typeof err === 'string' && err.trim() ? err : fallback;
+  }
+  const raw = err.message || '';
+  try {
+    const parsed = JSON.parse(raw) as {
+      error?: string;
+      operationType?: string;
+      path?: string;
+    };
+    if (parsed?.error) {
+      const lower = parsed.error.toLowerCase();
+      if (lower.includes('permission') || lower.includes('insufficient')) {
+        return `Permission denied (${parsed.operationType || 'read'} ${parsed.path || 'record'}). Please verify your account permissions or refresh.`;
+      }
+      if (lower.includes('unavailable') || lower.includes('offline')) {
+        return 'Network connection interrupted while reaching Cloud Firestore. Please try again.';
+      }
+      if (lower.includes('resource-exhausted') || lower.includes('quota')) {
+        return 'Database request limit temporarily reached. Please wait a moment and retry.';
+      }
+      if (lower.includes('unauthenticated')) {
+        return 'Your session has expired. Please sign in again.';
+      }
+      if (lower.includes('not-found')) {
+        return 'The requested record could not be found. It may have been deleted.';
+      }
+      return parsed.error;
+    }
+  } catch {
+    // Plain error message
+  }
+  const lowerRaw = raw.toLowerCase();
+  if (lowerRaw.includes('permission-denied') || lowerRaw.includes('insufficient permissions')) {
+    return 'Permission denied while updating your workspace. Please sign in again or refresh.';
+  }
+  return raw || fallback;
+}
+
 export async function testConnection(): Promise<void> {
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));

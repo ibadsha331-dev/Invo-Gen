@@ -18,6 +18,7 @@ import {
   type ExchangeRatesResponse,
 } from '../../lib/exchangeRates';
 import { isQuoteDocument, roundCurrency } from '../../lib/finance';
+import { extractReadableError } from '../../lib/firebase';
 import { exportFinancialReportPdf } from '../../lib/pdfGenerator';
 import { ClientAvatar, DonutChart, type DonutSegment } from '../ui/DataViz';
 import { AnimatedNumber, InlineSpinner, SubtleProgressBar } from '../ui/MotionPrimitives';
@@ -266,7 +267,7 @@ export const ReportsView: React.FC = () => {
     } catch (err) {
       pushToast({
         title: 'Report PDF export failed',
-        description: err instanceof Error ? err.message : 'Unable to generate PDF report.',
+        description: extractReadableError(err, 'Unable to generate PDF report.'),
         variant: 'error',
       });
     } finally {

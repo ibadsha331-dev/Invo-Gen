@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRightLeft,
   Ban,
@@ -27,6 +27,7 @@ import {
 import { useAppData } from '../../context/AppDataContext';
 import { formatMoney } from '../../lib/currencies';
 import { getEffectiveInvoiceStatus, isQuoteDocument } from '../../lib/finance';
+import { extractReadableError } from '../../lib/firebase';
 import {
   INVOICE_THEME_PRESETS,
   TEMPLATE_DEFAULT_THEMES,
@@ -147,8 +148,13 @@ export const InvoicesView: React.FC<{
 
   const [pdfBusyId, setPdfBusyId] = useState<string | null>(null);
   const [convertingId, setConvertingId] = useState<string | null>(null);
+  const [actionBusyId, setActionBusyId] = useState<string | null>(null);
   const [cancelConfirmId, setCancelConfirmId] = useState<string | null>(null);
+  const [cancelBusy, setCancelBusy] = useState(false);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [draftViewerColor, setDraftViewerColor] = useState<string | null>(null);
+  const colorDebounceRef = useRef<number | null>(null);
 
   // Quick Record Payment Modal
   const [payingInvoice, setPayingInvoice] = useState<Invoice | null>(null);
@@ -158,6 +164,7 @@ export const InvoicesView: React.FC<{
   const [payRef, setPayRef] = useState('');
   const [payNotes, setPayNotes] = useState('');
   const [payBusy, setPayBusy] = useState(false);
+  const [payError, setPayError] = useState<string | null>(null);
 
   const invoiceCount = useMemo(
     () => invoices.filter((inv) => !isQuoteDocument(inv)).length,
@@ -253,7 +260,16 @@ export const InvoicesView: React.FC<{
     setPayMethod(inv.currency === 'INR' ? 'UPI' : 'Bank Transfer');
     setPayRef('');
     setPayNotes('');
+    setPayError(null);
   };
+
+  useEffect(() => {
+    setDraftViewerColor(null);
+    if (colorDebounceRef.current) {
+      window.clearTimeout(colorDebounceRef.current);
+      colorDebounceRef.current = null;
+    }
+  }, [viewingInvoiceId]);
 
   const handleDownloadPdf = async (inv: Invoice) => {
     setPdfBusyId(inv.id);
@@ -262,7 +278,7 @@ export const InvoicesView: React.FC<{
     } catch (err) {
       pushToast({
         title: 'Unable to export PDF',
-        description: err instanceof Error ? err.message : 'PDF generation failed',
+        description: extractReadableError(err, 'PDF generation failed.'),
         variant: 'error',
       });
     } finally {
@@ -274,6 +290,7 @@ export const InvoicesView: React.FC<{
     e.preventDefault();
     if (!payingInvoice) return;
     setPayBusy(true);
+    setPayError(null);
     try {
       await recordPayment({
         invoiceId: payingInvoice.id,
@@ -289,10 +306,79 @@ export const InvoicesView: React.FC<{
         notes: payNotes,
       });
       setPayingInvoice(null);
-    } catch {
-      // Toast handles error messaging
+    } catch (err) {
+      const msg = extractReadableError(err, 'Payment could not be recorded.');
+      setPayError(msg);
+      pushToast({
+        title: 'Unable to record payment',
+        description: msg,
+        variant: 'error',
+      });
     } finally {
       setPayBusy(false);
+    }
+  };
+
+  const handleStatusUpdate = async (
+    invoiceId: string,
+    nextStatus: Invoice['status']
+  ) => {
+    setActionBusyId(invoiceId);
+    try {
+      await updateInvoiceStatus(invoiceId, nextStatus);
+    } catch (err) {
+      pushToast({
+        title: 'Status update failed',
+        description: extractReadableError(err, 'Unable to update status.'),
+        variant: 'error',
+      });
+    } finally {
+      setActionBusyId(null);
+    }
+  };
+
+  const handleDuplicate = async (invoiceId: string) => {
+    setActionBusyId(invoiceId);
+    try {
+      await duplicateInvoice(invoiceId);
+    } catch (err) {
+      pushToast({
+        title: 'Duplicate failed',
+        description: extractReadableError(err, 'Unable to duplicate document.'),
+        variant: 'error',
+      });
+    } finally {
+      setActionBusyId(null);
+    }
+  };
+
+  const handleAppearanceUpdate = async (
+    invoiceId: string,
+    patch: Parameters<typeof updateInvoiceAppearance>[1]
+  ) => {
+    try {
+      await updateInvoiceAppearance(invoiceId, patch);
+    } catch (err) {
+      pushToast({
+        title: 'Theme update failed',
+        description: extractReadableError(err, 'Unable to update theme.'),
+        variant: 'error',
+      });
+    }
+  };
+
+  const handleTemplateUpdate = async (
+    invoiceId: string,
+    nextTpl: InvoiceTemplateId
+  ) => {
+    try {
+      await updateInvoiceTemplate(invoiceId, nextTpl);
+    } catch (err) {
+      pushToast({
+        title: 'Template update failed',
+        description: extractReadableError(err, 'Unable to switch template.'),
+        variant: 'error',
+      });
     }
   };
 
@@ -305,6 +391,12 @@ export const InvoicesView: React.FC<{
         setStatusFilter('ALL');
         setViewingInvoiceId(created.id);
       }
+    } catch (err) {
+      pushToast({
+        title: 'Conversion failed',
+        description: extractReadableError(err, 'Unable to convert quote to invoice.'),
+        variant: 'error',
+      });
     } finally {
       setConvertingId(null);
     }
@@ -712,16 +804,18 @@ export const InvoicesView: React.FC<{
                       )}
                       <button
                         type="button"
-                        onClick={() => void duplicateInvoice(inv.id)}
-                        className="min-h-[34px] sm:min-h-[32px] px-2.5 py-1.5 text-[11px] font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--mute)] inline-flex items-center gap-1"
+                        disabled={actionBusyId === inv.id}
+                        onClick={() => void handleDuplicate(inv.id)}
+                        className="min-h-[34px] sm:min-h-[32px] px-2.5 py-1.5 text-[11px] font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--mute)] inline-flex items-center gap-1 disabled:opacity-40"
                       >
                         <Copy className="w-3.5 h-3.5" /> Copy
                       </button>
                       {effectiveStatus === 'Draft' && (
                         <button
                           type="button"
-                          onClick={() => void updateInvoiceStatus(inv.id, 'Sent')}
-                          className="min-h-[34px] sm:min-h-[32px] px-2.5 py-1.5 text-[11px] font-medium rounded-full bg-[color-mix(in_srgb,var(--pri)_15%,transparent)] text-[var(--pri)] inline-flex items-center gap-1"
+                          disabled={actionBusyId === inv.id}
+                          onClick={() => void handleStatusUpdate(inv.id, 'Sent')}
+                          className="min-h-[34px] sm:min-h-[32px] px-2.5 py-1.5 text-[11px] font-medium rounded-full bg-[color-mix(in_srgb,var(--pri)_15%,transparent)] text-[var(--pri)] inline-flex items-center gap-1 disabled:opacity-40"
                         >
                           <Send className="w-3.5 h-3.5" /> Mark Sent
                         </button>
@@ -730,15 +824,17 @@ export const InvoicesView: React.FC<{
                         <>
                           <button
                             type="button"
-                            onClick={() => void updateInvoiceStatus(inv.id, 'Accepted')}
-                            className="min-h-[34px] sm:min-h-[32px] px-2.5 py-1.5 text-[11px] font-medium rounded-full bg-[color-mix(in_srgb,var(--ok)_15%,transparent)] text-[var(--ok)] inline-flex items-center gap-1"
+                            disabled={actionBusyId === inv.id}
+                            onClick={() => void handleStatusUpdate(inv.id, 'Accepted')}
+                            className="min-h-[34px] sm:min-h-[32px] px-2.5 py-1.5 text-[11px] font-medium rounded-full bg-[color-mix(in_srgb,var(--ok)_15%,transparent)] text-[var(--ok)] inline-flex items-center gap-1 disabled:opacity-40"
                           >
                             <CheckCircle2 className="w-3.5 h-3.5" /> Accept
                           </button>
                           <button
                             type="button"
-                            onClick={() => void updateInvoiceStatus(inv.id, 'Declined')}
-                            className="min-h-[34px] sm:min-h-[32px] px-2.5 py-1.5 text-[11px] font-medium rounded-full bg-[color-mix(in_srgb,var(--bad)_15%,transparent)] text-[var(--bad)] inline-flex items-center gap-1"
+                            disabled={actionBusyId === inv.id}
+                            onClick={() => void handleStatusUpdate(inv.id, 'Declined')}
+                            className="min-h-[34px] sm:min-h-[32px] px-2.5 py-1.5 text-[11px] font-medium rounded-full bg-[color-mix(in_srgb,var(--bad)_15%,transparent)] text-[var(--bad)] inline-flex items-center gap-1 disabled:opacity-40"
                           >
                             <XCircle className="w-3.5 h-3.5" /> Decline
                           </button>
@@ -906,20 +1002,22 @@ export const InvoicesView: React.FC<{
                             )}
                             <button
                               type="button"
+                              disabled={actionBusyId === inv.id}
                               title={rowIsQuote ? 'Duplicate Quote' : 'Duplicate Invoice'}
                               aria-label={`Duplicate ${inv.invoiceNumber}`}
-                              onClick={() => void duplicateInvoice(inv.id)}
-                              className="p-1.5 rounded-full text-[var(--mute)] hover:text-[var(--ink)] hover:bg-[var(--c2)] transition-colors"
+                              onClick={() => void handleDuplicate(inv.id)}
+                              className="p-1.5 rounded-full text-[var(--mute)] hover:text-[var(--ink)] hover:bg-[var(--c2)] disabled:opacity-40 transition-colors"
                             >
                               <Copy className="w-3.5 h-3.5" />
                             </button>
                             {effectiveStatus === 'Draft' && (
                               <button
                                 type="button"
+                                disabled={actionBusyId === inv.id}
                                 title="Mark as Sent"
                                 aria-label={`Mark ${inv.invoiceNumber} as sent`}
-                                onClick={() => void updateInvoiceStatus(inv.id, 'Sent')}
-                                className="p-1.5 rounded-full text-[var(--pri)] hover:bg-[var(--c2)] transition-colors"
+                                onClick={() => void handleStatusUpdate(inv.id, 'Sent')}
+                                className="p-1.5 rounded-full text-[var(--pri)] hover:bg-[var(--c2)] disabled:opacity-40 transition-colors"
                               >
                                 <Send className="w-3.5 h-3.5" />
                               </button>
@@ -928,19 +1026,21 @@ export const InvoicesView: React.FC<{
                               <>
                                 <button
                                   type="button"
+                                  disabled={actionBusyId === inv.id}
                                   title="Mark Accepted"
                                   aria-label={`Mark ${inv.invoiceNumber} as accepted`}
-                                  onClick={() => void updateInvoiceStatus(inv.id, 'Accepted')}
-                                  className="p-1.5 rounded-full text-[var(--ok)] hover:bg-[var(--c2)] transition-colors"
+                                  onClick={() => void handleStatusUpdate(inv.id, 'Accepted')}
+                                  className="p-1.5 rounded-full text-[var(--ok)] hover:bg-[var(--c2)] disabled:opacity-40 transition-colors"
                                 >
                                   <CheckCircle2 className="w-3.5 h-3.5" />
                                 </button>
                                 <button
                                   type="button"
+                                  disabled={actionBusyId === inv.id}
                                   title="Mark Declined"
                                   aria-label={`Mark ${inv.invoiceNumber} as declined`}
-                                  onClick={() => void updateInvoiceStatus(inv.id, 'Declined')}
-                                  className="p-1.5 rounded-full text-[var(--bad)] hover:bg-[var(--c2)] transition-colors"
+                                  onClick={() => void handleStatusUpdate(inv.id, 'Declined')}
+                                  className="p-1.5 rounded-full text-[var(--bad)] hover:bg-[var(--c2)] disabled:opacity-40 transition-colors"
                                 >
                                   <XCircle className="w-3.5 h-3.5" />
                                 </button>
@@ -1120,11 +1220,12 @@ export const InvoicesView: React.FC<{
                           type="button"
                           title={preset.name}
                           aria-label={`Apply color theme ${preset.name}`}
-                          onClick={() =>
-                            void updateInvoiceAppearance(viewingInvoice.id, {
+                          onClick={() => {
+                            setDraftViewerColor(null);
+                            void handleAppearanceUpdate(viewingInvoice.id, {
                               colorTheme: preset,
-                            })
-                          }
+                            });
+                          }}
                           className={`w-5 h-5 md:w-4 md:h-4 shrink-0 rounded-full border ${
                             active
                               ? 'ring-2 ring-offset-1 ring-[var(--pri)] border-white'
@@ -1144,11 +1245,12 @@ export const InvoicesView: React.FC<{
                           type="button"
                           title={`Saved: ${saved.theme.name}`}
                           aria-label={`Apply saved theme ${saved.theme.name}`}
-                          onClick={() =>
-                            void updateInvoiceAppearance(viewingInvoice.id, {
+                          onClick={() => {
+                            setDraftViewerColor(null);
+                            void handleAppearanceUpdate(viewingInvoice.id, {
                               colorTheme: saved.theme,
-                            })
-                          }
+                            });
+                          }}
                           className={`w-5 h-5 md:w-4 md:h-4 shrink-0 rounded-full border ${
                             active
                               ? 'ring-2 ring-offset-1 ring-[var(--pri)] border-white'
@@ -1161,26 +1263,32 @@ export const InvoicesView: React.FC<{
                     <input
                       type="color"
                       aria-label="Custom viewer theme primary color"
-                      value={activeViewerTheme.primary}
-                      onChange={(e) =>
-                        void updateInvoiceAppearance(viewingInvoice.id, {
-                          colorTheme: buildThemeFromPrimary(
-                            e.target.value.toUpperCase(),
-                            'Custom Theme'
-                          ),
-                        })
-                      }
+                      value={draftViewerColor || activeViewerTheme.primary}
+                      onChange={(e) => {
+                        const nextHex = e.target.value.toUpperCase();
+                        setDraftViewerColor(nextHex);
+                        if (colorDebounceRef.current) {
+                          window.clearTimeout(colorDebounceRef.current);
+                        }
+                        const targetId = viewingInvoice.id;
+                        colorDebounceRef.current = window.setTimeout(() => {
+                          void handleAppearanceUpdate(targetId, {
+                            colorTheme: buildThemeFromPrimary(nextHex, 'Custom Theme'),
+                          });
+                        }, 280);
+                      }}
                       className="w-6 h-6 md:w-5 md:h-5 p-0 border-0 rounded cursor-pointer bg-transparent shrink-0"
                     />
                     {!isDefaultViewerTheme && (
                       <button
                         type="button"
                         title="Reset to template default theme"
-                        onClick={() =>
-                          void updateInvoiceAppearance(viewingInvoice.id, {
+                        onClick={() => {
+                          setDraftViewerColor(null);
+                          void handleAppearanceUpdate(viewingInvoice.id, {
                             colorTheme: TEMPLATE_DEFAULT_THEMES[viewerTplId],
-                          })
-                        }
+                          });
+                        }}
                         className="text-[11px] text-[var(--pri)] hover:underline ml-0.5 shrink-0"
                       >
                         <RotateCcw className="w-3.5 h-3.5 md:w-3 md:h-3" />
@@ -1281,7 +1389,7 @@ export const InvoicesView: React.FC<{
                       selectedTemplateId={viewerTplId}
                       activeColorTheme={activeViewerTheme}
                       onSelect={(nextTpl) => {
-                        void updateInvoiceTemplate(viewingInvoice.id, nextTpl);
+                        void handleTemplateUpdate(viewingInvoice.id, nextTpl);
                         setViewerTemplatesOpen(false);
                       }}
                     />
@@ -1342,6 +1450,14 @@ export const InvoicesView: React.FC<{
                   {formatMoney(payingInvoice.outstandingBalance, payingInvoice.currency)}
                 </span>
               </p>
+              {payError && (
+                <p
+                  role="alert"
+                  className="text-xs rounded-[10px] border border-[var(--bad)]/35 bg-[var(--bad)]/10 text-[var(--bad)] px-3 py-2"
+                >
+                  {payError}
+                </p>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label htmlFor="pay-amt" className={labelCls}>
@@ -1445,10 +1561,25 @@ export const InvoicesView: React.FC<{
         description="Cancelled invoices cannot be edited or treated as collectible receivables."
         confirmLabel="Cancel Invoice"
         destructive
-        onCancel={() => setCancelConfirmId(null)}
+        busy={cancelBusy}
+        onCancel={() => {
+          if (!cancelBusy) setCancelConfirmId(null);
+        }}
         onConfirm={async () => {
-          if (cancelConfirmId) await updateInvoiceStatus(cancelConfirmId, 'Cancelled');
-          setCancelConfirmId(null);
+          if (!cancelConfirmId || cancelBusy) return;
+          setCancelBusy(true);
+          try {
+            await updateInvoiceStatus(cancelConfirmId, 'Cancelled');
+            setCancelConfirmId(null);
+          } catch (err) {
+            pushToast({
+              title: 'Unable to cancel invoice',
+              description: extractReadableError(err, 'Could not cancel document.'),
+              variant: 'error',
+            });
+          } finally {
+            setCancelBusy(false);
+          }
         }}
       />
 
@@ -1458,10 +1589,28 @@ export const InvoicesView: React.FC<{
         description="This permanently deletes the document and its line items."
         confirmLabel="Delete"
         destructive
-        onCancel={() => setDeleteConfirmId(null)}
+        busy={deleteBusy}
+        onCancel={() => {
+          if (!deleteBusy) setDeleteConfirmId(null);
+        }}
         onConfirm={async () => {
-          if (deleteConfirmId) await deleteDraftInvoice(deleteConfirmId);
-          setDeleteConfirmId(null);
+          if (!deleteConfirmId || deleteBusy) return;
+          setDeleteBusy(true);
+          try {
+            await deleteDraftInvoice(deleteConfirmId);
+            if (viewingInvoiceId === deleteConfirmId) {
+              setViewingInvoiceId(null);
+            }
+            setDeleteConfirmId(null);
+          } catch (err) {
+            pushToast({
+              title: 'Unable to delete document',
+              description: extractReadableError(err, 'Could not delete document.'),
+              variant: 'error',
+            });
+          } finally {
+            setDeleteBusy(false);
+          }
         }}
       />
 

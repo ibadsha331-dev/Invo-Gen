@@ -34,8 +34,10 @@ import {
   mapTransactionDoc,
   sanitizeColorTheme,
   sanitizeCurrency,
+  sanitizeDateStr,
   sanitizeDocId,
   sanitizeInvoiceStatus,
+  sanitizePaymentMethod,
   toActivityLogCreateDoc,
   toBusinessProfileCreateDoc,
   toBusinessProfileUpdateDoc,
@@ -120,113 +122,131 @@ function sortByCreatedDesc<T extends { createdAt?: string }>(items: T[]): T[] {
   return [...items].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
 }
 
+const bootstrapInFlightByUid = new Map<string, Promise<{ isNewUser: boolean }>>();
+
 export async function ensureFirestoreUserBootstrap(
   user: User,
   displayNameOverride?: string
 ): Promise<{ isNewUser: boolean }> {
   const uid = user.uid;
-  const displayName =
-    (displayNameOverride || user.displayName || user.email?.split('@')[0] || 'Freelancer')
-      .trim()
-      .slice(0, 120) || 'Freelancer';
-  const email = (user.email || `${uid}@user.local`).slice(0, 200);
-  const photoUrl = (user.photoURL || '').slice(0, 1000);
-  const businessName = `${displayName} Studio`.slice(0, 160);
-
-  const userRef = doc(db, 'users', uid);
-  const bizRef = doc(db, 'business_profiles', uid);
-  const settingsRef = doc(db, 'application_settings', uid);
-
-  let userSnap, bizSnap, settingsSnap;
-  try {
-    [userSnap, bizSnap, settingsSnap] = await Promise.all([
-      getDoc(userRef),
-      getDoc(bizRef),
-      getDoc(settingsRef),
-    ]);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, `users/${uid}`);
+  const existing = bootstrapInFlightByUid.get(uid);
+  if (existing) {
+    return existing;
   }
 
-  const batch = writeBatch(db);
-  let hasWrites = false;
+  const run = (async (): Promise<{ isNewUser: boolean }> => {
+    const displayName =
+      (displayNameOverride || user.displayName || user.email?.split('@')[0] || 'Freelancer')
+        .trim()
+        .slice(0, 120) || 'Freelancer';
+    const email = (user.email || `${uid}@user.local`).slice(0, 200);
+    const photoUrl = (user.photoURL || '').slice(0, 1000);
+    const businessName = `${displayName} Studio`.slice(0, 160);
 
-  if (!userSnap.exists()) {
-    hasWrites = true;
-    batch.set(userRef, {
-      ...toUserCreateDoc({ uid, displayName, email, photoUrl }),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  } else {
-    const existingData = userSnap.data() as Record<string, unknown>;
-    const syncPatch: Record<string, unknown> = {};
-    if (email && existingData.email !== email) {
-      syncPatch.email = email;
+    const userRef = doc(db, 'users', uid);
+    const bizRef = doc(db, 'business_profiles', uid);
+    const settingsRef = doc(db, 'application_settings', uid);
+
+    let userSnap, bizSnap, settingsSnap;
+    try {
+      [userSnap, bizSnap, settingsSnap] = await Promise.all([
+        getDoc(userRef),
+        getDoc(bizRef),
+        getDoc(settingsRef),
+      ]);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, `users/${uid}`);
     }
-    if (photoUrl && existingData.photoUrl !== photoUrl) {
-      syncPatch.photoUrl = photoUrl;
-    }
-    if (Object.keys(syncPatch).length > 0) {
+
+    const batch = writeBatch(db);
+    let hasWrites = false;
+
+    if (!userSnap.exists()) {
       hasWrites = true;
-      batch.update(userRef, {
-        ...syncPatch,
+      batch.set(userRef, {
+        ...toUserCreateDoc({ uid, displayName, email, photoUrl }),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const existingData = userSnap.data() as Record<string, unknown>;
+      const syncPatch: Record<string, unknown> = {};
+      if (email && existingData.email !== email) {
+        syncPatch.email = email;
+      }
+      if (photoUrl && existingData.photoUrl !== photoUrl) {
+        syncPatch.photoUrl = photoUrl;
+      }
+      if (Object.keys(syncPatch).length > 0) {
+        hasWrites = true;
+        batch.update(userRef, {
+          ...syncPatch,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+
+    if (!bizSnap.exists()) {
+      hasWrites = true;
+      batch.set(bizRef, {
+        ...toBusinessProfileCreateDoc(uid, {
+          ownerId: uid,
+          businessName,
+          email,
+          country: 'India',
+        }),
+        createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
     }
-  }
 
-  if (!bizSnap.exists()) {
-    hasWrites = true;
-    batch.set(bizRef, {
-      ...toBusinessProfileCreateDoc(uid, {
-        ownerId: uid,
-        businessName,
-        email,
-        country: 'India',
-      }),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  }
+    if (!settingsSnap.exists()) {
+      hasWrites = true;
+      batch.set(settingsRef, {
+        ...toSettingsCreateDoc(uid, {
+          ownerId: uid,
+          invoicePrefix: 'INV',
+          nextInvoiceNumber: 1001,
+          quotePrefix: 'QT',
+          nextQuoteNumber: 1001,
+          defaultCurrency: 'INR',
+          defaultTaxEnabled: false,
+          defaultTaxLabel: 'GST',
+          defaultTaxRate: 18,
+          taxMode: 'exclusive',
+          defaultPaymentTerms: 'Net 15',
+          defaultNotes: 'Thank you for your business.',
+          defaultPaymentInstructions: 'Please remit payment by the due date.',
+          upiPayeeName: businessName.slice(0, 120),
+          defaultTemplate: 'minimal-editorial',
+          defaultColorTheme: INVOICE_THEME_PRESETS[0],
+          customThemes: [],
+          theme: 'light',
+        }),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
 
-  if (!settingsSnap.exists()) {
-    hasWrites = true;
-    batch.set(settingsRef, {
-      ...toSettingsCreateDoc(uid, {
-        ownerId: uid,
-        invoicePrefix: 'INV',
-        nextInvoiceNumber: 1001,
-        quotePrefix: 'QT',
-        nextQuoteNumber: 1001,
-        defaultCurrency: 'INR',
-        defaultTaxEnabled: false,
-        defaultTaxLabel: 'GST',
-        defaultTaxRate: 18,
-        taxMode: 'exclusive',
-        defaultPaymentTerms: 'Net 15',
-        defaultNotes: 'Thank you for your business.',
-        defaultPaymentInstructions: 'Please remit payment by the due date.',
-        upiPayeeName: businessName.slice(0, 120),
-        defaultTemplate: 'minimal-editorial',
-        defaultColorTheme: INVOICE_THEME_PRESETS[0],
-        customThemes: [],
-        theme: 'light',
-      }),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  }
+    if (hasWrites) {
+      try {
+        await batch.commit();
+      } catch (error) {
+        handleFirestoreError(error, OperationType.CREATE, `users/${uid}`);
+      }
+    }
 
-  if (hasWrites) {
-    try {
-      await batch.commit();
-    } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, `users/${uid}`);
+    return { isNewUser: !userSnap.exists() };
+  })();
+
+  bootstrapInFlightByUid.set(uid, run);
+  try {
+    return await run;
+  } finally {
+    if (bootstrapInFlightByUid.get(uid) === run) {
+      bootstrapInFlightByUid.delete(uid);
     }
   }
-
-  return { isNewUser: !userSnap.exists() };
 }
 
 export async function fetchWorkspaceDataset(uid: string): Promise<Partial<WorkspaceDataset>> {
@@ -359,6 +379,7 @@ export function subscribeWorkspaceRealtime(
   let disposed = false;
 
   const reportErr = (path: string) => (err: unknown) => {
+    if (disposed || !auth.currentUser || auth.currentUser.uid !== uid) return;
     try {
       handleFirestoreError(err, OperationType.LIST, path);
     } catch (wrapped) {
@@ -1132,11 +1153,25 @@ export async function editPaymentAtomicFirestore(params: {
 
       params.linkedTransactions.forEach((linked, idx) => {
         if (!txSnaps[idx]?.exists()) return;
+        const txCurrency = sanitizeCurrency(linked.currency, sanitizeCurrency(payData.currency, 'INR'));
+        const nextTxAmount = roundCurrency(
+          Math.max(0.01, Number(params.patch.amount ?? linked.amount) || 0.01),
+          txCurrency
+        );
+        const nextTxDate = sanitizeDateStr(
+          params.patch.paymentDate ?? linked.date,
+          new Date().toISOString().slice(0, 10)
+        );
+        const nextTxMethod = sanitizePaymentMethod(
+          params.patch.method ?? linked.method,
+          'Bank Transfer'
+        );
+        const nextTxNotes = String(params.patch.notes ?? linked.notes ?? '').slice(0, 1000);
         tx.update(doc(db, 'transactions', linked.id), {
-          amount: params.patch.amount ?? linked.amount,
-          date: params.patch.paymentDate ?? linked.date,
-          method: params.patch.method ?? linked.method,
-          notes: params.patch.notes ?? linked.notes ?? '',
+          amount: nextTxAmount,
+          date: nextTxDate,
+          method: nextTxMethod,
+          notes: nextTxNotes,
           updatedAt: serverTimestamp(),
         });
       });

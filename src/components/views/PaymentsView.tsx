@@ -7,6 +7,7 @@ import {
   getPaymentReceiptNumber,
   isQuoteDocument,
 } from '../../lib/finance';
+import { extractReadableError } from '../../lib/firebase';
 import { generatePaymentReceiptPdf } from '../../lib/pdfGenerator';
 import { PaymentReceiptModal } from '../invoices/PaymentReceiptModal';
 import { ClientAvatar, DonutChart, type DonutSegment } from '../ui/DataViz';
@@ -178,6 +179,31 @@ export const PaymentsView: React.FC<{
     setModalOpen(true);
   };
 
+  const [pdfBusyId, setPdfBusyId] = useState<string | null>(null);
+
+  const handleReceiptPdfDownload = async (pay: Payment) => {
+    setPdfBusyId(pay.id);
+    const linkedInv = pay.invoiceId ? invoices.find((i) => i.id === pay.invoiceId) : undefined;
+    const linkedCli = clients.find((c) => c.id === pay.clientId);
+    try {
+      await generatePaymentReceiptPdf({
+        payment: pay,
+        businessProfile,
+        invoice: linkedInv,
+        client: linkedCli,
+        colorTheme: settings.defaultColorTheme,
+      });
+    } catch (err) {
+      pushToast({
+        title: 'Unable to export receipt PDF',
+        description: extractReadableError(err, 'PDF generation failed.'),
+        variant: 'error',
+      });
+    } finally {
+      setPdfBusyId(null);
+    }
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
@@ -193,7 +219,9 @@ export const PaymentsView: React.FC<{
         setModalOpen(false);
       } else if (receiptMode === 'invoice') {
         const inv = invoices.find((i) => i.id === selectedInvoiceId);
-        if (!inv) return;
+        if (!inv) {
+          throw new Error('Please select an invoice to apply this payment to.');
+        }
         const created = await recordPayment({
           invoiceId: inv.id,
           invoiceNumber: inv.invoiceNumber,
@@ -212,7 +240,9 @@ export const PaymentsView: React.FC<{
         }
       } else {
         const cli = clients.find((c) => c.id === selectedClientId);
-        if (!cli) return;
+        if (!cli) {
+          throw new Error('Please select a client for this payment receipt.');
+        }
         const created = await recordPayment({
           invoiceId: '',
           invoiceNumber: '',
@@ -233,7 +263,7 @@ export const PaymentsView: React.FC<{
     } catch (err) {
       pushToast({
         title: 'Could not save payment',
-        description: err instanceof Error ? err.message : 'Please try again.',
+        description: extractReadableError(err, 'Please try again.'),
         variant: 'error',
       });
     } finally {
@@ -517,18 +547,11 @@ export const PaymentsView: React.FC<{
                         </button>
                         <button
                           type="button"
-                          onClick={() =>
-                            void generatePaymentReceiptPdf({
-                              payment: pay,
-                              businessProfile,
-                              invoice: linkedInv,
-                              client: linkedCli,
-                              colorTheme: settings.defaultColorTheme,
-                            })
-                          }
-                          className="min-h-[34px] sm:min-h-[32px] px-3 py-1.5 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] inline-flex items-center gap-1"
+                          disabled={pdfBusyId === pay.id}
+                          onClick={() => void handleReceiptPdfDownload(pay)}
+                          className="min-h-[34px] sm:min-h-[32px] px-3 py-1.5 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] inline-flex items-center gap-1 disabled:opacity-50"
                         >
-                          <Download className="w-3.5 h-3.5" /> PDF
+                          {pdfBusyId === pay.id ? <InlineSpinner className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5" />} PDF
                         </button>
                         <button
                           type="button"
@@ -650,20 +673,13 @@ export const PaymentsView: React.FC<{
                               </button>
                               <button
                                 type="button"
+                                disabled={pdfBusyId === pay.id}
                                 title="Download Receipt PDF"
                                 aria-label={`Download receipt PDF ${rcptNum}`}
-                                onClick={() =>
-                                  void generatePaymentReceiptPdf({
-                                    payment: pay,
-                                    businessProfile,
-                                    invoice: linkedInv,
-                                    client: linkedCli,
-                                    colorTheme: settings.defaultColorTheme,
-                                  })
-                                }
-                                className="p-1.5 rounded-full text-[var(--mute)] hover:text-[var(--pri)] hover:bg-[var(--c2)] transition-colors"
+                                onClick={() => void handleReceiptPdfDownload(pay)}
+                                className="p-1.5 rounded-full text-[var(--mute)] hover:text-[var(--pri)] hover:bg-[var(--c2)] disabled:opacity-50 transition-colors"
                               >
-                                <Download className="w-3.5 h-3.5" />
+                                {pdfBusyId === pay.id ? <InlineSpinner className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5" />}
                               </button>
                               <button
                                 type="button"
@@ -1025,7 +1041,7 @@ export const PaymentsView: React.FC<{
           } catch (err) {
             pushToast({
               title: 'Could not delete payment',
-              description: err instanceof Error ? err.message : 'Please try again.',
+              description: extractReadableError(err, 'Please try again.'),
               variant: 'error',
             });
           } finally {

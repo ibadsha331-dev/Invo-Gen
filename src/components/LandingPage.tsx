@@ -4,6 +4,7 @@ import { ArrowRight, Menu, Plus, Sparkles, X } from 'lucide-react';
 import { useAppData } from '../context/AppDataContext';
 import { buildLandingGreeting } from '../lib/greetings';
 import { AuthModal } from './AuthModal';
+import { EntryChoiceModal } from './EntryChoiceModal';
 
 const QR_CELLS: Array<{ x: number; y: number }> = (() => {
   const cells: Array<{ x: number; y: number }> = [];
@@ -280,6 +281,7 @@ export const LandingPage: React.FC = () => {
     setShowLandingForSignedIn,
     enterSandboxMode,
   } = useAppData();
+  const [entryChoiceOpen, setEntryChoiceOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authInitialMode, setAuthInitialMode] = useState<'login' | 'signup'>('login');
   const [busy, setBusy] = useState(false);
@@ -329,17 +331,19 @@ export const LandingPage: React.FC = () => {
 
   const activeNavRef = useRef('');
 
-  const handleOpenWorkspace = async () => {
+  const handleEnterDemo = async () => {
     if (busy) return;
     setBusy(true);
     try {
       await enterSandboxMode();
+      setEntryChoiceOpen(false);
     } finally {
       setBusy(false);
     }
   };
 
   const openAuth = (mode: 'login' | 'signup' = 'login') => {
+    setEntryChoiceOpen(false);
     setAuthInitialMode(mode);
     setAuthModalOpen(true);
   };
@@ -450,22 +454,77 @@ export const LandingPage: React.FC = () => {
       })
       .filter((item): item is BentoLineItem => item !== null);
 
-    // Collect hero KPI count-up targets for mount + reverse behavior
+    // Collect hero KPI count-up targets for clean one-shot count-up animation
     const kpiNodes = Array.from(
       root.querySelectorAll<HTMLElement>('.dash .kp b[data-n], .fl.f1 b[data-n]')
-    ).map((el) => ({
+    ).map((el, idx) => ({
       el,
       target: Number(el.dataset.n || 0),
       lastVal: -1,
+      delayMs: idx * 55,
     }));
 
-    const setRupeeNode = (node: (typeof kpiNodes)[number], k: number) => {
-      const val = Math.round(node.target * clamp01(k));
-      if (val !== node.lastVal) {
-        node.lastVal = val;
-        node.el.textContent = `₹${val.toLocaleString('en-IN')}`;
-      }
+    const formatRupee = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
+    kpiNodes.forEach((node) => {
+      node.el.textContent = formatRupee(0);
+    });
+
+    let heroKpiPlayed = false;
+    let heroKpiRafId = 0;
+
+    const triggerHeroKpiCount = () => {
+      if (heroKpiPlayed) return;
+      heroKpiPlayed = true;
+      const durationMs = 1150;
+      const startTime = performance.now();
+
+      const stepKpi = (now: number) => {
+        const elapsed = now - startTime;
+        let allComplete = true;
+
+        kpiNodes.forEach((node) => {
+          const localElapsed = Math.max(0, elapsed - node.delayMs);
+          const progress = clamp01(localElapsed / durationMs);
+          if (progress < 1) allComplete = false;
+          const eased = 1 - Math.pow(1 - progress, 4);
+          const nextVal = Math.round(node.target * eased);
+          if (nextVal !== node.lastVal) {
+            node.lastVal = nextVal;
+            node.el.textContent = formatRupee(nextVal);
+          }
+        });
+
+        if (!allComplete) {
+          heroKpiRafId = window.requestAnimationFrame(stepKpi);
+        } else {
+          kpiNodes.forEach((node) => {
+            node.lastVal = node.target;
+            node.el.textContent = formatRupee(node.target);
+          });
+        }
+      };
+
+      heroKpiRafId = window.requestAnimationFrame(stepKpi);
     };
+
+    let ioKpi: IntersectionObserver | null = null;
+    if (dwRef.current) {
+      const rect = dwRef.current.getBoundingClientRect();
+      if (rect.top < (window.innerHeight || 800) * 0.96 && rect.bottom > 40) {
+        triggerHeroKpiCount();
+      } else {
+        ioKpi = new IntersectionObserver(
+          (entries) => {
+            if (entries.some((entry) => entry.isIntersecting)) {
+              triggerHeroKpiCount();
+              ioKpi?.disconnect();
+            }
+          },
+          { threshold: 0.12 }
+        );
+        ioKpi.observe(dwRef.current);
+      }
+    }
 
     let lastDonutPct = -1;
 
@@ -513,10 +572,9 @@ export const LandingPage: React.FC = () => {
 
         const dashVisible = r.top < vh * 0.94 && r.bottom > 60;
         dwRef.current.classList.toggle('in', dashVisible);
-
-        const kpiK = clamp01((k - 0.05) / 0.45);
-        const displayK = y <= 24 && r.top < vh * 0.88 ? 1 : kpiK;
-        kpiNodes.forEach((n) => setRupeeNode(n, displayK));
+        if (dashVisible && !heroKpiPlayed) {
+          triggerHeroKpiCount();
+        }
       }
 
       // Bidirectional word-by-word heading scrub
@@ -634,7 +692,7 @@ export const LandingPage: React.FC = () => {
     };
     anchors.forEach((a) => a.addEventListener('click', onAnchorClick));
 
-    const spotlightCards = Array.from(root.querySelectorAll<HTMLElement>('.bc, .cap-card'));
+    const spotlightCards = Array.from(root.querySelectorAll<HTMLElement>('.bc'));
     const onCardPointerMove = (e: PointerEvent) => {
       const card = e.currentTarget as HTMLElement;
       const rect = card.getBoundingClientRect();
@@ -659,6 +717,8 @@ export const LandingPage: React.FC = () => {
 
     return () => {
       window.cancelAnimationFrame(mountTimer);
+      if (heroKpiRafId) window.cancelAnimationFrame(heroKpiRafId);
+      ioKpi?.disconnect();
       ioNav.disconnect();
       anchors.forEach((a) => a.removeEventListener('click', onAnchorClick));
       spotlightCards.forEach((c) => c.removeEventListener('pointermove', onCardPointerMove));
@@ -765,46 +825,20 @@ export const LandingPage: React.FC = () => {
             >
               FAQ
             </a>
-            <div className="mobile-drawer-actions">
-              {isSignedInCloud ? (
-                <>
-                  <button
-                    type="button"
-                    className="btn p sm col-span-2"
-                    onClick={() => {
-                      setMobileMenuOpen(false);
-                      handleContinueToDashboard();
-                    }}
-                  >
-                    Continue to Dashboard <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    className="btn sm"
-                    onClick={() => {
-                      setMobileMenuOpen(false);
-                      openAuth('login');
-                    }}
-                  >
-                    Sign In
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    className="btn p sm"
-                    onClick={() => {
-                      setMobileMenuOpen(false);
-                      void handleOpenWorkspace();
-                    }}
-                  >
-                    {busy ? 'Opening...' : 'Create Invoice'}
-                  </button>
-                </>
-              )}
-            </div>
+            {isSignedInCloud && (
+              <div className="mobile-drawer-actions">
+                <button
+                  type="button"
+                  className="btn p sm col-span-2"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    handleContinueToDashboard();
+                  }}
+                >
+                  Continue to Dashboard <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
           </div>
         )}
       </nav>
@@ -854,28 +888,17 @@ export const LandingPage: React.FC = () => {
               ) : (
                 <button
                   type="button"
-                  disabled={busy}
-                  onClick={handleOpenWorkspace}
+                  onClick={() => setEntryChoiceOpen(true)}
                   className="btn p"
                 >
-                  {busy ? 'Opening...' : 'Create Your Invoice'}
+                  Create Your Invoice
                 </button>
               )}
               <a className="btn" href="#features">
                 Explore Features
               </a>
             </div>
-            {!isSignedInCloud ? (
-              <p className="signin-row rv">
-                <button
-                  type="button"
-                  onClick={() => openAuth('login')}
-                  className="signin-link"
-                >
-                  Sign in to existing workspace →
-                </button>
-              </p>
-            ) : (
+            {isSignedInCloud && (
               <p className="signin-row rv text-xs text-[var(--mute)]">
                 Signed in as {activeUserName || activeUserEmail}
               </p>
@@ -1222,41 +1245,6 @@ export const LandingPage: React.FC = () => {
                 </div>
               </div>
             </div>
-
-            <div className="cap-grid">
-              <div className="cap-card" data-scrub="1" data-scrub-delay="0" data-scrub-dist="24">
-                <h3>Multi-currency</h3>
-                <p>Bill in ₹, $, € and more.</p>
-                <div className="cur" aria-hidden="true">
-                  <div className="cr">
-                    <span>₹</span>
-                    <span>$</span>
-                    <span>€</span>
-                    <span>£</span>
-                    <span>₹</span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="cap-card" data-scrub="1" data-scrub-delay="0.08" data-scrub-dist="24">
-                <h3>Templates</h3>
-                <p>Switch the look in one click.</p>
-                <div className="tp" aria-hidden="true">
-                  <i />
-                  <i />
-                  <i />
-                </div>
-              </div>
-
-              <div className="cap-card" data-scrub="1" data-scrub-delay="0.16" data-scrub-dist="24">
-                <h3>UPI QR code</h3>
-                <p>Clients scan the QR and pay.</p>
-                <div className="qr-scan-box" aria-hidden="true">
-                  <QrCodeGraphic className="qr-scan-svg" cutoutFill="var(--c2)" />
-                  <span className="qr-scan-beam" />
-                </div>
-              </div>
-            </div>
           </div>
         </section>
 
@@ -1272,7 +1260,7 @@ export const LandingPage: React.FC = () => {
               ]}
             />
             <div className="bento">
-              <div className="bc ac" data-scrub="1" data-scrub-delay="0" data-scrub-dist="32">
+              <div className="bc ac" data-scrub="1" data-scrub-delay="0" data-scrub-dist="26">
                 <h3>Payment tracking</h3>
                 <p>Draft, sent, viewed, paid, overdue. Always clear.</p>
                 <div className="bars">
@@ -1285,7 +1273,7 @@ export const LandingPage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="bc" data-scrub="1" data-scrub-delay="0.08" data-scrub-dist="32">
+              <div className="bc" data-scrub="1" data-scrub-delay="0.06" data-scrub-dist="26">
                 <h3>Revenue reports</h3>
                 <p>See what you earned, month by month.</p>
                 <AreaLineChart
@@ -1295,7 +1283,7 @@ export const LandingPage: React.FC = () => {
                 />
               </div>
 
-              <div className="bc" data-scrub="1" data-scrub-delay="0.16" data-scrub-dist="32">
+              <div className="bc" data-scrub="1" data-scrub-delay="0.12" data-scrub-dist="26">
                 <h3>Paid vs pending</h3>
                 <p>Know what’s collected and what’s due.</p>
                 <div className="dn">
@@ -1314,6 +1302,39 @@ export const LandingPage: React.FC = () => {
                     <i className="o" aria-hidden="true" />
                     Pending
                   </span>
+                </div>
+              </div>
+
+              <div className="bc" data-scrub="1" data-scrub-delay="0.16" data-scrub-dist="26">
+                <h3>Multi-currency</h3>
+                <p>Bill in ₹, $, € and more.</p>
+                <div className="cur" aria-hidden="true">
+                  <div className="cr">
+                    <span>₹</span>
+                    <span>$</span>
+                    <span>€</span>
+                    <span>£</span>
+                    <span>₹</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="bc" data-scrub="1" data-scrub-delay="0.22" data-scrub-dist="26">
+                <h3>Templates</h3>
+                <p>Switch the look in one click.</p>
+                <div className="tp" aria-hidden="true">
+                  <i />
+                  <i />
+                  <i />
+                </div>
+              </div>
+
+              <div className="bc" data-scrub="1" data-scrub-delay="0.28" data-scrub-dist="26">
+                <h3>UPI QR code</h3>
+                <p>Clients scan the QR and pay.</p>
+                <div className="qr-scan-box" aria-hidden="true">
+                  <QrCodeGraphic className="qr-scan-svg" cutoutFill="var(--c2)" />
+                  <span className="qr-scan-beam" />
                 </div>
               </div>
             </div>
@@ -1423,23 +1444,13 @@ export const LandingPage: React.FC = () => {
                   Continue to Dashboard <ArrowRight className="w-4 h-4" />
                 </button>
               ) : (
-                <>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={handleOpenWorkspace}
-                    className="btn p"
-                  >
-                    {busy ? 'Opening...' : 'Create Your Invoice'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => openAuth('login')}
-                    className="btn"
-                  >
-                    Sign In
-                  </button>
-                </>
+                <button
+                  type="button"
+                  onClick={() => setEntryChoiceOpen(true)}
+                  className="btn p"
+                >
+                  Create Your Invoice
+                </button>
               )}
             </div>
           </div>
@@ -1464,14 +1475,9 @@ export const LandingPage: React.FC = () => {
                 Dashboard
               </button>
             ) : (
-              <>
-                <button type="button" onClick={() => openAuth('login')}>
-                  Sign In
-                </button>
-                <button type="button" onClick={handleOpenWorkspace}>
-                  Create
-                </button>
-              </>
+              <button type="button" onClick={() => setEntryChoiceOpen(true)}>
+                Get Started
+              </button>
             )}
           </div>
           <span>
@@ -1479,6 +1485,17 @@ export const LandingPage: React.FC = () => {
           </span>
         </div>
       </footer>
+
+      <EntryChoiceModal
+        open={entryChoiceOpen}
+        demoBusy={busy}
+        onClose={() => setEntryChoiceOpen(false)}
+        onSelectSignIn={() => openAuth('login')}
+        onSelectCreateAccount={() => openAuth('signup')}
+        onSelectDemo={() => {
+          void handleEnterDemo();
+        }}
+      />
 
       <AuthModal
         open={authModalOpen}

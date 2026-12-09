@@ -34,12 +34,14 @@ import {
   isInvoiceTaxEnabled,
   isQuoteDocument,
 } from '../../lib/finance';
+import { extractReadableError } from '../../lib/firebase';
 import {
   INVOICE_THEME_PRESETS,
   TEMPLATE_DEFAULT_THEMES,
   buildThemeFromPrimary,
   cleanColorThemeForStorage,
   getContrastTextHex,
+  isDefaultThemeForTemplate,
   mixWithWhite,
   normalizeHexColor,
   normalizeTemplateId,
@@ -168,14 +170,20 @@ export const InvoiceEditorModal: React.FC<Props> = ({
       settings.defaultAccentColor
     );
   });
-  const [hasCustomThemeOverride, setHasCustomThemeOverride] = useState<boolean>(() =>
-    Boolean(
-      editingInvoice?.colorTheme ||
-        editingInvoice?.accentColor ||
-        settings.defaultColorTheme?.primary ||
-        settings.defaultAccentColor
-    )
-  );
+  const [hasCustomThemeOverride, setHasCustomThemeOverride] = useState<boolean>(() => {
+    if (editingInvoice) {
+      return !isDefaultThemeForTemplate(
+        editingInvoice.templateId,
+        editingInvoice.colorTheme,
+        editingInvoice.accentColor
+      );
+    }
+    return !isDefaultThemeForTemplate(
+      settings.defaultTemplate,
+      settings.defaultColorTheme,
+      settings.defaultAccentColor
+    );
+  });
   const [showThemeStudio, setShowThemeStudio] = useState(false);
   const [customThemeName, setCustomThemeName] = useState('Studio Custom');
   const [savingTheme, setSavingTheme] = useState(false);
@@ -616,6 +624,12 @@ export const InvoiceEditorModal: React.FC<Props> = ({
       await updateSettings({ customThemes: next });
       setColorTheme(cleanTheme);
       setHasCustomThemeOverride(true);
+    } catch (err) {
+      pushToast({
+        title: 'Unable to save custom theme',
+        description: extractReadableError(err, 'Could not persist custom theme.'),
+        variant: 'error',
+      });
     } finally {
       setSavingTheme(false);
     }
@@ -657,7 +671,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
       setNewClientAddress('');
       setNewClientOpen(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to create client.');
+      setError(extractReadableError(err, 'Unable to create client.'));
     } finally {
       setCreatingClient(false);
     }
@@ -718,7 +732,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
     } catch (err) {
       pushToast({
         title: 'Unable to export PDF',
-        description: err instanceof Error ? err.message : 'Unexpected PDF error',
+        description: extractReadableError(err, 'Unexpected PDF error.'),
         variant: 'error',
       });
     } finally {
@@ -761,7 +775,9 @@ export const InvoiceEditorModal: React.FC<Props> = ({
       onSaved?.(saved);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : `Failed to save ${isQuote ? 'quote' : 'invoice'}.`);
+      setError(
+        extractReadableError(err, `Failed to save ${isQuote ? 'quote' : 'invoice'}.`)
+      );
     } finally {
       setSaving(false);
     }
