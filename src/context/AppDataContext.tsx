@@ -51,6 +51,12 @@ import {
 } from '../lib/firestoreDb';
 import { generateId } from '../lib/ids';
 import { cleanColorThemeForStorage, normalizeTemplateId } from '../lib/invoiceColors';
+import {
+  WORKSPACE_PAGE_PATHS,
+  normalizePathname,
+  parseWorkspacePageFromPath,
+  replaceBrowserPath,
+} from '../lib/routing';
 import { clearSandboxState, loadSandboxState, saveSandboxState } from '../lib/sandboxDb';
 import {
   createEmptyCloudWorkspace,
@@ -238,15 +244,11 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [cloudUser, setCloudUser] = useState<User | null>(null);
   const [cloudDisplayNameOverride, setCloudDisplayNameOverride] = useState<string | null>(null);
   const [isNewUserSession, setIsNewUserSession] = useState(false);
-  const [showLandingForSignedIn, setShowLandingForSignedIn] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    const params = new URLSearchParams(window.location.search);
-    return params.get('home') === '1' || window.location.hash === '#home';
-  });
+  const [showLandingForSignedIn, setShowLandingForSignedIn] = useState<boolean>(false);
 
   const [dataset, setDataset] = useState<WorkspaceDataset>(EMPTY_GUEST_WORKSPACE);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
-  const sandboxInitialized = useRef(false);
+  const sandboxActiveRef = useRef(false);
   const pendingDisplayNameRef = useRef<string | undefined>(undefined);
   const refreshTokenRef = useRef(0);
   const refreshInFlightRef = useRef<Promise<void> | null>(null);
@@ -352,38 +354,38 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setDataset(seed);
       await saveSandboxState(seed);
     }
+    sandboxActiveRef.current = true;
     try {
-      window.localStorage.setItem('invogen_sandbox_active', '1');
+      window.localStorage.removeItem('invogen_sandbox_active');
     } catch {
       // Ignore storage restriction
     }
+    replaceBrowserPath('/');
+    setShowLandingForSignedIn(false);
     setAuthMode('sandbox');
     setLoadingData(false);
   }, []);
 
-  // Firebase Auth listener + ?autostart=1 or persisted local sandbox session
+  // Smart Firebase Auth routing listener (demo sessions are never treated as permanently authenticated)
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const autoStart = params.get('autostart') === '1';
-    let hasActiveSandbox = false;
     try {
-      hasActiveSandbox = window.localStorage.getItem('invogen_sandbox_active') === '1';
+      window.localStorage.removeItem('invogen_sandbox_active');
     } catch {
-      hasActiveSandbox = false;
+      // Ignore storage restriction
     }
 
     let mounted = true;
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
       if (!mounted) return;
       if (user) {
         syncWarnedRef.current = false;
-        sandboxInitialized.current = false;
-        try {
-          window.localStorage.removeItem('invogen_sandbox_active');
-        } catch {
-          // Ignore storage restriction
-        }
+        sandboxActiveRef.current = false;
         void clearSandboxState().catch(() => {});
+        const requestedPage = parseWorkspacePageFromPath(window.location.pathname);
+        if (!requestedPage) {
+          replaceBrowserPath(WORKSPACE_PAGE_PATHS.dashboard);
+        }
+        setShowLandingForSignedIn(false);
         setLoadingData(true);
         setDataset((prev) =>
           prev.businessProfile.ownerId === user.uid
@@ -396,17 +398,15 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       } else {
         setCloudUser(null);
         setCloudDisplayNameOverride(null);
-        if ((autoStart || hasActiveSandbox) && !sandboxInitialized.current) {
-          sandboxInitialized.current = true;
-          await enterSandboxMode();
-        } else {
-          setAuthMode((prev) => {
-            if (prev === 'sandbox') return 'sandbox';
-            setDataset(createEmptyCloudWorkspace('guest'));
-            return 'guest';
-          });
+        if (!sandboxActiveRef.current) {
+          setShowLandingForSignedIn(false);
+          setDataset(createEmptyCloudWorkspace('guest'));
+          setAuthMode('guest');
+          if (normalizePathname(window.location.pathname) !== '/') {
+            replaceBrowserPath('/');
+          }
         }
-        if (mounted) setAuthReady(true);
+        setAuthReady(true);
       }
     });
 
@@ -414,7 +414,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       mounted = false;
       unsubscribe();
     };
-  }, [enterSandboxMode]);
+  }, []);
 
   const refreshWorkspaceData = useCallback(
     async (options?: { showSkeleton?: boolean }) => {
@@ -616,7 +616,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   // --- AUTH ACTIONS ---
   const activateCloudSession = useCallback((user: User, options?: { isNew?: boolean }) => {
-    sandboxInitialized.current = false;
+    sandboxActiveRef.current = false;
     syncWarnedRef.current = false;
     try {
       window.localStorage.removeItem('invogen_sandbox_active');
@@ -624,6 +624,9 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       // Ignore storage restriction
     }
     void clearSandboxState().catch(() => {});
+    if (!parseWorkspacePageFromPath(window.location.pathname)) {
+      replaceBrowserPath(WORKSPACE_PAGE_PATHS.dashboard);
+    }
     setLoadingData(true);
     setIsNewUserSession(Boolean(options?.isNew));
     setShowLandingForSignedIn(false);
@@ -728,14 +731,15 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, []);
 
   const logout = useCallback(async () => {
+    sandboxActiveRef.current = false;
+    setShowLandingForSignedIn(false);
+    replaceBrowserPath('/');
     if (authMode === 'cloud') {
       await signOut(auth);
       setCloudUser(null);
     }
     setCloudDisplayNameOverride(null);
-    sandboxInitialized.current = false;
     setIsNewUserSession(false);
-    setShowLandingForSignedIn(false);
     try {
       window.localStorage.removeItem('invogen_sandbox_active');
     } catch {
@@ -749,7 +753,9 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const deleteAccount = useCallback(async () => {
     if (authMode === 'sandbox') {
-      sandboxInitialized.current = false;
+      sandboxActiveRef.current = false;
+      setShowLandingForSignedIn(false);
+      replaceBrowserPath('/');
       await clearSandboxState().catch(() => {});
       try {
         window.localStorage.removeItem('invogen_sandbox_active');
@@ -773,8 +779,10 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         });
         throw err;
       }
+      sandboxActiveRef.current = false;
+      setShowLandingForSignedIn(false);
+      replaceBrowserPath('/');
       await signOut(auth).catch(() => {});
-      sandboxInitialized.current = false;
       try {
         window.localStorage.removeItem('invogen_sandbox_active');
       } catch {

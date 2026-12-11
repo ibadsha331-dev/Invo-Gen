@@ -15,12 +15,10 @@ import {
   Printer,
   Receipt,
   RotateCcw,
-  ScanLine,
   Search,
   Send,
   SlidersHorizontal,
   Trash2,
-  Upload,
   X,
   XCircle,
 } from 'lucide-react';
@@ -36,11 +34,9 @@ import {
   resolveInvoiceTheme,
 } from '../../lib/invoiceColors';
 import { generateInvoicePdf } from '../../lib/pdfGenerator';
-import { DocumentScannerModal, type OcrReviewedDraft } from '../invoices/DocumentScannerModal';
 import { InvoiceTemplateRenderer, TEMPLATE_CATALOG } from '../invoices/InvoiceTemplateRenderer';
 import { PaymentReceiptModal } from '../invoices/PaymentReceiptModal';
 import { TemplateGalleryCards } from '../invoices/TemplateGalleryCards';
-import { CsvImportModal } from '../modals/CsvImportModal';
 import { InlineSpinner, SubtleProgressBar } from '../ui/MotionPrimitives';
 import { ConfirmDialog, EmptyState, ModalPortal, StatusBadge } from '../ui/SharedUi';
 import { InvoiceEditorModal } from './InvoiceEditorModal';
@@ -117,10 +113,6 @@ export const InvoicesView: React.FC<{
     Boolean(initialOpenNew || prefillClientId)
   );
   const [editingInvoice, setEditingInvoice] = useState<Invoice | null>(null);
-  const [scannedDraft, setScannedDraft] = useState<OcrReviewedDraft | null>(null);
-  const [scanDraftKey, setScanDraftKey] = useState(0);
-  const [scannerOpen, setScannerOpen] = useState(false);
-  const [importOpen, setImportOpen] = useState(false);
   const [viewingInvoiceId, setViewingInvoiceId] = useState<string | null>(
     initialInvoiceId || null
   );
@@ -471,30 +463,15 @@ export const InvoicesView: React.FC<{
           </p>
         </div>
 
-        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 sm:gap-2.5 w-full sm:w-auto">
-          <button
-            type="button"
-            onClick={() => setScannerOpen(true)}
-            className="min-h-[42px] sm:min-h-0 justify-center px-3.5 sm:px-4 py-2.5 text-[13px] font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-1.5 transition-all hover:-translate-y-0.5 whitespace-nowrap"
-          >
-            <ScanLine className="w-3.5 h-3.5 text-[var(--pri)]" /> Scan document
-          </button>
-          <button
-            type="button"
-            onClick={() => setImportOpen(true)}
-            className="min-h-[42px] sm:min-h-0 justify-center px-3.5 sm:px-4 py-2.5 text-[13px] font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-1.5 transition-all hover:-translate-y-0.5 whitespace-nowrap"
-          >
-            <Upload className="w-3.5 h-3.5 text-[var(--mute)]" /> Import CSV
-          </button>
+        <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 w-full sm:w-auto">
           <button
             type="button"
             onClick={() => {
               setEditingInvoice(null);
-              setScannedDraft(null);
               setEditorDocType('quote');
               setEditorOpen(true);
             }}
-            className="min-h-[42px] sm:min-h-0 justify-center px-3.5 sm:px-4 py-2.5 text-[13px] font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-1.5 transition-all hover:-translate-y-0.5 whitespace-nowrap"
+            className="flex-1 sm:flex-initial min-h-[42px] sm:min-h-0 justify-center px-3.5 sm:px-4 py-2.5 text-[13px] font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-1.5 transition-all hover:-translate-y-0.5 whitespace-nowrap"
           >
             <Plus className="w-3.5 h-3.5 text-[var(--pri)]" /> New quote
           </button>
@@ -502,11 +479,10 @@ export const InvoicesView: React.FC<{
             type="button"
             onClick={() => {
               setEditingInvoice(null);
-              setScannedDraft(null);
               setEditorDocType('invoice');
               setEditorOpen(true);
             }}
-            className="col-span-2 sm:col-span-1 w-full sm:w-auto min-h-[44px] sm:min-h-0 justify-center px-[18px] py-2.5 text-[14px] font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center gap-2 transition-all hover:-translate-y-0.5 whitespace-nowrap"
+            className="flex-1 sm:flex-initial min-h-[44px] sm:min-h-0 justify-center px-[18px] py-2.5 text-[14px] font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center gap-2 transition-all hover:-translate-y-0.5 whitespace-nowrap"
           >
             <Plus className="w-[18px] h-[18px]" /> Create invoice
           </button>
@@ -1412,17 +1388,15 @@ export const InvoicesView: React.FC<{
         <InvoiceEditorModal
           key={
             editingInvoice?.id ||
-            (scannedDraft ? `ocr-${scanDraftKey}` : `new-${editorDocType}-${prefillClientId || 'default'}`)
+            `new-${editorDocType}-${prefillClientId || 'default'}`
           }
           open={editorOpen}
           editingInvoice={editingInvoice}
           initialDocumentType={editingInvoice ? (isQuoteDocument(editingInvoice) ? 'quote' : 'invoice') : editorDocType}
           prefillClientId={prefillClientId}
-          ocrDraft={editingInvoice ? null : scannedDraft}
           onClose={() => {
             setEditorOpen(false);
             setEditingInvoice(null);
-            setScannedDraft(null);
             onClearPrefills?.();
           }}
         />
@@ -1629,29 +1603,6 @@ export const InvoicesView: React.FC<{
         }
         colorTheme={settings.defaultColorTheme}
         onClose={() => setReceiptPayment(null)}
-      />
-
-      <CsvImportModal
-        open={importOpen}
-        mode="invoices"
-        defaultDocType={docFilter}
-        onClose={() => setImportOpen(false)}
-      />
-
-      <DocumentScannerModal
-        open={scannerOpen}
-        defaultCurrency={settings.defaultCurrency}
-        defaultTaxRate={settings.defaultTaxRate || 18}
-        defaultPaymentTerms={settings.defaultPaymentTerms || 'Net 15'}
-        onClose={() => setScannerOpen(false)}
-        onApplyDraft={(draft) => {
-          setScannedDraft(draft);
-          setScanDraftKey((k) => k + 1);
-          setEditingInvoice(null);
-          setEditorDocType(draft.documentType);
-          setScannerOpen(false);
-          setEditorOpen(true);
-        }}
       />
     </div>
   );

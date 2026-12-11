@@ -3,15 +3,53 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React from 'react';
+import React, { useEffect } from 'react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LandingPage } from './components/LandingPage';
 import { ToastContainer } from './components/ui/SharedUi';
 import { WorkspaceShell } from './components/WorkspaceShell';
 import { AppDataProvider, useAppData } from './context/AppDataContext';
+import {
+  WORKSPACE_PAGE_PATHS,
+  normalizePathname,
+  parseWorkspacePageFromPath,
+  replaceBrowserPath,
+} from './lib/routing';
 
 const RootRouter: React.FC = () => {
-  const { authMode, authReady, showLandingForSignedIn, toasts, dismissToast } = useAppData();
+  const {
+    authMode,
+    authReady,
+    showLandingForSignedIn,
+    setShowLandingForSignedIn,
+    toasts,
+    dismissToast,
+  } = useAppData();
+
+  useEffect(() => {
+    if (!authReady) return;
+    const onPopState = () => {
+      const pathname = normalizePathname(window.location.pathname);
+      if (authMode === 'guest') {
+        if (pathname !== '/') {
+          replaceBrowserPath('/');
+        }
+        return;
+      }
+      if (authMode === 'cloud') {
+        if (pathname === '/') {
+          setShowLandingForSignedIn(true);
+          return;
+        }
+        if (!parseWorkspacePageFromPath(pathname)) {
+          replaceBrowserPath(WORKSPACE_PAGE_PATHS.dashboard);
+        }
+        setShowLandingForSignedIn(false);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [authMode, authReady, setShowLandingForSignedIn]);
 
   if (!authReady) {
     return (

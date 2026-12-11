@@ -17,6 +17,12 @@ import {
 } from 'lucide-react';
 import { useAppData } from '../context/AppDataContext';
 import { isQuoteDocument } from '../lib/finance';
+import {
+  WORKSPACE_PAGE_PATHS,
+  parseWorkspacePageFromPath,
+  pushBrowserPath,
+  type WorkspacePageId,
+} from '../lib/routing';
 import { AuthModal } from './AuthModal';
 import { DashboardSkeleton } from './ui/MotionPrimitives';
 import { ModalPortal, SkeletonTable } from './ui/SharedUi';
@@ -29,14 +35,7 @@ import { SettingsView } from './views/SettingsView';
 import { TransactionsView } from './views/TransactionsView';
 import type { CurrencyCode, DocumentType } from '../types/models';
 
-type PageId =
-  | 'dashboard'
-  | 'invoices'
-  | 'clients'
-  | 'payments'
-  | 'transactions'
-  | 'reports'
-  | 'settings';
+type PageId = WorkspacePageId;
 
 const NAV_ITEMS: { id: PageId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'dashboard', label: 'Overview', icon: LayoutGrid },
@@ -66,13 +65,30 @@ export const WorkspaceShell: React.FC = () => {
     logout,
   } = useAppData();
 
-  const [activePage, setActivePage] = useState<PageId>('dashboard');
+  const [activePage, setActivePage] = useState<PageId>(() =>
+    authMode === 'cloud'
+      ? (parseWorkspacePageFromPath(window.location.pathname) ?? 'dashboard')
+      : 'dashboard'
+  );
   const [dashboardCurrency, setDashboardCurrency] = useState<CurrencyCode>(settings.defaultCurrency);
   const hasCustomDashCurrency = useRef(false);
-  const prevPageRef = useRef<PageId>('dashboard');
+  const prevPageRef = useRef<PageId>(activePage);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const mainScrollRef = useRef<HTMLDivElement>(null);
   const notifContainerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (authMode !== 'cloud') return;
+    const syncFromPath = () => {
+      const page = parseWorkspacePageFromPath(window.location.pathname);
+      if (page) {
+        setActivePage(page);
+      }
+    };
+    syncFromPath();
+    window.addEventListener('popstate', syncFromPath);
+    return () => window.removeEventListener('popstate', syncFromPath);
+  }, [authMode]);
 
   useEffect(() => {
     if (!hasCustomDashCurrency.current) {
@@ -138,6 +154,9 @@ export const WorkspaceShell: React.FC = () => {
 
   const navigate = (target: WorkspaceNavTarget) => {
     setActivePage(target.page);
+    if (authMode === 'cloud') {
+      pushBrowserPath(WORKSPACE_PAGE_PATHS[target.page]);
+    }
     setMobileNavOpen(false);
     setNotifOpen(false);
     setSelectedInvoiceId(target.page === 'invoices' ? target.invoiceId : undefined);
@@ -216,6 +235,7 @@ export const WorkspaceShell: React.FC = () => {
             type="button"
             onClick={() => {
               if (authMode === 'cloud') {
+                pushBrowserPath('/');
                 setShowLandingForSignedIn(true);
               } else {
                 navigate({ page: 'dashboard' });
@@ -573,6 +593,9 @@ export const WorkspaceShell: React.FC = () => {
                     setPrefillClientId(cid);
                     setOpenNewDocType('invoice');
                     setActivePage('invoices');
+                    if (authMode === 'cloud') {
+                      pushBrowserPath(WORKSPACE_PAGE_PATHS.invoices);
+                    }
                     setOpenNewInvoice(true);
                   }}
                 />

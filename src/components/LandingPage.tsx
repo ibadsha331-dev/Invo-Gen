@@ -3,6 +3,11 @@ import Lenis from 'lenis';
 import { ArrowRight, Menu, Plus, Sparkles, X } from 'lucide-react';
 import { useAppData } from '../context/AppDataContext';
 import { buildLandingGreeting } from '../lib/greetings';
+import {
+  WORKSPACE_PAGE_PATHS,
+  parseWorkspacePageFromPath,
+  replaceBrowserPath,
+} from '../lib/routing';
 import { AuthModal } from './AuthModal';
 import { EntryChoiceModal } from './EntryChoiceModal';
 
@@ -300,6 +305,9 @@ export const LandingPage: React.FC = () => {
   );
 
   const handleContinueToDashboard = () => {
+    if (!parseWorkspacePageFromPath(window.location.pathname)) {
+      replaceBrowserPath(WORKSPACE_PAGE_PATHS.dashboard);
+    }
     setShowLandingForSignedIn(false);
   };
 
