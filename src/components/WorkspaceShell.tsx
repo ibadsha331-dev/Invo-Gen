@@ -25,7 +25,7 @@ import {
 } from '../lib/routing';
 import { AuthModal } from './AuthModal';
 import { DashboardSkeleton } from './ui/MotionPrimitives';
-import { ModalPortal, SkeletonTable } from './ui/SharedUi';
+import { ConfirmDialog, ModalPortal, SkeletonTable } from './ui/SharedUi';
 import { ClientsView } from './views/ClientsView';
 import { DashboardView, type WorkspaceNavTarget } from './views/DashboardView';
 import { InvoicesView } from './views/InvoicesView';
@@ -137,6 +137,8 @@ export const WorkspaceShell: React.FC = () => {
   const [searchFocused, setSearchFocused] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [confirmSignOut, setConfirmSignOut] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const [avatarError, setAvatarError] = useState(false);
 
   useEffect(() => {
@@ -354,8 +356,16 @@ export const WorkspaceShell: React.FC = () => {
               type="button"
               aria-label="Sign out"
               title="Sign out"
-              onClick={() => void logout()}
-              className="p-1.5 rounded-full text-[var(--mute)] hover:text-[var(--bad)] hover:bg-[var(--c2)] transition-colors"
+              disabled={signingOut}
+              onClick={() => {
+                setMobileNavOpen(false);
+                if (authMode === 'sandbox') {
+                  void logout();
+                } else {
+                  setConfirmSignOut(true);
+                }
+              }}
+              className="p-1.5 rounded-full text-[var(--mute)] hover:text-[var(--bad)] hover:bg-[var(--c2)] transition-colors disabled:opacity-60"
             >
               <LogOut className="w-3.5 h-3.5" />
             </button>
@@ -449,9 +459,6 @@ export const WorkspaceShell: React.FC = () => {
                   placeholder="Search invoices"
                   className="bg-transparent border-0 outline-none w-full text-[13.5px] text-[var(--ink)] placeholder-[var(--mute)] min-w-0"
                 />
-                <kbd className="hidden md:inline-block text-[11px] font-medium px-1.5 py-0.5 rounded-[6px] border border-[var(--line)] text-[var(--mute)] shrink-0">
-                  ⌘K
-                </kbd>
               </label>
 
               {searchFocused && searchResults.length > 0 && (
@@ -603,6 +610,7 @@ export const WorkspaceShell: React.FC = () => {
               {activePage === 'payments' && (
                 <PaymentsView
                   initialOpenRecord={openNewPayment}
+                  onClearOpenRecord={() => setOpenNewPayment(false)}
                   onNavigate={navigate}
                 />
               )}
@@ -616,6 +624,28 @@ export const WorkspaceShell: React.FC = () => {
       </div>
 
       <AuthModal open={authModalOpen} onClose={() => setAuthModalOpen(false)} />
+
+      <ConfirmDialog
+        open={confirmSignOut && authMode === 'cloud'}
+        title="Sign out of your account?"
+        description="You will be signed out on this device and returned to the home page. Your cloud data stays safely saved."
+        confirmLabel="Sign Out"
+        destructive
+        busy={signingOut}
+        onCancel={() => {
+          if (!signingOut) setConfirmSignOut(false);
+        }}
+        onConfirm={async () => {
+          if (signingOut) return;
+          setSigningOut(true);
+          try {
+            await logout();
+            setConfirmSignOut(false);
+          } finally {
+            setSigningOut(false);
+          }
+        }}
+      />
     </div>
   );
 };

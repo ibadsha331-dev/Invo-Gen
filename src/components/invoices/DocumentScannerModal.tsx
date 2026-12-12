@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { CURRENCIES, CURRENCY_LIST, formatMoney } from '../../lib/currencies';
+import { addLocalDaysIso, toLocalIsoDate } from '../../lib/finance';
 import { generateId } from '../../lib/ids';
 import { InlineSpinner } from '../ui/MotionPrimitives';
 import { ModalPortal } from '../ui/SharedUi';
@@ -111,7 +112,7 @@ function normalizeIsoDate(raw: string | undefined, fallback: string): string {
   if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
   const dt = new Date(trimmed);
   if (!Number.isNaN(dt.getTime())) {
-    return dt.toISOString().slice(0, 10);
+    return toLocalIsoDate(dt);
   }
   return fallback;
 }
@@ -131,6 +132,8 @@ async function compressImageDataUrl(dataUrl: string, maxDim = 1800): Promise<{ d
         resolve({ dataUrl, mimeType: 'image/jpeg' });
         return;
       }
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, w, h);
       ctx.drawImage(img, 0, 0, w, h);
       const out = canvas.toDataURL('image/jpeg', 0.88);
       resolve({ dataUrl: out, mimeType: 'image/jpeg' });
@@ -305,8 +308,8 @@ export const DocumentScannerModal: React.FC<{
       }
 
       const ext = json.extraction;
-      const todayIso = new Date().toISOString().slice(0, 10);
-      const dueFallback = new Date(Date.now() + 15 * 86400000).toISOString().slice(0, 10);
+      const todayIso = toLocalIsoDate();
+      const dueFallback = addLocalDaysIso(15);
       const extractedCurrency = normalizeCurrency(ext.currency, defaultCurrency);
       const extractedTaxRate =
         typeof ext.taxRate === 'number' && Number.isFinite(ext.taxRate) && ext.taxRate >= 0

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  addLocalDaysIso,
   calculateLineItem,
   calculateInvoiceTotals,
   computeInvoiceStatus,
@@ -9,8 +10,14 @@ import {
   computeNextReceiptNumber,
   getPaymentReceiptNumber,
   isQuoteDocument,
+  toLocalIsoDate,
+  toLocalYearMonth,
 } from './finance';
-import { computeDashboardMetrics } from './analytics';
+import {
+  computeDashboardMetrics,
+  computeRevenueTimeSeries,
+  resolveDateRange,
+} from './analytics';
 import {
   CLIENTS_SAMPLE_CSV,
   INVOICES_SAMPLE_CSV,
@@ -676,3 +683,142 @@ test('payment deletion reverts invoice status from Paid to Partially Paid, Sent,
     'Overdue'
   );
 });
+
+test('local date helpers format calendar dates without UTC drift', () => {
+  const sampleDate = new Date(2026, 2, 15, 0, 30, 0); // March 15 2026 00:30 local
+  assert.equal(toLocalIsoDate(sampleDate), '2026-03-15');
+  assert.equal(toLocalYearMonth(sampleDate), '2026-03');
+  assert.equal(addLocalDaysIso(17, sampleDate), '2026-04-01');
+});
+
+test('resolveDateRange and computeRevenueTimeSeries exclude drafts, cancelled invoices, and quotes', () => {
+  const range = resolveDateRange('this_month', undefined, undefined, new Date(2026, 10, 20));
+  assert.ok(range);
+  assert.equal(range.start, '2026-11-01');
+  assert.equal(range.end, '2026-11-30');
+
+  const invoices: Invoice[] = [
+    {
+      id: 'inv_a',
+      ownerId: 'u1',
+      clientId: 'c1',
+      documentType: 'invoice',
+      invoiceNumber: 'INV-101',
+      templateId: 'bold-statement',
+      status: 'Paid',
+      issueDate: '2026-11-05',
+      dueDate: '2026-11-20',
+      currency: 'INR',
+      taxMode: 'exclusive',
+      discountType: 'fixed',
+      discountValue: 0,
+      invoiceTaxRate: 0,
+      additionalCharges: 0,
+      subtotal: 12000,
+      totalDiscounts: 0,
+      totalTaxes: 0,
+      grandTotal: 12000,
+      amountPaid: 12000,
+      outstandingBalance: 0,
+      businessSnapshot: { businessName: 'Studio' },
+      clientSnapshot: { name: 'A' },
+    },
+    {
+      id: 'inv_cancel',
+      ownerId: 'u1',
+      clientId: 'c1',
+      documentType: 'invoice',
+      invoiceNumber: 'INV-102',
+      templateId: 'bold-statement',
+      status: 'Cancelled',
+      issueDate: '2026-11-06',
+      dueDate: '2026-11-21',
+      currency: 'INR',
+      taxMode: 'exclusive',
+      discountType: 'fixed',
+      discountValue: 0,
+      invoiceTaxRate: 0,
+      additionalCharges: 0,
+      subtotal: 99000,
+      totalDiscounts: 0,
+      totalTaxes: 0,
+      grandTotal: 99000,
+      amountPaid: 0,
+      outstandingBalance: 0,
+      businessSnapshot: { businessName: 'Studio' },
+      clientSnapshot: { name: 'A' },
+    },
+    {
+      id: 'qt_1',
+      ownerId: 'u1',
+      clientId: 'c1',
+      documentType: 'quote',
+      invoiceNumber: 'QT-101',
+      templateId: 'bold-statement',
+      status: 'Sent',
+      issueDate: '2026-11-07',
+      dueDate: '2026-11-25',
+      currency: 'INR',
+      taxMode: 'exclusive',
+      discountType: 'fixed',
+      discountValue: 0,
+      invoiceTaxRate: 0,
+      additionalCharges: 0,
+      subtotal: 55000,
+      totalDiscounts: 0,
+      totalTaxes: 0,
+      grandTotal: 55000,
+      amountPaid: 0,
+      outstandingBalance: 55000,
+      businessSnapshot: { businessName: 'Studio' },
+      clientSnapshot: { name: 'A' },
+    },
+  ];
+  const payments: Payment[] = [
+    {
+      id: 'p_a',
+      ownerId: 'u1',
+      invoiceId: 'inv_a',
+      clientId: 'c1',
+      amount: 12000,
+      currency: 'INR',
+      paymentDate: '2026-11-10',
+      method: 'UPI',
+    },
+  ];
+
+  const monthly = computeRevenueTimeSeries({
+    invoices,
+    payments,
+    currency: 'INR',
+    granularity: 'monthly',
+  });
+  assert.equal(monthly.length, 1);
+  assert.equal(monthly[0].key, '2026-11');
+  assert.equal(monthly[0].billed, 12000);
+  assert.equal(monthly[0].collected, 12000);
+});
+
+test('createSeedWorkspace generates isolated fresh copies so demo session mutations never leak', () => {
+  const sessionA = createSeedWorkspace('sandbox_user');
+  const originalInvoiceCount = sessionA.invoices.length;
+  const originalClientCount = sessionA.clients.length;
+  const originalPaymentCount = sessionA.payments.length;
+  const originalBizName = sessionA.businessProfile.businessName;
+
+  sessionA.businessProfile.businessName = 'Modified Demo Studio';
+  sessionA.settings.theme = 'dark';
+  sessionA.settings.nextInvoiceNumber = 9999;
+  sessionA.clients.pop();
+  sessionA.invoices.pop();
+  sessionA.payments.pop();
+
+  const sessionB = createSeedWorkspace('sandbox_user');
+  assert.equal(sessionB.businessProfile.businessName, originalBizName);
+  assert.equal(sessionB.settings.theme, 'light');
+  assert.equal(sessionB.settings.nextInvoiceNumber, 1014);
+  assert.equal(sessionB.invoices.length, originalInvoiceCount);
+  assert.equal(sessionB.clients.length, originalClientCount);
+  assert.equal(sessionB.payments.length, originalPaymentCount);
+});
+

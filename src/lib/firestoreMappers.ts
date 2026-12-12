@@ -1,3 +1,4 @@
+import { toLocalIsoDate } from './finance';
 import { INVOICE_THEME_PRESETS, normalizeTemplateId } from './invoiceColors';
 import type {
   ActivityLog,
@@ -467,8 +468,8 @@ export function toInvoiceCreateDoc(
     templateId: normalizeTemplateId(invoice.templateId),
     accentColor: str(invoice.accentColor || invoice.colorTheme?.primary || '', 16),
     status: sanitizeInvoiceStatus(invoice.status, 'Draft'),
-    issueDate: sanitizeDateStr(invoice.issueDate, new Date().toISOString().slice(0, 10)),
-    dueDate: sanitizeDateStr(invoice.dueDate, new Date().toISOString().slice(0, 10)),
+    issueDate: sanitizeDateStr(invoice.issueDate, toLocalIsoDate()),
+    dueDate: sanitizeDateStr(invoice.dueDate, toLocalIsoDate()),
     currency: sanitizeCurrency(invoice.currency, 'INR'),
     paymentTerms: str(invoice.paymentTerms, 160),
     referenceNumber: str(invoice.referenceNumber, 80),
@@ -561,7 +562,7 @@ export function toPaymentCreateDoc(uid: string, payment: Payment): Record<string
     clientName: str(payment.clientName, 160),
     amount: Math.max(0.01, num(payment.amount, 0.01)),
     currency: sanitizeCurrency(payment.currency, 'INR'),
-    paymentDate: sanitizeDateStr(payment.paymentDate, new Date().toISOString().slice(0, 10)),
+    paymentDate: sanitizeDateStr(payment.paymentDate, toLocalIsoDate()),
     method: sanitizePaymentMethod(payment.method, 'Bank Transfer'),
     referenceNumber: str(payment.referenceNumber, 120),
     notes: str(payment.notes, 1000),
@@ -591,7 +592,7 @@ export function toTransactionCreateDoc(uid: string, tx: Transaction): Record<str
   const txType: TransactionType = VALID_TX_TYPES.has(tx.type) ? tx.type : 'Income';
   const out: Record<string, unknown> = {
     ownerId: uid,
-    date: sanitizeDateStr(tx.date, new Date().toISOString().slice(0, 10)),
+    date: sanitizeDateStr(tx.date, toLocalIsoDate()),
     description: reqStr(tx.description, 300, 'Transaction'),
     clientName: str(tx.clientName, 160),
     invoiceNumber: str(tx.invoiceNumber, 40),
@@ -610,7 +611,7 @@ export function toTransactionCreateDoc(uid: string, tx: Transaction): Record<str
 export function toTransactionUpdateDoc(tx: Transaction): Record<string, unknown> {
   const txType: TransactionType = VALID_TX_TYPES.has(tx.type) ? tx.type : 'Income';
   return {
-    date: sanitizeDateStr(tx.date, new Date().toISOString().slice(0, 10)),
+    date: sanitizeDateStr(tx.date, toLocalIsoDate()),
     description: reqStr(tx.description, 300, 'Transaction'),
     type: txType,
     amount: num(tx.amount, 0),

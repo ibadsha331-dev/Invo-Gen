@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowLeftRight, Download, Plus, Search, Trash2 } from 'lucide-react';
+import { ArrowLeftRight, Download, Plus, Search, Trash2, X } from 'lucide-react';
 import { useAppData } from '../../context/AppDataContext';
 import { CURRENCY_LIST, formatMoney } from '../../lib/currencies';
 import { buildCsv, downloadCsv } from '../../lib/csv';
+import { toLocalIsoDate } from '../../lib/finance';
 import { extractReadableError } from '../../lib/firebase';
 import { InlineSpinner } from '../ui/MotionPrimitives';
 import { ConfirmDialog, EmptyState, ModalPortal, StatusBadge } from '../ui/SharedUi';
@@ -41,7 +42,7 @@ export const TransactionsView: React.FC = () => {
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(() => toLocalIsoDate());
   const [description, setDescription] = useState('');
   const [type, setType] = useState<TransactionType>('Manual Entry');
   const [amount, setAmount] = useState('');
@@ -49,7 +50,21 @@ export const TransactionsView: React.FC = () => {
   const [method, setMethod] = useState<PaymentMethod>('UPI');
   const [clientId, setClientId] = useState('');
   const [notes, setNotes] = useState('');
+  const [formError, setFormError] = useState('');
   const [saving, setSaving] = useState(false);
+
+  const openNewModal = () => {
+    setFormError('');
+    setDate(toLocalIsoDate());
+    setDescription('');
+    setType('Manual Entry');
+    setAmount('');
+    setCurrency(settings.defaultCurrency);
+    setMethod(settings.defaultCurrency === 'INR' ? 'UPI' : 'Bank Transfer');
+    setClientId('');
+    setNotes('');
+    setModalOpen(true);
+  };
 
   const typeCounts = useMemo(() => {
     const counts: Record<string, number> = { ALL: transactions.length };
@@ -78,7 +93,16 @@ export const TransactionsView: React.FC = () => {
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!description.trim()) return;
+    setFormError('');
+    if (!description.trim()) {
+      setFormError('Description is required.');
+      return;
+    }
+    const parsedAmt = Number(amount);
+    if (!Number.isFinite(parsedAmt) || parsedAmt <= 0) {
+      setFormError('Amount must be greater than zero.');
+      return;
+    }
     setSaving(true);
     try {
       const cli = clients.find((c) => c.id === clientId);
@@ -86,7 +110,7 @@ export const TransactionsView: React.FC = () => {
         date,
         description: description.trim(),
         type,
-        amount: Number(amount) || 0,
+        amount: parsedAmt,
         currency,
         method,
         clientId: clientId || undefined,
@@ -98,9 +122,11 @@ export const TransactionsView: React.FC = () => {
       setAmount('');
       setNotes('');
     } catch (err) {
+      const msg = extractReadableError(err, 'Please try again.');
+      setFormError(msg);
       pushToast({
         title: 'Could not save transaction',
-        description: extractReadableError(err, 'Please try again.'),
+        description: msg,
         variant: 'error',
       });
     } finally {
@@ -133,7 +159,7 @@ export const TransactionsView: React.FC = () => {
         t.method,
       ])
     );
-    downloadCsv(`invo-gen-transactions-${new Date().toISOString().slice(0, 10)}.csv`, csv);
+    downloadCsv(`invo-gen-transactions-${toLocalIsoDate()}.csv`, csv);
   };
 
   const controlCls =
@@ -172,7 +198,7 @@ export const TransactionsView: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => setModalOpen(true)}
+            onClick={openNewModal}
             className="flex-1 sm:flex-initial min-h-[44px] sm:min-h-0 justify-center px-[18px] py-2.5 text-[14px] font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center gap-2 transition-all hover:-translate-y-0.5 whitespace-nowrap"
           >
             <Plus className="w-[18px] h-[18px]" /> Add entry
@@ -262,7 +288,7 @@ export const TransactionsView: React.FC = () => {
             title="No transactions match"
             description="Record manual income, refunds, or adjustments, or log invoice payments."
             actionLabel="Add entry"
-            onAction={() => setModalOpen(true)}
+            onAction={openNewModal}
             icon={<ArrowLeftRight className="w-8 h-8" />}
           />
         ) : (
@@ -404,9 +430,28 @@ export const TransactionsView: React.FC = () => {
               onSubmit={handleAdd}
               className="my-auto w-full max-w-md bg-[var(--card)] border border-[var(--line)] rounded-[20px] p-5 sm:p-6 shadow-[var(--sh)] space-y-4 text-[var(--ink)]"
             >
-              <h2 id="tx-modal-title" className="font-display text-lg font-semibold">
-                Add ledger entry
-              </h2>
+              <div className="flex items-center justify-between gap-3">
+                <h2 id="tx-modal-title" className="font-display text-lg font-semibold">
+                  Add ledger entry
+                </h2>
+                <button
+                  type="button"
+                  disabled={saving}
+                  aria-label="Close transaction modal"
+                  onClick={() => setModalOpen(false)}
+                  className="w-8 h-8 grid place-items-center rounded-full text-[var(--mute)] hover:text-[var(--ink)] hover:bg-[var(--c2)] transition-colors shrink-0 disabled:opacity-50"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              {formError && (
+                <p
+                  role="alert"
+                  className="text-xs rounded-[10px] border border-[var(--bad)]/35 bg-[var(--bad)]/10 text-[var(--bad)] px-3 py-2"
+                >
+                  {formError}
+                </p>
+              )}
               <div>
                 <label htmlFor="tx-desc" className={labelCls}>
                   Description *

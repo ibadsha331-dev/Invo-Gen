@@ -244,18 +244,17 @@ html.dark .ig-av {
   background: var(--on);
 }
 
-@keyframes igChartDraw {
+@keyframes igChartFlow {
   0% {
-    stroke-dasharray: 1;
-    stroke-dashoffset: 1;
+    clip-path: inset(-16px 100% -16px -8px);
+    opacity: 0.45;
   }
-  99% {
-    stroke-dasharray: 1;
-    stroke-dashoffset: 0;
+  18% {
+    opacity: 1;
   }
   100% {
-    stroke-dasharray: none;
-    stroke-dashoffset: 0;
+    clip-path: inset(-16px -8px -16px -8px);
+    opacity: 1;
   }
 }
 
@@ -277,13 +276,17 @@ html.dark .ig-av {
   }
 }
 
+.ig-chart-flow {
+  animation: igChartFlow 1.25s cubic-bezier(0.37, 0, 0.2, 1) both;
+  will-change: clip-path, opacity;
+}
+
 .ig-chart-ln {
   fill: none;
   stroke: var(--pri);
   stroke-width: 2.25;
   stroke-linecap: round;
   stroke-linejoin: round;
-  animation: igChartDraw 1.5s cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
 }
 
 html.dark .ig-chart-ln {
@@ -291,7 +294,11 @@ html.dark .ig-chart-ln {
 }
 
 .ig-chart-ar {
-  animation: igFadeIn 1.3s 0.2s both;
+  opacity: 1;
+}
+
+.ig-chart-marker {
+  animation: igFadeIn 450ms 480ms cubic-bezier(0.4, 0, 0.2, 1) both;
 }
 
 .ig-meter-bar {
@@ -388,6 +395,10 @@ html.dark .ig-chart-ln {
   .box-hover:hover {
     transform: none !important;
   }
+  .ig-chart-flow {
+    clip-path: none !important;
+    opacity: 1 !important;
+  }
   .ig-chart-ln {
     stroke-dasharray: none !important;
   }
@@ -401,8 +412,28 @@ html.dark .ig-chart-ln {
   .no-print {
     display: none !important;
   }
+  body:has(.print-only-sheet) > #root {
+    display: none !important;
+  }
+  .print-modal-backdrop {
+    position: static !important;
+    inset: auto !important;
+    overflow: visible !important;
+    height: auto !important;
+    display: block !important;
+    background: transparent !important;
+    backdrop-filter: none !important;
+  }
+  .print-modal-scroll {
+    display: block !important;
+    overflow: visible !important;
+    height: auto !important;
+    padding: 0 !important;
+    background: transparent !important;
+  }
   .print-only-sheet {
     box-shadow: none !important;
+    border-color: transparent !important;
     margin: 0 !important;
     padding: 0 !important;
     width: 100% !important;

@@ -176,6 +176,10 @@ service cloud.firestore {
         );
     }
 
+    function isValidHexStr(v) {
+      return v is string && v.size() <= 16;
+    }
+
     function isValidColorTheme(t) {
       return t is map
         && t.keys().hasAll([
@@ -190,7 +194,16 @@ service cloud.firestore {
         ])
         && (!('presetId' in t) || (t.presetId is string && t.presetId.size() <= 48))
         && t.name is string && t.name.size() >= 1 && t.name.size() <= 60
-        && t.primary is string && t.primary.size() <= 16;
+        && isValidHexStr(t.primary)
+        && isValidHexStr(t.darkPrimary)
+        && isValidHexStr(t.secondary)
+        && isValidHexStr(t.lightBg)
+        && isValidHexStr(t.surface)
+        && isValidHexStr(t.tableHeader)
+        && isValidHexStr(t.totalHighlight)
+        && isValidHexStr(t.border)
+        && isValidHexStr(t.textPrimary)
+        && isValidHexStr(t.textInverse);
     }
 
     function isValidSavedThemes(listVal) {
@@ -421,6 +434,10 @@ service cloud.firestore {
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
+        && (
+          incoming().email == existing().email
+          || ('email' in request.auth.token && incoming().email == request.auth.token.email)
+        )
         && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'updatedAt']);
       allow delete: if isVerified() && isValidId(userId) && request.auth.uid == userId;
     }
@@ -555,9 +572,14 @@ service cloud.firestore {
           && isValidInvoiceItem(incoming(), invoiceId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && ownsInvoiceOrCreatedInBatch(invoiceId);
+          && ownsInvoiceOrCreatedInBatch(invoiceId)
+          && (
+            !exists(/databases/$(database)/documents/invoices/$(invoiceId))
+            || get(/databases/$(database)/documents/invoices/$(invoiceId)).data.status != 'Cancelled'
+          );
         allow update: if isVerified() && isValidId(invoiceId) && isValidId(itemId)
           && get(/databases/$(database)/documents/invoices/$(invoiceId)).data.ownerId == request.auth.uid
+          && get(/databases/$(database)/documents/invoices/$(invoiceId)).data.status != 'Cancelled'
           && isValidInvoiceItem(incoming(), invoiceId)
           && incoming().ownerId == existing().ownerId
           && incoming().invoiceId == existing().invoiceId
@@ -568,7 +590,14 @@ service cloud.firestore {
             'discountType', 'discountValue', 'taxRate', 'lineTotal', 'updatedAt'
           ]);
         allow delete: if isVerified() && isValidId(invoiceId) && isValidId(itemId)
-          && get(/databases/$(database)/documents/invoices/$(invoiceId)).data.ownerId == request.auth.uid;
+          && get(/databases/$(database)/documents/invoices/$(invoiceId)).data.ownerId == request.auth.uid
+          && (
+            get(/databases/$(database)/documents/invoices/$(invoiceId)).data.status != 'Cancelled'
+            || (
+              exists(/databases/$(database)/documents/users/$(request.auth.uid))
+              && !existsAfter(/databases/$(database)/documents/users/$(request.auth.uid))
+            )
+          );
       }
     }
 

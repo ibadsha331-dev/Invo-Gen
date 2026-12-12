@@ -286,3 +286,19 @@ test('asset URL allowlist rejects arbitrary insecure http and javascript URLs wh
   });
   assert.equal(settingsHttps.upiStaticQrDataUrl, 'https://cdn.example.com/qr.png');
 });
+
+test('settings mappers preserve quote sequence fields and clamp invalid numbers safely', () => {
+  const created = toSettingsCreateDoc('uid_abc', {
+    quotePrefix: 'EST',
+    nextQuoteNumber: 2050,
+  });
+  assert.equal(created.quotePrefix, 'EST');
+  assert.equal(created.nextQuoteNumber, 2050);
+
+  const patched = toSettingsUpdateDoc({
+    quotePrefix: 'QTN',
+    nextQuoteNumber: 0,
+  });
+  assert.equal(patched.quotePrefix, 'QTN');
+  assert.equal(patched.nextQuoteNumber, 1);
+});

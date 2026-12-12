@@ -10,6 +10,7 @@ import {
   type User,
 } from 'firebase/auth';
 import {
+  addLocalDaysIso,
   calculateInvoiceTotals,
   computeInvoiceStatus,
   computeNextInvoiceNumber,
@@ -20,6 +21,7 @@ import {
   isQuoteDocument,
   normalizeItemsWithTotals,
   roundCurrency,
+  toLocalIsoDate,
 } from '../lib/finance';
 import { auth, extractReadableError, googleProvider, testConnection } from '../lib/firebase';
 import {
@@ -35,10 +37,10 @@ import {
   fetchWorkspaceDataset,
   importClientsBatchFirestore,
   importInvoicesBatchFirestore,
-  loadSampleDataIntoFirestore,
   markAllNotificationsReadFirestore,
   markNotificationReadFirestore,
   recordPaymentAtomicFirestore,
+  resetCloudWorkspaceFirestore,
   saveClientFirestore,
   saveInvoiceAtomicFirestore,
   saveTransactionFirestore,
@@ -57,7 +59,7 @@ import {
   parseWorkspacePageFromPath,
   replaceBrowserPath,
 } from '../lib/routing';
-import { clearSandboxState, loadSandboxState, saveSandboxState } from '../lib/sandboxDb';
+import { clearSandboxState } from '../lib/sandboxDb';
 import {
   createEmptyCloudWorkspace,
   createSeedWorkspace,
@@ -121,7 +123,7 @@ interface AppDataContextValue {
   sendPasswordReset: (email: string) => Promise<void>;
   enterSandboxMode: () => Promise<void>;
   resetSandboxData: () => Promise<void>;
-  loadSampleDataIntoCloud: () => Promise<void>;
+  resetAllData: () => Promise<void>;
   logout: () => Promise<void>;
   deleteAccount: () => Promise<void>;
 
@@ -249,6 +251,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [dataset, setDataset] = useState<WorkspaceDataset>(EMPTY_GUEST_WORKSPACE);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const sandboxActiveRef = useRef(false);
+  const sandboxSessionEpochRef = useRef(0);
   const pendingDisplayNameRef = useRef<string | undefined>(undefined);
   const refreshTokenRef = useRef(0);
   const refreshInFlightRef = useRef<Promise<void> | null>(null);
@@ -273,95 +276,103 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  // Apply theme class to document root
+  // Apply theme class to document root (and follow OS scheme when 'ig-theme-mode' === 'system' outside Demo Mode)
   useEffect(() => {
     const html = document.documentElement;
-    if (dataset.settings.theme === 'light') {
-      html.classList.remove('dark');
-    } else {
-      html.classList.add('dark');
-    }
-    try {
-      window.localStorage.setItem('ig-theme', dataset.settings.theme === 'light' ? 'light' : 'dark');
-    } catch {
-      // Ignore storage restriction
-    }
-  }, [dataset.settings.theme]);
+    const mql = window.matchMedia?.('(prefers-color-scheme: dark)');
+
+    const applyResolved = () => {
+      let mode: string | null = null;
+      if (authMode !== 'sandbox') {
+        try {
+          mode = window.localStorage.getItem('ig-theme-mode');
+        } catch {
+          mode = null;
+        }
+      }
+      const effectiveTheme =
+        authMode !== 'sandbox' && mode === 'system'
+          ? mql?.matches
+            ? 'dark'
+            : 'light'
+          : dataset.settings.theme === 'dark'
+            ? 'dark'
+            : 'light';
+
+      if (effectiveTheme === 'light') {
+        html.classList.remove('dark');
+      } else {
+        html.classList.add('dark');
+      }
+      if (authMode !== 'sandbox') {
+        try {
+          window.localStorage.setItem('ig-theme', effectiveTheme);
+        } catch {
+          // Ignore storage restriction
+        }
+      }
+    };
+
+    applyResolved();
+    const handleOsChange = () => applyResolved();
+    mql?.addEventListener?.('change', handleOsChange);
+    return () => {
+      mql?.removeEventListener?.('change', handleOsChange);
+    };
+  }, [authMode, dataset.settings.theme]);
 
   // Boot Firestore connectivity check once
   useEffect(() => {
     void testConnection();
   }, []);
 
-  // Persist Sandbox dataset in IndexedDB whenever mutated in sandbox mode
-  const persistSandbox = useCallback((next: WorkspaceDataset) => {
+  // Demo sessions stay strictly ephemeral in memory and never persist visitor changes across sessions
+  const persistSandbox = useCallback((next: WorkspaceDataset, expectedEpoch?: number): boolean => {
+    if (!sandboxActiveRef.current) return false;
+    if (expectedEpoch !== undefined && sandboxSessionEpochRef.current !== expectedEpoch) {
+      return false;
+    }
     setDataset(next);
-    void saveSandboxState(next);
+    return true;
   }, []);
 
   const updateSandboxDataset = useCallback(
-    (updater: (prev: WorkspaceDataset) => WorkspaceDataset) => {
+    (updater: (prev: WorkspaceDataset) => WorkspaceDataset, expectedEpoch?: number): boolean => {
+      if (!sandboxActiveRef.current) return false;
+      if (expectedEpoch !== undefined && sandboxSessionEpochRef.current !== expectedEpoch) {
+        return false;
+      }
       setDataset((prev) => {
-        const next = updater(prev);
-        void saveSandboxState(next);
-        return next;
+        if (!sandboxActiveRef.current) return prev;
+        if (expectedEpoch !== undefined && sandboxSessionEpochRef.current !== expectedEpoch) {
+          return prev;
+        }
+        return updater(prev);
       });
+      return true;
     },
     []
   );
 
   const enterSandboxMode = useCallback(async () => {
-    setLoadingData(true);
-    let preferredTheme: 'light' | 'dark' = 'light';
-    try {
-      const storedTheme = window.localStorage.getItem('ig-theme');
-      if (storedTheme === 'light' || storedTheme === 'dark') {
-        preferredTheme = storedTheme;
-      }
-    } catch {
-      preferredTheme = 'light';
-    }
-    const stored = await loadSandboxState<WorkspaceDataset>();
-    if (
-      stored &&
-      stored.businessProfile &&
-      stored.settings &&
-      stored.businessProfile.businessName !== 'Aarav Mehta Studio'
-    ) {
-      setDataset({
-        ...stored,
-        invoices: (stored.invoices || []).map((inv) => ({
-          ...inv,
-          templateId: normalizeTemplateId(inv.templateId),
-        })),
-        settings: {
-          ...createEmptyCloudWorkspace('sandbox_user').settings,
-          ...stored.settings,
-          defaultTemplate: normalizeTemplateId(stored.settings.defaultTemplate),
-          quotePrefix: stored.settings.quotePrefix || 'QT',
-          nextQuoteNumber: stored.settings.nextQuoteNumber ?? 1001,
-          theme: stored.settings.theme === 'dark' ? 'dark' : 'light',
-          defaultTaxEnabled: stored.settings.defaultTaxEnabled ?? false,
-          defaultTaxLabel: stored.settings.defaultTaxLabel || 'GST',
-          upiQrMode: stored.settings.upiQrMode || 'dynamic',
-          upiInstructions: stored.settings.upiInstructions || '',
-          customThemes: stored.settings.customThemes || [],
-        },
-      });
-    } else {
-      const seed = createSeedWorkspace('sandbox_user');
-      seed.settings.theme = preferredTheme;
-      setDataset(seed);
-      await saveSandboxState(seed);
-    }
+    const epoch = ++sandboxSessionEpochRef.current;
     sandboxActiveRef.current = true;
+    setLoadingData(true);
+    await clearSandboxState().catch(() => {});
+    if (!sandboxActiveRef.current || sandboxSessionEpochRef.current !== epoch) {
+      setLoadingData(false);
+      return;
+    }
+    const freshSeed = createSeedWorkspace('sandbox_user');
     try {
       window.localStorage.removeItem('invogen_sandbox_active');
     } catch {
       // Ignore storage restriction
     }
     replaceBrowserPath('/');
+    setIsNewUserSession(false);
     setShowLandingForSignedIn(false);
+    setDataset(freshSeed);
     setAuthMode('sandbox');
     setLoadingData(false);
   }, []);
@@ -379,6 +390,9 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (!mounted) return;
       if (user) {
         syncWarnedRef.current = false;
+        if (sandboxActiveRef.current) {
+          sandboxSessionEpochRef.current += 1;
+        }
         sandboxActiveRef.current = false;
         void clearSandboxState().catch(() => {});
         const requestedPage = parseWorkspacePageFromPath(window.location.pathname);
@@ -458,14 +472,18 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
               };
             });
           } else if (authMode === 'sandbox') {
+            const epoch = sandboxSessionEpochRef.current;
             await new Promise<void>((resolve) =>
               window.setTimeout(resolve, showSkeleton ? 170 : 0)
             );
-            if (token !== refreshTokenRef.current) return;
-            setDataset((prev) => {
-              void saveSandboxState(prev);
-              return { ...prev };
-            });
+            if (
+              token !== refreshTokenRef.current ||
+              !sandboxActiveRef.current ||
+              sandboxSessionEpochRef.current !== epoch
+            ) {
+              return;
+            }
+            setDataset((prev) => ({ ...prev }));
           }
         } catch (err) {
           const msg = extractReadableError(err, 'Workspace refresh failed.');
@@ -597,25 +615,24 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           ].slice(0, 100),
         }));
         await appendActivityLogFirestore(cloudUser.uid, { id, ...entry });
-      } else {
-        setDataset((prev) => {
-          const next = {
-            ...prev,
-            activityLogs: [
-              { id, ownerId: 'sandbox_user', ...entry, createdAt: now },
-              ...prev.activityLogs,
-            ].slice(0, 60),
-          };
-          void saveSandboxState(next);
-          return next;
-        });
+      } else if (authMode === 'sandbox' && sandboxActiveRef.current) {
+        updateSandboxDataset((prev) => ({
+          ...prev,
+          activityLogs: [
+            { id, ownerId: 'sandbox_user', ...entry, createdAt: now },
+            ...prev.activityLogs,
+          ].slice(0, 60),
+        }));
       }
     },
-    [authMode, cloudUser]
+    [authMode, cloudUser, updateSandboxDataset]
   );
 
   // --- AUTH ACTIONS ---
   const activateCloudSession = useCallback((user: User, options?: { isNew?: boolean }) => {
+    if (sandboxActiveRef.current) {
+      sandboxSessionEpochRef.current += 1;
+    }
     sandboxActiveRef.current = false;
     syncWarnedRef.current = false;
     try {
@@ -731,6 +748,10 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, []);
 
   const logout = useCallback(async () => {
+    const wasSandbox = authMode === 'sandbox' || sandboxActiveRef.current;
+    if (wasSandbox) {
+      sandboxSessionEpochRef.current += 1;
+    }
     sandboxActiveRef.current = false;
     setShowLandingForSignedIn(false);
     replaceBrowserPath('/');
@@ -753,6 +774,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const deleteAccount = useCallback(async () => {
     if (authMode === 'sandbox') {
+      sandboxSessionEpochRef.current += 1;
       sandboxActiveRef.current = false;
       setShowLandingForSignedIn(false);
       replaceBrowserPath('/');
@@ -762,6 +784,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       } catch {
         // Ignore storage restriction
       }
+      setIsNewUserSession(false);
       setDataset(createEmptyCloudWorkspace('guest'));
       setAuthMode('guest');
       pushToast({ title: 'Sandbox workspace cleared', variant: 'info' });
@@ -797,25 +820,65 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, [authMode, cloudUser, pushToast]);
 
   const resetSandboxData = useCallback(async () => {
+    if (!sandboxActiveRef.current) return;
     const fresh = createSeedWorkspace('sandbox_user');
-    persistSandbox(fresh);
-    pushToast({ title: 'Sandbox workspace reset to defaults', variant: 'info' });
+    await clearSandboxState().catch(() => {});
+    if (!persistSandbox(fresh)) return;
+    pushToast({ title: 'Starter studio data loaded', variant: 'info' });
   }, [persistSandbox, pushToast]);
 
-  const loadSampleDataIntoCloud = useCallback(async () => {
+  const resetAllData = useCallback(async () => {
+    if (authMode === 'sandbox') {
+      if (!sandboxActiveRef.current) return;
+      const empty = createEmptyCloudWorkspace('sandbox_user', 'Demo User', 'demo@invogen.app');
+      setIsNewUserSession(true);
+      await clearSandboxState().catch(() => {});
+      if (!persistSandbox(empty)) return;
+      pushToast({
+        title: 'All workspace data reset',
+        description: 'Demo workspace cleared to a fresh starting state.',
+        variant: 'info',
+      });
+      return;
+    }
+
     if (authMode !== 'cloud' || !cloudUser) return;
     try {
-      await loadSampleDataIntoFirestore(cloudUser.uid);
+      await resetCloudWorkspaceFirestore(cloudUser, cloudDisplayNameOverride ?? undefined);
+      try {
+        window.localStorage.removeItem('ig-theme-mode');
+      } catch {
+        // Ignore storage restriction
+      }
+      const freshWorkspace = createEmptyCloudWorkspace(
+        cloudUser.uid,
+        cloudDisplayNameOverride || cloudUser.displayName || '',
+        cloudUser.email || ''
+      );
+      setIsNewUserSession(true);
+      setDataset(freshWorkspace);
       await refreshWorkspaceData();
-      pushToast({ title: 'Starter studio data loaded into Firestore', variant: 'success' });
+      pushToast({
+        title: 'All workspace data reset',
+        description: 'Your account is back to a clean starting state.',
+        variant: 'success',
+      });
     } catch (err) {
       pushToast({
-        title: 'Failed loading starter data',
-        description: extractReadableError(err, 'Could not seed starter studio data.'),
+        title: 'Could not reset workspace data',
+        description: extractReadableError(err, 'Unable to reset workspace data.'),
         variant: 'error',
       });
+      throw err;
     }
-  }, [authMode, cloudUser, pushToast, refreshWorkspaceData]);
+  }, [
+    authMode,
+    cloudDisplayNameOverride,
+    cloudUser,
+    persistSandbox,
+    pushToast,
+    refreshWorkspaceData,
+  ]);
 
   // --- BUSINESS & SETTINGS ---
   const updateBusinessProfile = useCallback(
@@ -831,10 +894,11 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           businessProfile: { ...prev.businessProfile, ...nextPatch },
         }));
       } else {
-        updateSandboxDataset((prev) => ({
+        const applied = updateSandboxDataset((prev) => ({
           ...prev,
           businessProfile: { ...prev.businessProfile, ...patch },
         }));
+        if (!applied) return;
       }
       pushToast({ title: 'Business profile saved', variant: 'success' });
     },
@@ -857,10 +921,11 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           settings: { ...prev.settings, ...nextPatch },
         }));
       } else {
-        updateSandboxDataset((prev) => ({
+        const applied = updateSandboxDataset((prev) => ({
           ...prev,
           settings: { ...prev.settings, ...patch },
         }));
+        if (!applied) return;
       }
       pushToast({ title: 'Settings updated', variant: 'success' });
     },
@@ -917,12 +982,13 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
             : [payload, ...prev.clients],
         }));
       } else {
-        updateSandboxDataset((prev) => ({
+        const applied = updateSandboxDataset((prev) => ({
           ...prev,
           clients: isEdit
             ? prev.clients.map((c) => (c.id === id ? { ...c, ...payload } : c))
             : [payload, ...prev.clients],
         }));
+        if (!applied) return payload;
       }
 
       await appendActivityLog({
@@ -951,10 +1017,11 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           clients: prev.clients.map((c) => (c.id === clientId ? { ...c, archived } : c)),
         }));
       } else {
-        updateSandboxDataset((prev) => ({
+        const applied = updateSandboxDataset((prev) => ({
           ...prev,
           clients: prev.clients.map((c) => (c.id === clientId ? { ...c, archived } : c)),
         }));
+        if (!applied) return;
       }
       pushToast({ title: archived ? 'Client archived' : 'Client restored', variant: 'info' });
     },
@@ -981,10 +1048,11 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           clients: prev.clients.filter((c) => c.id !== clientId),
         }));
       } else {
-        updateSandboxDataset((prev) => ({
+        const applied = updateSandboxDataset((prev) => ({
           ...prev,
           clients: prev.clients.filter((c) => c.id !== clientId),
         }));
+        if (!applied) return;
       }
       pushToast({ title: 'Client deleted', variant: 'info' });
     },
@@ -1052,10 +1120,11 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           clients: [...toCreate, ...prev.clients],
         }));
       } else {
-        updateSandboxDataset((prev) => ({
+        const applied = updateSandboxDataset((prev) => ({
           ...prev,
           clients: [...toCreate, ...prev.clients],
         }));
+        if (!applied) return { imported: 0, skipped };
       }
 
       await appendActivityLog({
@@ -1203,7 +1272,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
               : { ...prev.settings, nextInvoiceNumber: prev.settings.nextInvoiceNumber + 1 },
         }));
       } else {
-        updateSandboxDataset((prev) => ({
+        const applied = updateSandboxDataset((prev) => ({
           ...prev,
           invoices: isEdit
             ? prev.invoices.map((i) => (i.id === id ? invoiceRecord : i))
@@ -1218,6 +1287,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
                 }
               : { ...prev.settings, nextInvoiceNumber: prev.settings.nextInvoiceNumber + 1 },
         }));
+        if (!applied) return invoiceRecord;
       }
 
       await appendActivityLog({
@@ -1271,10 +1341,11 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           invoices: prev.invoices.map((i) => (i.id === invoiceId ? { ...i, status } : i)),
         }));
       } else {
-        updateSandboxDataset((prev) => ({
+        const applied = updateSandboxDataset((prev) => ({
           ...prev,
           invoices: prev.invoices.map((i) => (i.id === invoiceId ? { ...i, status } : i)),
         }));
+        if (!applied) return;
       }
       await appendActivityLog({
         action: 'INVOICE_STATUS',
@@ -1324,7 +1395,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           ),
         }));
       } else {
-        updateSandboxDataset((prev) => ({
+        const applied = updateSandboxDataset((prev) => ({
           ...prev,
           invoices: prev.invoices.map((i) =>
             i.id === invoiceId
@@ -1339,6 +1410,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
               : i
           ),
         }));
+        if (!applied) return;
       }
       pushToast({ title: 'Invoice appearance updated', variant: 'info' });
     },
@@ -1366,8 +1438,8 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
             dataset.settings.invoicePrefix,
             dataset.settings.nextInvoiceNumber
           );
-      const today = new Date().toISOString().slice(0, 10);
-      const due = new Date(Date.now() + 15 * 86400000).toISOString().slice(0, 10);
+      const today = toLocalIsoDate();
+      const due = addLocalDaysIso(15);
 
       const copy = await saveInvoice(
         {
@@ -1397,8 +1469,8 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         dataset.settings.invoicePrefix,
         dataset.settings.nextInvoiceNumber
       );
-      const today = new Date().toISOString().slice(0, 10);
-      const due = new Date(Date.now() + 15 * 86400000).toISOString().slice(0, 10);
+      const today = toLocalIsoDate();
+      const due = addLocalDaysIso(15);
 
       const newInvoice = await saveInvoice(
         {
@@ -1465,10 +1537,11 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           invoices: prev.invoices.filter((i) => i.id !== invoiceId),
         }));
       } else {
-        updateSandboxDataset((prev) => ({
+        const applied = updateSandboxDataset((prev) => ({
           ...prev,
           invoices: prev.invoices.filter((i) => i.id !== invoiceId),
         }));
+        if (!applied) return;
       }
       pushToast({ title: `${target.invoiceNumber} deleted`, variant: 'info' });
     },
@@ -1485,6 +1558,11 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const knownClients = [...dataset.clients];
       const newClients: Client[] = [];
       const newInvoices: Invoice[] = [];
+      const newPayments: Payment[] = [];
+      const newTransactions: Transaction[] = [];
+      const runningPayments = [...dataset.payments];
+      let nextInvNum = dataset.settings.nextInvoiceNumber;
+      let nextQtNum = dataset.settings.nextQuoteNumber ?? 1001;
       let skipped = 0;
       const now = new Date().toISOString();
 
@@ -1586,7 +1664,8 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           documentType: row.documentType,
         });
 
-        newInvoices.push({
+        const clientDisplayName = matchedClient.company || matchedClient.name || 'Client';
+        const invoiceRecord: Invoice = {
           id: invId,
           ownerId: activeOwnerId,
           clientId: matchedClient.id,
@@ -1644,7 +1723,62 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           items: normalizedItems,
           createdAt: now,
           updatedAt: now,
-        });
+        };
+        newInvoices.push(invoiceRecord);
+
+        const suffixMatch = row.invoiceNumber.trim().match(/(\d+)$/);
+        if (suffixMatch) {
+          const parsedSuffix = Number(suffixMatch[1]);
+          if (Number.isFinite(parsedSuffix) && parsedSuffix > 0) {
+            if (isQuote && parsedSuffix >= nextQtNum) {
+              nextQtNum = parsedSuffix + 1;
+            } else if (!isQuote && parsedSuffix >= nextInvNum) {
+              nextInvNum = parsedSuffix + 1;
+            }
+          }
+        }
+
+        if (!isQuote && totals.amountPaid > 0) {
+          const payId = generateId('pay');
+          const txId = generateId('tx');
+          const receiptNumber = computeNextReceiptNumber(runningPayments);
+          const payRecord: Payment = {
+            id: payId,
+            ownerId: activeOwnerId,
+            receiptNumber,
+            invoiceId: invId,
+            invoiceNumber: row.invoiceNumber,
+            clientId: matchedClient.id,
+            clientName: clientDisplayName,
+            amount: totals.amountPaid,
+            currency: row.currency,
+            paymentDate: row.issueDate,
+            method: 'Bank Transfer',
+            referenceNumber: '',
+            notes: `Imported paid invoice ${row.invoiceNumber}`,
+            createdAt: now,
+          };
+          const txRecord: Transaction = {
+            id: txId,
+            ownerId: activeOwnerId,
+            date: row.issueDate,
+            description: `Payment for ${row.invoiceNumber} (${clientDisplayName})`,
+            clientId: matchedClient.id,
+            clientName: clientDisplayName,
+            invoiceId: invId,
+            invoiceNumber: row.invoiceNumber,
+            paymentId: payId,
+            type: 'Income',
+            amount: totals.amountPaid,
+            currency: row.currency,
+            method: 'Bank Transfer',
+            notes: receiptNumber,
+            createdAt: now,
+          };
+          runningPayments.push(payRecord);
+          newPayments.push(payRecord);
+          newTransactions.push(txRecord);
+        }
       }
 
       if (newInvoices.length === 0) {
@@ -1657,19 +1791,47 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return { imported: 0, skipped, clientsCreated: 0 };
       }
 
+      const settingsPatch: Partial<Pick<ApplicationSettings, 'nextInvoiceNumber' | 'nextQuoteNumber'>> = {};
+      if (nextInvNum > dataset.settings.nextInvoiceNumber) {
+        settingsPatch.nextInvoiceNumber = nextInvNum;
+      }
+      if (nextQtNum > (dataset.settings.nextQuoteNumber ?? 1001)) {
+        settingsPatch.nextQuoteNumber = nextQtNum;
+      }
+
       if (authMode === 'cloud' && cloudUser) {
-        await importInvoicesBatchFirestore(cloudUser.uid, newClients, newInvoices);
+        await importInvoicesBatchFirestore(
+          cloudUser.uid,
+          newClients,
+          newInvoices,
+          newPayments,
+          newTransactions,
+          settingsPatch
+        );
         setDataset((prev) => ({
           ...prev,
           clients: [...newClients, ...prev.clients],
           invoices: [...newInvoices, ...prev.invoices],
+          payments: [...newPayments, ...prev.payments],
+          transactions: [...newTransactions, ...prev.transactions],
+          settings:
+            Object.keys(settingsPatch).length > 0
+              ? { ...prev.settings, ...settingsPatch }
+              : prev.settings,
         }));
       } else {
-        updateSandboxDataset((prev) => ({
+        const applied = updateSandboxDataset((prev) => ({
           ...prev,
           clients: [...newClients, ...prev.clients],
           invoices: [...newInvoices, ...prev.invoices],
+          payments: [...newPayments, ...prev.payments],
+          transactions: [...newTransactions, ...prev.transactions],
+          settings:
+            Object.keys(settingsPatch).length > 0
+              ? { ...prev.settings, ...settingsPatch }
+              : prev.settings,
         }));
+        if (!applied) return { imported: 0, skipped, clientsCreated: 0 };
       }
 
       await appendActivityLog({
@@ -1686,6 +1848,9 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
             newClients.length > 0
               ? `${newClients.length} new ${newClients.length === 1 ? 'client' : 'clients'} created`
               : null,
+            newPayments.length > 0
+              ? `${newPayments.length} ${newPayments.length === 1 ? 'payment' : 'payments'} recorded`
+              : null,
             skipped > 0 ? `${skipped} duplicates skipped` : null,
           ]
             .filter(Boolean)
@@ -1700,6 +1865,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       activeOwnerId,
       dataset.invoices,
       dataset.clients,
+      dataset.payments,
       dataset.settings,
       dataset.businessProfile,
       updateSandboxDataset,
@@ -1859,7 +2025,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
             : prev.invoices,
         }));
       } else {
-        updateSandboxDataset((prev) => ({
+        const applied = updateSandboxDataset((prev) => ({
           ...prev,
           payments: [createdPayment, ...prev.payments],
           transactions: [newTx, ...prev.transactions],
@@ -1870,6 +2036,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
                 )
               : prev.invoices,
         }));
+        if (!applied) return createdPayment;
       }
 
       await appendActivityLog({
@@ -2000,7 +2167,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
             : prev.invoices,
         }));
       } else {
-        updateSandboxDataset((prev) => ({
+        const applied = updateSandboxDataset((prev) => ({
           ...prev,
           payments: prev.payments.map((p) =>
             p.id === paymentId ? { ...p, ...patch, amount: updatedAmount } : p
@@ -2029,6 +2196,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
               )
             : prev.invoices,
         }));
+        if (!applied) return;
       }
       pushToast({ title: 'Payment updated', variant: 'success' });
     },
@@ -2130,7 +2298,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
             : prev.invoices,
         }));
       } else {
-        updateSandboxDataset((prev) => ({
+        const applied = updateSandboxDataset((prev) => ({
           ...prev,
           payments: prev.payments.filter((p) => p.id !== paymentId),
           transactions: prev.transactions.filter((t) => t.paymentId !== paymentId),
@@ -2147,6 +2315,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
               )
             : prev.invoices,
         }));
+        if (!applied) return;
       }
 
       await appendActivityLog({
@@ -2201,12 +2370,13 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
             : [payload, ...prev.transactions],
         }));
       } else {
-        updateSandboxDataset((prev) => ({
+        const applied = updateSandboxDataset((prev) => ({
           ...prev,
           transactions: isEdit
             ? prev.transactions.map((t) => (t.id === id ? payload : t))
             : [payload, ...prev.transactions],
         }));
+        if (!applied) return;
       }
       pushToast({
         title: isEdit ? 'Transaction updated' : 'Transaction added',
@@ -2237,10 +2407,11 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           transactions: prev.transactions.filter((t) => t.id !== txId),
         }));
       } else {
-        updateSandboxDataset((prev) => ({
+        const applied = updateSandboxDataset((prev) => ({
           ...prev,
           transactions: prev.transactions.filter((t) => t.id !== txId),
         }));
+        if (!applied) return;
       }
       pushToast({ title: 'Transaction removed', variant: 'info' });
     },
@@ -2324,7 +2495,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         sendPasswordReset,
         enterSandboxMode,
         resetSandboxData,
-        loadSampleDataIntoCloud,
+        resetAllData,
         logout,
         deleteAccount,
         updateBusinessProfile,

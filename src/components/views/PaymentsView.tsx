@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { CreditCard, Download, Edit3, Plus, Receipt, Search, Trash2 } from 'lucide-react';
+import { CreditCard, Download, Edit3, Plus, Receipt, Search, Trash2, X } from 'lucide-react';
 import { useAppData } from '../../context/AppDataContext';
 import { CURRENCY_LIST, formatMoney } from '../../lib/currencies';
 import {
   getEffectiveInvoiceStatus,
   getPaymentReceiptNumber,
   isQuoteDocument,
+  toLocalIsoDate,
 } from '../../lib/finance';
 import { extractReadableError } from '../../lib/firebase';
 import { generatePaymentReceiptPdf } from '../../lib/pdfGenerator';
@@ -48,8 +49,9 @@ function formatDisplayDate(iso?: string): string {
 
 export const PaymentsView: React.FC<{
   initialOpenRecord?: boolean;
+  onClearOpenRecord?: () => void;
   onNavigate?: (target: WorkspaceNavTarget) => void;
-}> = ({ initialOpenRecord = false, onNavigate }) => {
+}> = ({ initialOpenRecord = false, onClearOpenRecord, onNavigate }) => {
   const {
     businessProfile,
     clients,
@@ -103,17 +105,17 @@ export const PaymentsView: React.FC<{
     settings.defaultCurrency
   );
   const [amount, setAmount] = useState('');
-  const [paymentDate, setPaymentDate] = useState(
-    new Date().toISOString().slice(0, 10)
-  );
+  const [paymentDate, setPaymentDate] = useState(() => toLocalIsoDate());
   const [method, setMethod] = useState<PaymentMethod>('UPI');
   const [referenceNumber, setReferenceNumber] = useState('');
   const [notes, setNotes] = useState('');
   const [openReceiptAfterSave, setOpenReceiptAfterSave] = useState(false);
+  const [formError, setFormError] = useState('');
   const [busy, setBusy] = useState(false);
 
   const openNew = (mode: 'invoice' | 'standalone' = 'invoice') => {
     setEditingPay(null);
+    setFormError('');
     const effectiveMode =
       mode === 'invoice' && collectibleInvoices.length === 0 ? 'standalone' : mode;
     setReceiptMode(effectiveMode);
@@ -122,7 +124,7 @@ export const PaymentsView: React.FC<{
     setSelectedClientId(activeClients[0]?.id || clients[0]?.id || '');
     setStandaloneCurrency(settings.defaultCurrency);
     setAmount(effectiveMode === 'invoice' && first ? String(first.outstandingBalance) : '');
-    setPaymentDate(new Date().toISOString().slice(0, 10));
+    setPaymentDate(toLocalIsoDate());
     setMethod(
       effectiveMode === 'invoice'
         ? first?.currency === 'INR'
@@ -141,6 +143,7 @@ export const PaymentsView: React.FC<{
   useEffect(() => {
     if (!initialOpenRecord) return;
     setEditingPay(null);
+    setFormError('');
     const effectiveMode = collectibleInvoices.length > 0 ? 'invoice' : 'standalone';
     setReceiptMode(effectiveMode);
     const first = collectibleInvoices[0];
@@ -148,7 +151,7 @@ export const PaymentsView: React.FC<{
     setSelectedClientId(activeClients[0]?.id || clients[0]?.id || '');
     setStandaloneCurrency(settings.defaultCurrency);
     setAmount(effectiveMode === 'invoice' && first ? String(first.outstandingBalance) : '');
-    setPaymentDate(new Date().toISOString().slice(0, 10));
+    setPaymentDate(toLocalIsoDate());
     setMethod(
       effectiveMode === 'invoice'
         ? first?.currency === 'INR'
@@ -162,10 +165,12 @@ export const PaymentsView: React.FC<{
     setNotes('');
     setOpenReceiptAfterSave(effectiveMode === 'standalone');
     setModalOpen(true);
-  }, [initialOpenRecord, collectibleInvoices, activeClients, clients, settings.defaultCurrency]);
+    onClearOpenRecord?.();
+  }, [initialOpenRecord, onClearOpenRecord, collectibleInvoices, activeClients, clients, settings.defaultCurrency]);
 
   const openEdit = (pay: Payment) => {
     setEditingPay(pay);
+    setFormError('');
     setReceiptMode(pay.invoiceId ? 'invoice' : 'standalone');
     setSelectedInvoiceId(pay.invoiceId || '');
     setSelectedClientId(pay.clientId);
@@ -206,11 +211,17 @@ export const PaymentsView: React.FC<{
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError('');
+    const parsedAmt = Number(amount);
+    if (!Number.isFinite(parsedAmt) || parsedAmt <= 0) {
+      setFormError('Payment amount must be greater than zero.');
+      return;
+    }
     setBusy(true);
     try {
       if (editingPay) {
         await editPayment(editingPay.id, {
-          amount: Number(amount),
+          amount: parsedAmt,
           paymentDate,
           method,
           referenceNumber,
@@ -227,7 +238,7 @@ export const PaymentsView: React.FC<{
           invoiceNumber: inv.invoiceNumber,
           clientId: inv.clientId,
           clientName: inv.clientSnapshot.company || inv.clientSnapshot.name,
-          amount: Number(amount),
+          amount: parsedAmt,
           currency: inv.currency,
           paymentDate,
           method,
@@ -248,7 +259,7 @@ export const PaymentsView: React.FC<{
           invoiceNumber: '',
           clientId: cli.id,
           clientName: cli.company || cli.name,
-          amount: Number(amount),
+          amount: parsedAmt,
           currency: standaloneCurrency,
           paymentDate,
           method,
@@ -261,9 +272,11 @@ export const PaymentsView: React.FC<{
         }
       }
     } catch (err) {
+      const msg = extractReadableError(err, 'Please try again.');
+      setFormError(msg);
       pushToast({
         title: 'Could not save payment',
-        description: extractReadableError(err, 'Please try again.'),
+        description: msg,
         variant: 'error',
       });
     } finally {
@@ -751,13 +764,32 @@ export const PaymentsView: React.FC<{
               onSubmit={handleSave}
               className="my-auto w-full max-w-md bg-[var(--card)] border border-[var(--line)] rounded-[20px] p-5 sm:p-6 shadow-[var(--sh)] space-y-4 text-[var(--ink)]"
             >
-              <h2 id="payment-modal-title" className="font-display text-lg font-semibold">
-                {editingPay
-                  ? 'Edit payment'
-                  : receiptMode === 'standalone'
-                    ? 'Create payment receipt'
-                    : 'Record payment'}
-              </h2>
+              <div className="flex items-center justify-between gap-3">
+                <h2 id="payment-modal-title" className="font-display text-lg font-semibold">
+                  {editingPay
+                    ? 'Edit payment'
+                    : receiptMode === 'standalone'
+                      ? 'Create payment receipt'
+                      : 'Record payment'}
+                </h2>
+                <button
+                  type="button"
+                  disabled={busy}
+                  aria-label="Close payment modal"
+                  onClick={() => setModalOpen(false)}
+                  className="w-8 h-8 grid place-items-center rounded-full text-[var(--mute)] hover:text-[var(--ink)] hover:bg-[var(--c2)] transition-colors shrink-0 disabled:opacity-50"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              {formError && (
+                <p
+                  role="alert"
+                  className="text-xs rounded-[10px] border border-[var(--bad)]/35 bg-[var(--bad)]/10 text-[var(--bad)] px-3 py-2"
+                >
+                  {formError}
+                </p>
+              )}
 
               {!editingPay && (
                 <div
@@ -888,6 +920,7 @@ export const PaymentsView: React.FC<{
                     type="number"
                     required
                     min="0.01"
+                    max={!editingPay && receiptMode === 'invoice' && activeTargetInv ? activeTargetInv.outstandingBalance : undefined}
                     step="0.01"
                     value={amount}
                     onChange={(e) => setAmount(e.target.value)}

@@ -5,7 +5,6 @@ import {
   CreditCard,
   FileText,
   Globe2,
-  Plus,
   Users,
 } from 'lucide-react';
 import { useAppData } from '../../context/AppDataContext';
@@ -18,7 +17,12 @@ import {
   formatRateDateLabel,
   type ExchangeRatesResponse,
 } from '../../lib/exchangeRates';
-import { getEffectiveInvoiceStatus, isQuoteDocument, roundCurrency } from '../../lib/finance';
+import {
+  getEffectiveInvoiceStatus,
+  isQuoteDocument,
+  roundCurrency,
+  toLocalYearMonth,
+} from '../../lib/finance';
 import { buildDashboardGreeting } from '../../lib/greetings';
 import { ClientAvatar } from '../ui/DataViz';
 import { AnimatedNumber, DashboardSkeleton, InlineSpinner } from '../ui/MotionPrimitives';
@@ -239,7 +243,7 @@ export const DashboardView: React.FC<{
       }
     }
 
-    const effectiveLatestKey = latestKey || new Date().toISOString().slice(0, 7);
+    const effectiveLatestKey = latestKey || toLocalYearMonth();
     const [yrStr, moStr] = effectiveLatestKey.split('-');
     const anchor = new Date(Number(yrStr) || 2026, (Number(moStr) || 1) - 1, 1);
 
@@ -396,58 +400,48 @@ export const DashboardView: React.FC<{
           <p className="text-[var(--mute)] mt-1.5 text-sm">{greeting.subline}</p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-          {availableCurrencies.length > 1 && (
-            <>
-              <div
-                className="inline-flex items-center gap-1 p-1 rounded-full bg-[var(--c2)] border border-[var(--line)] overflow-x-auto max-w-full"
-                role="group"
-                aria-label="Dashboard currency filter"
-              >
-                {availableCurrencies.map((code) => (
-                  <button
-                    key={code}
-                    type="button"
-                    onClick={() => onCurrencyChange?.(code)}
-                    className={`px-3 py-1.5 sm:py-1 text-xs font-medium rounded-full transition-colors whitespace-nowrap ${
-                      selectedCurrency === code
-                        ? 'bg-[var(--ink)] text-[var(--bg)]'
-                        : 'text-[var(--mute)] hover:text-[var(--ink)]'
-                    }`}
-                  >
-                    {code}
-                  </button>
-                ))}
-              </div>
-              <button
-                type="button"
-                aria-pressed={consolidateAll}
-                disabled={ratesLoading}
-                onClick={() => setConsolidateAll((v) => !v)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-full border inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                  consolidateAll
-                    ? 'border-[var(--pri)] bg-[color-mix(in_srgb,var(--pri)_14%,transparent)] text-[var(--pri)]'
-                    : 'border-[var(--line)] bg-[var(--c2)] text-[var(--mute)] hover:text-[var(--ink)]'
-                }`}
-              >
-                {ratesLoading ? (
-                  <InlineSpinner className="w-3 h-3" />
-                ) : (
-                  <Globe2 className="w-3.5 h-3.5" />
-                )}
-                {consolidateAll ? `All → ${selectedCurrency}` : 'Convert all'}
-              </button>
-            </>
-          )}
-          <button
-            type="button"
-            onClick={() => onNavigate({ page: 'invoices', action: 'new' })}
-            className="flex-1 sm:flex-initial justify-center inline-flex items-center gap-2 px-[18px] py-2.5 min-h-[44px] sm:min-h-0 rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] text-sm font-medium transition-all hover:-translate-y-0.5 whitespace-nowrap"
-          >
-            <Plus className="w-[18px] h-[18px]" />
-            Create invoice
-          </button>
-        </div>
+        {availableCurrencies.length > 1 && (
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+            <div
+              className="inline-flex items-center gap-1 p-1 rounded-full bg-[var(--c2)] border border-[var(--line)] overflow-x-auto max-w-full"
+              role="group"
+              aria-label="Dashboard currency filter"
+            >
+              {availableCurrencies.map((code) => (
+                <button
+                  key={code}
+                  type="button"
+                  onClick={() => onCurrencyChange?.(code)}
+                  className={`px-3 py-1.5 sm:py-1 text-xs font-medium rounded-full transition-colors whitespace-nowrap ${
+                    selectedCurrency === code
+                      ? 'bg-[var(--ink)] text-[var(--bg)]'
+                      : 'text-[var(--mute)] hover:text-[var(--ink)]'
+                  }`}
+                >
+                  {code}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              aria-pressed={consolidateAll}
+              disabled={ratesLoading}
+              onClick={() => setConsolidateAll((v) => !v)}
+              className={`px-3 py-1.5 text-xs font-medium rounded-full border inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                consolidateAll
+                  ? 'border-[var(--pri)] bg-[color-mix(in_srgb,var(--pri)_14%,transparent)] text-[var(--pri)]'
+                  : 'border-[var(--line)] bg-[var(--c2)] text-[var(--mute)] hover:text-[var(--ink)]'
+              }`}
+            >
+              {ratesLoading ? (
+                <InlineSpinner className="w-3 h-3" />
+              ) : (
+                <Globe2 className="w-3.5 h-3.5" />
+              )}
+              {consolidateAll ? `All → ${selectedCurrency}` : 'Convert all'}
+            </button>
+          </div>
+        )}
       </div>
 
       {ratesError && (
@@ -493,7 +487,7 @@ export const DashboardView: React.FC<{
                 {kpi.badge}
               </span>
             </div>
-            <b className="block font-inter-num font-bold text-[24px] min-[460px]:text-[22px] sm:text-[25px] lg:text-[21px] xl:text-[29px] leading-[1.15] tracking-[-0.025em] mt-3 mb-1 whitespace-nowrap">
+            <b className="block font-inter-num font-bold text-[24px] min-[460px]:text-[22px] sm:text-[25px] lg:text-[18px] xl:text-[27px] leading-[1.15] tracking-[-0.025em] mt-3 mb-1 truncate">
               <AnimatedNumber
                 value={kpi.raw}
                 format={(val) => formatMoney(val, selectedCurrency)}
@@ -548,7 +542,7 @@ export const DashboardView: React.FC<{
                   key={`${selectedCurrency}-${chartMonths}`}
                   viewBox="0 0 100 100"
                   preserveAspectRatio="none"
-                  className="absolute inset-0 w-full h-full overflow-visible"
+                  className="ig-chart-flow absolute inset-0 w-full h-full overflow-visible"
                   aria-hidden="true"
                 >
                   <defs>
@@ -565,7 +559,6 @@ export const DashboardView: React.FC<{
                   <path
                     className="ig-chart-ln"
                     d={chartMeta.path}
-                    pathLength={1}
                     vectorEffect="non-scaling-stroke"
                     strokeLinecap="round"
                     strokeLinejoin="round"
@@ -574,18 +567,21 @@ export const DashboardView: React.FC<{
 
                 {/* Crosshair, Active Dot & Floating Tooltip */}
                 {activePoint && (
-                  <>
+                  <div
+                    key={`marker-${selectedCurrency}-${chartMonths}`}
+                    className="ig-chart-marker pointer-events-none"
+                  >
                     <div
-                      className="absolute top-0 bottom-0 w-px bg-gradient-to-b from-[var(--ink)] to-transparent opacity-35 pointer-events-none transition-[left] duration-200"
+                      className="absolute top-0 bottom-0 w-px bg-gradient-to-b from-[var(--ink)] to-transparent opacity-35 pointer-events-none transition-[left] duration-200 ease-out"
                       style={{ left: `${activeCoord[0]}%` }}
                     />
                     <i
                       aria-hidden="true"
-                      className="absolute w-3 h-3 -ml-1.5 -mt-1.5 rounded-full bg-[var(--card)] border-[3px] border-[var(--pri)] shadow-[0_0_0_5px_rgba(var(--g),0.18)] pointer-events-none transition-[left,top] duration-200"
+                      className="absolute w-3 h-3 -ml-1.5 -mt-1.5 rounded-full bg-[var(--card)] border-[3px] border-[var(--pri)] shadow-[0_0_0_5px_rgba(var(--g),0.18)] pointer-events-none transition-[left,top] duration-200 ease-out"
                       style={{ left: `${activeCoord[0]}%`, top: `${clampedY}%` }}
                     />
                     <div
-                      className={`absolute px-2.5 sm:px-3 py-1.5 rounded-[12px] bg-[var(--c2)] border border-[var(--line)] text-xs text-[var(--mute)] whitespace-nowrap pointer-events-none shadow-[var(--sh)] transition-[left,top] duration-200 z-10 ${
+                      className={`absolute px-2.5 sm:px-3 py-1.5 rounded-[12px] bg-[var(--c2)] border border-[var(--line)] text-xs text-[var(--mute)] whitespace-nowrap pointer-events-none shadow-[var(--sh)] transition-[left,top] duration-200 ease-out z-10 ${
                         activeCoord[0] > 66
                           ? '-translate-x-[88%]'
                           : activeCoord[0] < 24
@@ -602,7 +598,7 @@ export const DashboardView: React.FC<{
                         Collected: {formatMoney(activePoint.collected, selectedCurrency)}
                       </span>
                     </div>
-                  </>
+                  </div>
                 )}
               </div>
 

@@ -23,6 +23,7 @@ import {
   getEffectiveInvoiceStatus,
   getPaymentReceiptNumber,
   isQuoteDocument,
+  toLocalIsoDate,
 } from '../../lib/finance';
 import { extractReadableError } from '../../lib/firebase';
 import { CsvImportModal } from '../modals/CsvImportModal';
@@ -192,19 +193,21 @@ export const ClientsView: React.FC<{
 
   const handleExportCsv = () => {
     const csv = buildCsv(
-      ['Name', 'Company', 'Email', 'Phone', 'Country', 'Tax ID', 'Invoices', 'Status'],
+      ['Name', 'Company', 'Email', 'Phone', 'Billing Address', 'Country', 'Tax ID', 'Notes', 'Invoices', 'Status'],
       enrichedClients.map(({ client, summary }) => [
         client.name,
         client.company || '',
         client.email || '',
         client.phone || '',
+        client.billingAddress || '',
         client.country || '',
         client.taxNumber || '',
+        client.notes || '',
         summary.invoiceCount,
         client.archived ? 'Archived' : 'Active',
       ])
     );
-    downloadCsv(`invo-gen-clients-${new Date().toISOString().slice(0, 10)}.csv`, csv);
+    downloadCsv(`invo-gen-clients-${toLocalIsoDate()}.csv`, csv);
   };
 
   const profileClient = selectedClientId ? clients.find((c) => c.id === selectedClientId) : null;

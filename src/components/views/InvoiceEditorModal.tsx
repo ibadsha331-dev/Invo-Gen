@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
@@ -27,12 +27,14 @@ import {
 } from '../../lib/exchangeRates';
 import { generateId } from '../../lib/ids';
 import {
+  addLocalDaysIso,
   calculateInvoiceTotals,
   calculateLineItem,
   computeNextInvoiceNumber,
   computeNextQuoteNumber,
   isInvoiceTaxEnabled,
   isQuoteDocument,
+  toLocalIsoDate,
 } from '../../lib/finance';
 import { extractReadableError } from '../../lib/firebase';
 import {
@@ -188,14 +190,13 @@ export const InvoiceEditorModal: React.FC<Props> = ({
   const [customThemeName, setCustomThemeName] = useState('Studio Custom');
   const [savingTheme, setSavingTheme] = useState(false);
   const [status] = useState<InvoiceStatus>(editingInvoice?.status || 'Draft');
+  const formScrollRef = useRef<HTMLDivElement>(null);
   const [clientId, setClientId] = useState(initialClient?.id || '');
   const [issueDate, setIssueDate] = useState(
-    editingInvoice?.issueDate || ocrDraft?.issueDate || new Date().toISOString().slice(0, 10)
+    editingInvoice?.issueDate || ocrDraft?.issueDate || toLocalIsoDate()
   );
   const [dueDate, setDueDate] = useState(
-    editingInvoice?.dueDate ||
-      ocrDraft?.dueDate ||
-      new Date(Date.now() + 15 * 86400000).toISOString().slice(0, 10)
+    editingInvoice?.dueDate || ocrDraft?.dueDate || addLocalDaysIso(15)
   );
   const [currency, setCurrency] = useState<CurrencyCode>(
     editingInvoice?.currency || ocrDraft?.currency || settings.defaultCurrency
@@ -747,18 +748,53 @@ export const InvoiceEditorModal: React.FC<Props> = ({
     }
   };
 
+  const showValidationError = (message: string) => {
+    setError(message);
+    setMobileTab('edit');
+    requestAnimationFrame(() => {
+      formScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  };
+
   const handlePersist = async (targetStatus: InvoiceStatus) => {
     setError('');
     if (!clientId) {
-      setError('Please select or create a client.');
+      showValidationError('Please select or create a client.');
       return;
     }
     if (!invoiceNumber.trim()) {
-      setError(isQuote ? 'Quote number is required.' : 'Invoice number is required.');
+      showValidationError(isQuote ? 'Quote number is required.' : 'Invoice number is required.');
+      return;
+    }
+    if (issueDate && dueDate && dueDate < issueDate) {
+      showValidationError(
+        isQuote
+          ? 'Valid-until date cannot be earlier than the issue date.'
+          : 'Due date cannot be earlier than the issue date.'
+      );
       return;
     }
     if (items.some((it) => !it.description.trim())) {
-      setError('All line items must have a description.');
+      showValidationError('All line items must have a description.');
+      return;
+    }
+    if (items.some((it) => !(Number(it.quantity) > 0))) {
+      showValidationError('All line item quantities must be greater than zero.');
+      return;
+    }
+    if (
+      items.some(
+        (it) =>
+          Number(it.unitPrice) < 0 ||
+          Number(it.discountValue ?? 0) < 0 ||
+          Number(it.taxRate ?? 0) < 0
+      )
+    ) {
+      showValidationError('Line item prices, discounts, and tax rates cannot be negative.');
+      return;
+    }
+    if (Number(discountValue) < 0 || Number(additionalCharges) < 0) {
+      showValidationError('Discount and additional charges cannot be negative.');
       return;
     }
     setSaving(true);
@@ -775,7 +811,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
       onSaved?.(saved);
       onClose();
     } catch (err) {
-      setError(
+      showValidationError(
         extractReadableError(err, `Failed to save ${isQuote ? 'quote' : 'invoice'}.`)
       );
     } finally {
@@ -791,7 +827,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
   return (
     <ModalPortal>
       <div
-        className="fixed inset-0 z-50 bg-[var(--bg)] text-[var(--ink)] flex flex-col overflow-hidden"
+        className="fixed inset-0 z-50 bg-[var(--bg)] text-[var(--ink)] flex flex-col overflow-hidden print-modal-backdrop"
         role="dialog"
         aria-modal="true"
         aria-label={isQuote ? 'Quote Editor' : 'Invoice Editor'}
@@ -939,6 +975,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
       <div className="flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-12 overflow-hidden">
         {/* Left Form Controls */}
         <div
+          ref={formScrollRef}
           className={`no-print xl:col-span-6 h-full min-h-0 overflow-y-auto p-3.5 sm:p-6 space-y-4 border-b xl:border-b-0 xl:border-r border-[var(--line)] bg-[var(--bg)] ${
             mobileTab === 'edit' ? 'block' : 'hidden xl:block'
           }`}
@@ -1172,16 +1209,18 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                         <button
                           type="button"
                           aria-label={`Move item ${idx + 1} up`}
+                          disabled={idx === 0}
                           onClick={() => moveItem(idx, -1)}
-                          className="p-2 sm:p-1.5 rounded-[8px] text-[var(--mute)] hover:text-[var(--ink)] hover:bg-[var(--card)] transition-colors"
+                          className="p-2 sm:p-1.5 rounded-[8px] text-[var(--mute)] hover:text-[var(--ink)] hover:bg-[var(--card)] disabled:opacity-30 disabled:pointer-events-none transition-colors"
                         >
                           <ArrowUp className="w-3.5 h-3.5" />
                         </button>
                         <button
                           type="button"
                           aria-label={`Move item ${idx + 1} down`}
+                          disabled={idx === items.length - 1}
                           onClick={() => moveItem(idx, 1)}
-                          className="p-2 sm:p-1.5 rounded-[8px] text-[var(--mute)] hover:text-[var(--ink)] hover:bg-[var(--card)] transition-colors"
+                          className="p-2 sm:p-1.5 rounded-[8px] text-[var(--mute)] hover:text-[var(--ink)] hover:bg-[var(--card)] disabled:opacity-30 disabled:pointer-events-none transition-colors"
                         >
                           <ArrowDown className="w-3.5 h-3.5" />
                         </button>
@@ -1984,7 +2023,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
 
         {/* Right Live A4 White-Paper Preview */}
         <div
-          className={`xl:col-span-6 h-full min-h-0 overflow-y-auto p-2.5 sm:p-6 bg-[var(--bg)] ${
+          className={`xl:col-span-6 h-full min-h-0 overflow-y-auto p-2.5 sm:p-6 bg-[var(--bg)] print-modal-scroll ${
             mobileTab === 'preview' ? 'block' : 'hidden xl:block'
           }`}
         >

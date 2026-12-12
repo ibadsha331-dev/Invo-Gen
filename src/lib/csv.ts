@@ -1,4 +1,5 @@
 import { CURRENCIES } from './currencies';
+import { addLocalDaysIso, toLocalIsoDate } from './finance';
 import type { CurrencyCode, DocumentType, InvoiceStatus, TaxMode } from '../types/models';
 
 export function escapeCsvCell(value: string | number | boolean | null | undefined): string {
@@ -140,7 +141,7 @@ function toIsoDateOrFallback(raw: string, fallback: string): string {
   }
   const parsed = new Date(clean);
   if (!Number.isNaN(parsed.getTime())) {
-    return parsed.toISOString().slice(0, 10);
+    return toLocalIsoDate(parsed);
   }
   return fallback;
 }
@@ -302,8 +303,8 @@ export function parseInvoicesCsv(
   const headers = matrix[0].map(normalizeCsvHeader);
   const grouped = new Map<string, ParsedInvoiceImportRow>();
   const errors: CsvParseError[] = [];
-  const todayIso = new Date().toISOString().slice(0, 10);
-  const defaultDueIso = new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10);
+  const todayIso = toLocalIsoDate();
+  const defaultDueIso = addLocalDaysIso(14);
 
   for (let i = 1; i < matrix.length; i++) {
     const rawCells = matrix[i];

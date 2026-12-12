@@ -17,6 +17,7 @@ import {
   formatRateDateLabel,
   type ExchangeRatesResponse,
 } from '../../lib/exchangeRates';
+import { toLocalIsoDate } from '../../lib/finance';
 import { isQuoteDocument, roundCurrency } from '../../lib/finance';
 import { extractReadableError } from '../../lib/firebase';
 import { exportFinancialReportPdf } from '../../lib/pdfGenerator';
@@ -243,7 +244,7 @@ export const ReportsView: React.FC = () => {
         c.overdueAmount,
       ])
     );
-    downloadCsv(`invo-gen-financial-report-${new Date().toISOString().slice(0, 10)}.csv`, csv);
+    downloadCsv(`invo-gen-financial-report-${toLocalIsoDate()}.csv`, csv);
   };
 
   const handleExportPdf = async () => {
@@ -403,7 +404,7 @@ export const ReportsView: React.FC = () => {
               {selectedCurrency}
             </span>
           </div>
-          <b className="block font-inter-num font-bold text-[25px] sm:text-[24px] lg:text-[22px] xl:text-[29px] leading-[1.15] tracking-[-0.025em] mt-3 sm:mt-3.5 mb-1.5 whitespace-nowrap">
+          <b className="block font-inter-num font-bold text-[25px] sm:text-[24px] lg:text-[18px] xl:text-[27px] leading-[1.15] tracking-[-0.025em] mt-3 sm:mt-3.5 mb-1.5 truncate">
             <AnimatedNumber
               value={
                 consolidatedBreakdownTotals
@@ -431,7 +432,7 @@ export const ReportsView: React.FC = () => {
               Avg
             </span>
           </div>
-          <b className="block font-inter-num font-bold text-[25px] sm:text-[24px] lg:text-[22px] xl:text-[29px] leading-[1.15] tracking-[-0.025em] mt-3 sm:mt-3.5 mb-1.5 text-[var(--ink)] whitespace-nowrap">
+          <b className="block font-inter-num font-bold text-[25px] sm:text-[24px] lg:text-[18px] xl:text-[27px] leading-[1.15] tracking-[-0.025em] mt-3 sm:mt-3.5 mb-1.5 text-[var(--ink)] truncate">
             <AnimatedNumber
               value={averageInvoice}
               format={(val) => formatMoney(val, selectedCurrency)}
@@ -449,7 +450,7 @@ export const ReportsView: React.FC = () => {
               {consolidatedBreakdownTotals ? 'FX Net' : 'Net'}
             </span>
           </div>
-          <b className="block font-inter-num font-bold text-[25px] sm:text-[24px] lg:text-[22px] xl:text-[29px] leading-[1.15] tracking-[-0.025em] mt-3 sm:mt-3.5 mb-1.5 text-[var(--ink)] whitespace-nowrap">
+          <b className="block font-inter-num font-bold text-[25px] sm:text-[24px] lg:text-[18px] xl:text-[27px] leading-[1.15] tracking-[-0.025em] mt-3 sm:mt-3.5 mb-1.5 text-[var(--ink)] truncate">
             <AnimatedNumber
               value={
                 consolidatedBreakdownTotals
@@ -469,7 +470,7 @@ export const ReportsView: React.FC = () => {
               {metrics.overdueInvoices} open
             </span>
           </div>
-          <b className="block font-inter-num font-bold text-[25px] sm:text-[24px] lg:text-[22px] xl:text-[29px] leading-[1.15] tracking-[-0.025em] mt-3 sm:mt-3.5 mb-1.5 text-[var(--ink)] whitespace-nowrap">
+          <b className="block font-inter-num font-bold text-[25px] sm:text-[24px] lg:text-[18px] xl:text-[27px] leading-[1.15] tracking-[-0.025em] mt-3 sm:mt-3.5 mb-1.5 text-[var(--ink)] truncate">
             <AnimatedNumber
               value={
                 consolidatedBreakdownTotals
@@ -702,32 +703,32 @@ export const ReportsView: React.FC = () => {
                     {rateAttr} · ≈ {formatMoney(convertMoney(row.totalBilled, row.currency, selectedCurrency, ratesData) ?? 0, selectedCurrency)} billed
                   </p>
                 )}
-                <div className="grid grid-cols-2 gap-2 text-[11px]">
-                  <div className="flex justify-between gap-2 p-2.5 rounded-[12px] bg-[var(--c2)]">
-                    <span className="text-[var(--mute)]">Billed</span>
-                    <span className="font-inter-num font-medium">{formatMoney(row.totalBilled, row.currency)}</span>
+                <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-2 text-[11px]">
+                  <div className="flex justify-between gap-2 p-2.5 rounded-[12px] bg-[var(--c2)] min-w-0">
+                    <span className="text-[var(--mute)] shrink-0">Billed</span>
+                    <span className="font-inter-num font-medium truncate">{formatMoney(row.totalBilled, row.currency)}</span>
                   </div>
-                  <div className="flex justify-between gap-2 p-2.5 rounded-[12px] bg-[var(--c2)]">
-                    <span className="text-[var(--mute)]">Received</span>
-                    <span className="font-inter-num font-medium text-[var(--ok)]">
+                  <div className="flex justify-between gap-2 p-2.5 rounded-[12px] bg-[var(--c2)] min-w-0">
+                    <span className="text-[var(--mute)] shrink-0">Received</span>
+                    <span className="font-inter-num font-medium text-[var(--ok)] truncate">
                       {formatMoney(row.totalReceived, row.currency)}
                     </span>
                   </div>
-                  <div className="flex justify-between gap-2 p-2.5 rounded-[12px] bg-[var(--c2)]">
-                    <span className="text-[var(--mute)]">Refunds</span>
-                    <span className="font-inter-num font-medium text-[var(--bad)]">
+                  <div className="flex justify-between gap-2 p-2.5 rounded-[12px] bg-[var(--c2)] min-w-0">
+                    <span className="text-[var(--mute)] shrink-0">Refunds</span>
+                    <span className="font-inter-num font-medium text-[var(--bad)] truncate">
                       {formatMoney(row.refundsTotal, row.currency)}
                     </span>
                   </div>
-                  <div className="flex justify-between gap-2 p-2.5 rounded-[12px] bg-[var(--c2)]">
-                    <span className="text-[var(--mute)]">Outstanding</span>
-                    <span className="font-inter-num font-medium text-[var(--warn)]">
+                  <div className="flex justify-between gap-2 p-2.5 rounded-[12px] bg-[var(--c2)] min-w-0">
+                    <span className="text-[var(--mute)] shrink-0">Outstanding</span>
+                    <span className="font-inter-num font-medium text-[var(--warn)] truncate">
                       {formatMoney(row.pendingAmount, row.currency)}
                     </span>
                   </div>
-                  <div className="col-span-2 flex justify-between gap-2 p-2.5 rounded-[12px] bg-[var(--c2)]">
-                    <span className="text-[var(--mute)]">Overdue</span>
-                    <span className="font-inter-num font-semibold text-[var(--bad)]">
+                  <div className="min-[380px]:col-span-2 flex justify-between gap-2 p-2.5 rounded-[12px] bg-[var(--c2)] min-w-0">
+                    <span className="text-[var(--mute)] shrink-0">Overdue</span>
+                    <span className="font-inter-num font-semibold text-[var(--bad)] truncate">
                       {formatMoney(row.overdueAmount, row.currency)}
                     </span>
                   </div>

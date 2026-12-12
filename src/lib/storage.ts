@@ -87,8 +87,21 @@ export async function compressImageBlobToDataUrl(
     }
 
     for (const format of ['image/webp', 'image/jpeg'] as const) {
+      let sourceCanvas = canvas;
+      if (format === 'image/jpeg') {
+        const opaqueCanvas = document.createElement('canvas');
+        opaqueCanvas.width = width;
+        opaqueCanvas.height = height;
+        const opaqueCtx = opaqueCanvas.getContext('2d');
+        if (opaqueCtx) {
+          opaqueCtx.fillStyle = '#FFFFFF';
+          opaqueCtx.fillRect(0, 0, width, height);
+          opaqueCtx.drawImage(canvas, 0, 0);
+          sourceCanvas = opaqueCanvas;
+        }
+      }
       for (const quality of [0.85, 0.72, 0.58, 0.45]) {
-        const candidate = canvas.toDataURL(format, quality);
+        const candidate = sourceCanvas.toDataURL(format, quality);
         if (candidate.length <= maxChars) {
           return candidate;
         }

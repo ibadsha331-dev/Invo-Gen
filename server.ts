@@ -160,6 +160,12 @@ async function startServer() {
       });
     }
 
+    if (!base64 || base64.length < 16 || !/^[A-Za-z0-9+/=]+$/.test(base64)) {
+      return res.status(400).json({
+        error: 'Invalid image payload. Please upload or capture a valid JPEG, PNG, or WebP image.',
+      });
+    }
+
     if (base64.length > 14_000_000) {
       return res.status(413).json({
         error: 'Image file is too large. Please upload or capture an image under 10 MB.',
@@ -263,7 +269,19 @@ async function startServer() {
         });
       }
 
-      const parsed = JSON.parse(rawText) as Record<string, unknown>;
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = JSON.parse(rawText) as Record<string, unknown>;
+      } catch {
+        return res.status(502).json({
+          error: 'OCR model returned unreadable structured data. Please retry with a clearer photo or scan.',
+        });
+      }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return res.status(502).json({
+          error: 'OCR response format was invalid. Please retry with a clearer image.',
+        });
+      }
       return res.json({ extraction: parsed });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Document OCR failed.';

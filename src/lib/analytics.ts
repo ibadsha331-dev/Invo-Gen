@@ -1,4 +1,4 @@
-import { getEffectiveInvoiceStatus, roundCurrency } from './finance';
+import { getEffectiveInvoiceStatus, roundCurrency, toLocalIsoDate } from './finance';
 import type {
   Client,
   CurrencyCode,
@@ -60,7 +60,7 @@ export function resolveDateRange(
   const m = referenceDate.getMonth();
   const d = referenceDate.getDate();
 
-  const fmt = (dt: Date) => dt.toISOString().slice(0, 10);
+  const fmt = (dt: Date) => toLocalIsoDate(dt);
 
   if (preset === 'all') return null;
   if (preset === 'custom') {
@@ -126,7 +126,7 @@ export function computeDashboardMetrics(params: {
     clients,
     primaryCurrency,
     dateRange = null,
-    todayIso = new Date().toISOString().slice(0, 10),
+    todayIso = toLocalIsoDate(),
   } = params;
 
   const filteredInvoices = invoices.filter(
@@ -263,7 +263,7 @@ export function computeRevenueTimeSeries(params: {
       const day = dt.getDay();
       const diff = day === 0 ? -6 : 1 - day;
       const mon = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate() + diff);
-      const key = mon.toISOString().slice(0, 10);
+      const key = toLocalIsoDate(mon);
       const label = mon.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
       return { key, label };
     }

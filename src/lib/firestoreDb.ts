@@ -20,7 +20,7 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
-import { computeInvoiceStatus, roundCurrency } from './finance';
+import { computeInvoiceStatus, roundCurrency, toLocalIsoDate } from './finance';
 import {
   isValidFirestoreId,
   mapActivityLogDoc,
@@ -56,7 +56,7 @@ import {
   toUserCreateDoc,
 } from './firestoreMappers';
 import { INVOICE_THEME_PRESETS, normalizeTemplateId } from './invoiceColors';
-import { createSeedWorkspace, type WorkspaceDataset } from './seedData';
+import type { WorkspaceDataset } from './seedData';
 import type {
   ActivityLog,
   ApplicationSettings,
@@ -936,7 +936,10 @@ export async function deleteDraftInvoiceAtomicFirestore(invoiceId: string): Prom
 export async function importInvoicesBatchFirestore(
   uid: string,
   newClients: Client[],
-  newInvoices: Invoice[]
+  newInvoices: Invoice[],
+  newPayments: Payment[] = [],
+  newTransactions: Transaction[] = [],
+  settingsPatch?: Partial<Pick<ApplicationSettings, 'nextInvoiceNumber' | 'nextQuoteNumber'>>
 ): Promise<void> {
   if (newClients.length > 0) {
     await importClientsBatchFirestore(uid, newClients);
@@ -971,6 +974,49 @@ export async function importInvoicesBatchFirestore(
   }
   if (itemOps.length > 0) {
     await commitBatchOps(itemOps, OperationType.CREATE, 'invoices/items');
+  }
+
+  if (newPayments.length > 0) {
+    const paymentOps: BatchOp[] = newPayments.map((pay) => ({
+      type: 'set',
+      ref: doc(db, 'payments', sanitizeDocId(pay.id, 'pay')),
+      data: {
+        ...toPaymentCreateDoc(uid, pay),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      },
+    }));
+    await commitBatchOps(paymentOps, OperationType.CREATE, 'payments');
+  }
+
+  if (newTransactions.length > 0) {
+    const txOps: BatchOp[] = newTransactions.map((tx) => ({
+      type: 'set',
+      ref: doc(db, 'transactions', sanitizeDocId(tx.id, 'tx')),
+      data: {
+        ...toTransactionCreateDoc(uid, tx),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      },
+    }));
+    await commitBatchOps(txOps, OperationType.CREATE, 'transactions');
+  }
+
+  if (settingsPatch && Object.keys(settingsPatch).length > 0) {
+    await commitBatchOps(
+      [
+        {
+          type: 'update',
+          ref: doc(db, 'settings', uid),
+          data: {
+            ...toSettingsUpdateDoc(settingsPatch),
+            updatedAt: serverTimestamp(),
+          },
+        },
+      ],
+      OperationType.UPDATE,
+      `settings/${uid}`
+    );
   }
 }
 
@@ -1160,7 +1206,7 @@ export async function editPaymentAtomicFirestore(params: {
         );
         const nextTxDate = sanitizeDateStr(
           params.patch.paymentDate ?? linked.date,
-          new Date().toISOString().slice(0, 10)
+          toLocalIsoDate()
         );
         const nextTxMethod = sanitizePaymentMethod(
           params.patch.method ?? linked.method,
@@ -1330,202 +1376,158 @@ export async function appendActivityLogFirestore(
   }
 }
 
-export async function loadSampleDataIntoFirestore(uid: string): Promise<void> {
-  const seed = createSeedWorkspace(uid);
-  const tag = uid.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8) || 'user';
-  const scopeId = (id?: string) => (id ? `${id}_${tag}` : '');
+async function purgeAllUserFirestoreData(uid: string): Promise<void> {
+  recentlyMutatedInvoiceIds.clear();
 
-  await Promise.all([
-    upsertBusinessProfileFirestore(uid, seed.businessProfile),
-    upsertSettingsFirestore(uid, seed.settings),
-  ]);
+  while (true) {
+    const [clientsSnap, projectsSnap, invoicesSnap, paymentsSnap, txSnap, notifSnap, actSnap] =
+      await Promise.all([
+        getDocs(query(collection(db, 'clients'), where('ownerId', '==', uid), limit(500))).catch((e) =>
+          handleFirestoreError(e, OperationType.LIST, 'clients')
+        ),
+        getDocs(query(collection(db, 'projects'), where('ownerId', '==', uid), limit(500))).catch(() => null),
+        getDocs(query(collection(db, 'invoices'), where('ownerId', '==', uid), limit(500))).catch((e) =>
+          handleFirestoreError(e, OperationType.LIST, 'invoices')
+        ),
+        getDocs(query(collection(db, 'payments'), where('ownerId', '==', uid), limit(500))).catch((e) =>
+          handleFirestoreError(e, OperationType.LIST, 'payments')
+        ),
+        getDocs(query(collection(db, 'transactions'), where('ownerId', '==', uid), limit(500))).catch((e) =>
+          handleFirestoreError(e, OperationType.LIST, 'transactions')
+        ),
+        getDocs(query(collection(db, 'notifications'), where('ownerId', '==', uid), limit(500))).catch((e) =>
+          handleFirestoreError(e, OperationType.LIST, 'notifications')
+        ),
+        getDocs(query(collection(db, 'activity_logs'), where('ownerId', '==', uid), limit(500))).catch((e) =>
+          handleFirestoreError(e, OperationType.LIST, 'activity_logs')
+        ),
+      ]);
 
-  const clientIds = new Set<string>();
-  const existingClientsSnap = await getDocs(
-    query(collection(db, 'clients'), where('ownerId', '==', uid), limit(500))
-  ).catch((e) => handleFirestoreError(e, OperationType.LIST, 'clients'));
-  existingClientsSnap.docs.forEach((d) => clientIds.add(d.id));
-
-  const clientOps: BatchOp[] = [];
-  for (const c of seed.clients) {
-    const id = scopeId(c.id);
-    if (!id) continue;
-    const ref = doc(db, 'clients', id);
-    if (clientIds.has(id)) {
-      clientOps.push({
-        type: 'update',
-        ref,
-        data: {
-          ...toClientUpdateDoc({ ...c, id }),
-          updatedAt: serverTimestamp(),
-        },
-      });
-    } else {
-      clientOps.push({
-        type: 'set',
-        ref,
-        data: {
-          ...toClientCreateDoc(uid, { ...c, id }),
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        },
-      });
+    // Delete non-Cancelled subcollection items first; defer Cancelled invoice items into final atomic batch
+    const cancelledItemRefs: DocumentReference[] = [];
+    for (const invDoc of invoicesSnap.docs) {
+      const invStatus = String((invDoc.data() as Record<string, unknown>).status || '');
+      while (true) {
+        let subSnap;
+        try {
+          subSnap = await getDocs(query(collection(db, 'invoices', invDoc.id, 'items'), limit(500)));
+        } catch (e) {
+          handleFirestoreError(e, OperationType.LIST, `invoices/${invDoc.id}/items`);
+        }
+        if (subSnap.empty) break;
+        if (invStatus === 'Cancelled') {
+          subSnap.docs.forEach((d) => cancelledItemRefs.push(d.ref));
+          break;
+        }
+        const ops: BatchOp[] = subSnap.docs.map((d) => ({ type: 'delete', ref: d.ref }));
+        await commitBatchOps(ops, OperationType.DELETE, `invoices/${invDoc.id}/items`);
+        if (subSnap.size < 500) break;
+      }
     }
+
+    // Delete clients, projects, payments, transactions, notifications, activity_logs, and deletable drafts/declined quotes
+    const primaryOps: BatchOp[] = [];
+    clientsSnap.docs.forEach((d) => primaryOps.push({ type: 'delete', ref: d.ref }));
+    projectsSnap?.docs.forEach((d) => primaryOps.push({ type: 'delete', ref: d.ref }));
+    paymentsSnap.docs.forEach((d) => primaryOps.push({ type: 'delete', ref: d.ref }));
+    txSnap.docs.forEach((d) => primaryOps.push({ type: 'delete', ref: d.ref }));
+    notifSnap.docs.forEach((d) => primaryOps.push({ type: 'delete', ref: d.ref }));
+    actSnap.docs.forEach((d) => primaryOps.push({ type: 'delete', ref: d.ref }));
+
+    const protectedInvoiceRefs: DocumentReference[] = [];
+    for (const invDoc of invoicesSnap.docs) {
+      const invData = invDoc.data() as Record<string, unknown>;
+      const status = String(invData.status || '');
+      const docType = String(invData.documentType || 'invoice');
+      if (
+        status === 'Draft' ||
+        (docType === 'quote' && (status === 'Declined' || status === 'Expired'))
+      ) {
+        primaryOps.push({ type: 'delete', ref: invDoc.ref });
+      } else {
+        protectedInvoiceRefs.push(invDoc.ref);
+      }
+    }
+    await commitBatchOps(primaryOps, OperationType.DELETE, `users/${uid}`);
+
+    const remainingProtectedRefs = [...cancelledItemRefs, ...protectedInvoiceRefs];
+    const hasMoreOtherDocs =
+      clientsSnap.size === 500 ||
+      (projectsSnap?.size ?? 0) === 500 ||
+      invoicesSnap.size === 500 ||
+      paymentsSnap.size === 500 ||
+      txSnap.size === 500 ||
+      notifSnap.size === 500 ||
+      actSnap.size === 500;
+
+    if (remainingProtectedRefs.length === 0 && hasMoreOtherDocs) {
+      continue;
+    }
+
+    const userRef = doc(db, 'users', uid);
+    if (remainingProtectedRefs.length > 0) {
+      for (let i = 0; i < remainingProtectedRefs.length; i += 480) {
+        const chunk = remainingProtectedRefs.slice(i, i + 480);
+        const isFinalChunk = !hasMoreOtherDocs && i + 480 >= remainingProtectedRefs.length;
+
+        const userSnap = await getDoc(userRef).catch((e) =>
+          handleFirestoreError(e, OperationType.GET, `users/${uid}`)
+        );
+        if (!userSnap.exists()) {
+          const email = (auth.currentUser?.email || `${uid}@user.local`).slice(0, 200);
+          const displayName =
+            (auth.currentUser?.displayName || email.split('@')[0] || 'Freelancer')
+              .trim()
+              .slice(0, 120) || 'Freelancer';
+          const photoUrl = (auth.currentUser?.photoURL || '').slice(0, 1000);
+          await setDoc(userRef, {
+            ...toUserCreateDoc({ uid, displayName, email, photoUrl }),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          }).catch((e) => handleFirestoreError(e, OperationType.CREATE, `users/${uid}`));
+        }
+
+        const batch = writeBatch(db);
+        chunk.forEach((ref) => batch.delete(ref));
+        if (isFinalChunk) {
+          batch.delete(doc(db, 'business_profiles', uid));
+          batch.delete(doc(db, 'application_settings', uid));
+        }
+        batch.delete(userRef);
+
+        try {
+          await batch.commit();
+        } catch (error) {
+          handleFirestoreError(error, OperationType.DELETE, `users/${uid}`);
+        }
+      }
+    } else {
+      const finalBatch = writeBatch(db);
+      finalBatch.delete(doc(db, 'business_profiles', uid));
+      finalBatch.delete(doc(db, 'application_settings', uid));
+      finalBatch.delete(userRef);
+
+      try {
+        await finalBatch.commit();
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, `users/${uid}`);
+      }
+    }
+
+    if (!hasMoreOtherDocs) break;
   }
-  await commitBatchOps(clientOps, OperationType.WRITE, 'clients');
+}
 
-  const existingInvIds = new Set<string>();
-  const existingInvSnap = await getDocs(
-    query(collection(db, 'invoices'), where('ownerId', '==', uid), limit(500))
-  ).catch((e) => handleFirestoreError(e, OperationType.LIST, 'invoices'));
-  existingInvSnap.docs.forEach((d) => existingInvIds.add(d.id));
-
-  for (const inv of seed.invoices) {
-    const scopedInvId = scopeId(inv.id);
-    const scopedClientId = scopeId(inv.clientId);
-    const scopedItems = (inv.items || []).map((it) => ({
-      ...it,
-      id: scopeId(it.id),
-      invoiceId: scopedInvId,
-    }));
-    await saveInvoiceAtomicFirestore(
-      uid,
-      {
-        ...inv,
-        id: scopedInvId,
-        clientId: scopedClientId,
-      },
-      scopedItems,
-      existingInvIds.has(scopedInvId)
-    );
-  }
-
-  const existingPayIds = new Set<string>();
-  const existingPaySnap = await getDocs(
-    query(collection(db, 'payments'), where('ownerId', '==', uid), limit(500))
-  ).catch((e) => handleFirestoreError(e, OperationType.LIST, 'payments'));
-  existingPaySnap.docs.forEach((d) => existingPayIds.add(d.id));
-
-  const payOps: BatchOp[] = [];
-  for (const p of seed.payments) {
-    const id = scopeId(p.id);
-    if (!id || existingPayIds.has(id)) continue;
-    payOps.push({
-      type: 'set',
-      ref: doc(db, 'payments', id),
-      data: {
-        ...toPaymentCreateDoc(uid, {
-          ...p,
-          id,
-          clientId: scopeId(p.clientId),
-          invoiceId: p.invoiceId ? scopeId(p.invoiceId) : '',
-        }),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      },
-    });
-  }
-  await commitBatchOps(payOps, OperationType.CREATE, 'payments');
-
-  const existingTxIds = new Set<string>();
-  const existingTxSnap = await getDocs(
-    query(collection(db, 'transactions'), where('ownerId', '==', uid), limit(500))
-  ).catch((e) => handleFirestoreError(e, OperationType.LIST, 'transactions'));
-  existingTxSnap.docs.forEach((d) => existingTxIds.add(d.id));
-
-  const txOps: BatchOp[] = [];
-  for (const t of seed.transactions) {
-    const id = scopeId(t.id);
-    if (!id || existingTxIds.has(id)) continue;
-    txOps.push({
-      type: 'set',
-      ref: doc(db, 'transactions', id),
-      data: {
-        ...toTransactionCreateDoc(uid, {
-          ...t,
-          id,
-          clientId: t.clientId ? scopeId(t.clientId) : '',
-          invoiceId: t.invoiceId ? scopeId(t.invoiceId) : '',
-          paymentId: t.paymentId ? scopeId(t.paymentId) : '',
-        }),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      },
-    });
-  }
-  await commitBatchOps(txOps, OperationType.CREATE, 'transactions');
+export async function resetCloudWorkspaceFirestore(
+  user: User,
+  displayNameOverride?: string
+): Promise<void> {
+  await purgeAllUserFirestoreData(user.uid);
+  await ensureFirestoreUserBootstrap(user, displayNameOverride);
 }
 
 export async function deleteMyAccountFirestore(uid: string): Promise<void> {
-  const [clientsSnap, projectsSnap, invoicesSnap, paymentsSnap, txSnap, notifSnap, actSnap] =
-    await Promise.all([
-      getDocs(query(collection(db, 'clients'), where('ownerId', '==', uid), limit(1000))).catch((e) =>
-        handleFirestoreError(e, OperationType.LIST, 'clients')
-      ),
-      getDocs(query(collection(db, 'projects'), where('ownerId', '==', uid), limit(1000))).catch(() => null),
-      getDocs(query(collection(db, 'invoices'), where('ownerId', '==', uid), limit(1000))).catch((e) =>
-        handleFirestoreError(e, OperationType.LIST, 'invoices')
-      ),
-      getDocs(query(collection(db, 'payments'), where('ownerId', '==', uid), limit(1000))).catch((e) =>
-        handleFirestoreError(e, OperationType.LIST, 'payments')
-      ),
-      getDocs(query(collection(db, 'transactions'), where('ownerId', '==', uid), limit(1000))).catch((e) =>
-        handleFirestoreError(e, OperationType.LIST, 'transactions')
-      ),
-      getDocs(query(collection(db, 'notifications'), where('ownerId', '==', uid), limit(1000))).catch((e) =>
-        handleFirestoreError(e, OperationType.LIST, 'notifications')
-      ),
-      getDocs(query(collection(db, 'activity_logs'), where('ownerId', '==', uid), limit(1000))).catch((e) =>
-        handleFirestoreError(e, OperationType.LIST, 'activity_logs')
-      ),
-    ]);
-
-  // Delete all subcollection items first
-  const itemDeleteOps: BatchOp[] = [];
-  for (const invDoc of invoicesSnap.docs) {
-    try {
-      const subSnap = await getDocs(query(collection(db, 'invoices', invDoc.id, 'items'), limit(500)));
-      subSnap.docs.forEach((d) => itemDeleteOps.push({ type: 'delete', ref: d.ref }));
-    } catch (e) {
-      handleFirestoreError(e, OperationType.LIST, `invoices/${invDoc.id}/items`);
-    }
-  }
-  await commitBatchOps(itemDeleteOps, OperationType.DELETE, 'invoices/items');
-
-  // Delete clients, projects, payments, transactions, notifications, activity_logs, and draft invoices
-  const primaryOps: BatchOp[] = [];
-  clientsSnap.docs.forEach((d) => primaryOps.push({ type: 'delete', ref: d.ref }));
-  projectsSnap?.docs.forEach((d) => primaryOps.push({ type: 'delete', ref: d.ref }));
-  paymentsSnap.docs.forEach((d) => primaryOps.push({ type: 'delete', ref: d.ref }));
-  txSnap.docs.forEach((d) => primaryOps.push({ type: 'delete', ref: d.ref }));
-  notifSnap.docs.forEach((d) => primaryOps.push({ type: 'delete', ref: d.ref }));
-  actSnap.docs.forEach((d) => primaryOps.push({ type: 'delete', ref: d.ref }));
-
-  const nonDraftInvoiceRefs: DocumentReference[] = [];
-  for (const invDoc of invoicesSnap.docs) {
-    const status = String((invDoc.data() as Record<string, unknown>).status || '');
-    if (status === 'Draft') {
-      primaryOps.push({ type: 'delete', ref: invDoc.ref });
-    } else {
-      nonDraftInvoiceRefs.push(invDoc.ref);
-    }
-  }
-  await commitBatchOps(primaryOps, OperationType.DELETE, `users/${uid}`);
-
-  // Delete non-draft invoices atomically alongside `users/{uid}` (required by `!existsAfter(users/{uid})`)
-  const finalBatch = writeBatch(db);
-  for (const ref of nonDraftInvoiceRefs.slice(0, 490)) {
-    finalBatch.delete(ref);
-  }
-  finalBatch.delete(doc(db, 'business_profiles', uid));
-  finalBatch.delete(doc(db, 'application_settings', uid));
-  finalBatch.delete(doc(db, 'users', uid));
-
-  try {
-    await finalBatch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `users/${uid}`);
-  }
+  await purgeAllUserFirestoreData(uid);
 
   if (auth.currentUser && auth.currentUser.uid === uid) {
     try {

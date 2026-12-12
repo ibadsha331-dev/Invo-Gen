@@ -12,6 +12,24 @@ import type {
 
 const RATE_SCALE = 10000;
 
+export function toLocalIsoDate(date: Date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function addLocalDaysIso(days: number, base: Date = new Date()): string {
+  const next = new Date(base.getFullYear(), base.getMonth(), base.getDate() + days);
+  return toLocalIsoDate(next);
+}
+
+export function toLocalYearMonth(date: Date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  return `${y}-${m}`;
+}
+
 export function roundCurrency(value: number, currency: CurrencyCode = 'INR'): number {
   const decimals = getCurrencyMeta(currency).decimals;
   const factor = Math.pow(10, decimals);
@@ -234,7 +252,7 @@ export function computeInvoiceStatus(
     currency?: CurrencyCode;
     documentType?: DocumentType;
   },
-  todayIso: string = new Date().toISOString().slice(0, 10)
+  todayIso: string = toLocalIsoDate()
 ): InvoiceStatus {
   const { currentStatus, grandTotal, amountPaid, dueDate, currency = 'INR', documentType = 'invoice' } = params;
   if (documentType === 'quote') {
@@ -279,7 +297,7 @@ export function computeInvoiceStatus(
 
 export function getEffectiveInvoiceStatus(
   invoice: Pick<Invoice, 'status' | 'grandTotal' | 'amountPaid' | 'dueDate' | 'currency' | 'documentType'>,
-  todayIso: string = new Date().toISOString().slice(0, 10)
+  todayIso: string = toLocalIsoDate()
 ): InvoiceStatus {
   return computeInvoiceStatus(
     {

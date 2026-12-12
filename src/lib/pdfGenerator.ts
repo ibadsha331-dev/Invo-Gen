@@ -6,6 +6,7 @@ import {
   getPaymentReceiptNumber,
   isInvoiceTaxEnabled,
   isQuoteDocument,
+  toLocalIsoDate,
 } from './finance';
 import {
   getContrastTextRgb,
@@ -1906,5 +1907,5 @@ export function exportFinancialReportPdf(params: {
     y += 5.5;
   }
 
-  doc.save(`invo-gen-report-${new Date().toISOString().slice(0, 10)}.pdf`);
+  doc.save(`invo-gen-report-${toLocalIsoDate()}.pdf`);
 }

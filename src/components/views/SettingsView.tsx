@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { sendEmailVerification } from 'firebase/auth';
 import {
+  AlertTriangle,
   CheckCircle2,
   Database,
   Download,
@@ -20,6 +21,7 @@ import {
 import { useAppData } from '../../context/AppDataContext';
 import { CURRENCY_LIST } from '../../lib/currencies';
 import { extractReadableError } from '../../lib/firebase';
+import { addLocalDaysIso, toLocalIsoDate } from '../../lib/finance';
 import {
   importWorkspacePayloadToFirestore,
   summarizeWorkspaceImportReport,
@@ -68,7 +70,7 @@ export const SettingsView: React.FC = () => {
     updateBusinessProfile,
     updateSettings,
     updateUserDisplayName,
-    loadSampleDataIntoCloud,
+    resetAllData,
     resetSandboxData,
     setShowLandingForSignedIn,
     logout,
@@ -88,10 +90,15 @@ export const SettingsView: React.FC = () => {
   const [bizWebsite, setBizWebsite] = useState(businessProfile.website || '');
   const [bizCountry, setBizCountry] = useState(businessProfile.country || '');
   const [bizTax, setBizTax] = useState(businessProfile.taxNumber || '');
+  const [bizError, setBizError] = useState('');
 
   // Invoice defaults form
   const [prefix, setPrefix] = useState(settings.invoicePrefix);
   const [nextNumber, setNextNumber] = useState(String(settings.nextInvoiceNumber));
+  const [quotePrefix, setQuotePrefix] = useState(settings.quotePrefix || 'QT');
+  const [nextQuoteNumber, setNextQuoteNumber] = useState(
+    String(settings.nextQuoteNumber ?? 1001)
+  );
   const [defaultCurrency, setDefaultCurrency] = useState<CurrencyCode>(
     settings.defaultCurrency
   );
@@ -153,58 +160,144 @@ export const SettingsView: React.FC = () => {
   const [upiError, setUpiError] = useState('');
 
   // Appearance selection (supports Light, Dark, and System OS sync)
-  const [appearanceChoice, setAppearanceChoice] = useState<'light' | 'dark' | 'system'>(
-    settings.theme
-  );
+  const [appearanceChoice, setAppearanceChoice] = useState<'light' | 'dark' | 'system'>(() => {
+    if (authMode !== 'sandbox') {
+      try {
+        const savedMode = window.localStorage.getItem('ig-theme-mode');
+        if (savedMode === 'system' || savedMode === 'light' || savedMode === 'dark') {
+          return savedMode;
+        }
+      } catch {
+        // Ignore storage restrictions
+      }
+    }
+    return settings.theme;
+  });
+
+  const prevBusinessRef = useRef(businessProfile);
+  const prevSettingsRef = useRef(settings);
 
   useEffect(() => {
-    setBizName(businessProfile.businessName);
-    setBizLogo(businessProfile.logoDataUrl || '');
-    setBizEmail(businessProfile.email || '');
-    setBizPhone(businessProfile.phone || '');
-    setBizAddress(businessProfile.address || '');
-    setBizWebsite(businessProfile.website || '');
-    setBizCountry(businessProfile.country || '');
-    setBizTax(businessProfile.taxNumber || '');
+    const prev = prevBusinessRef.current;
+    const ownerChanged = prev.ownerId !== businessProfile.ownerId;
+    if (ownerChanged || prev.businessName !== businessProfile.businessName) {
+      setBizName(businessProfile.businessName);
+    }
+    if (ownerChanged || prev.logoDataUrl !== businessProfile.logoDataUrl) {
+      setBizLogo(businessProfile.logoDataUrl || '');
+    }
+    if (ownerChanged || prev.email !== businessProfile.email) {
+      setBizEmail(businessProfile.email || '');
+    }
+    if (ownerChanged || prev.phone !== businessProfile.phone) {
+      setBizPhone(businessProfile.phone || '');
+    }
+    if (ownerChanged || prev.address !== businessProfile.address) {
+      setBizAddress(businessProfile.address || '');
+    }
+    if (ownerChanged || prev.website !== businessProfile.website) {
+      setBizWebsite(businessProfile.website || '');
+    }
+    if (ownerChanged || prev.country !== businessProfile.country) {
+      setBizCountry(businessProfile.country || '');
+    }
+    if (ownerChanged || prev.taxNumber !== businessProfile.taxNumber) {
+      setBizTax(businessProfile.taxNumber || '');
+    }
+    prevBusinessRef.current = businessProfile;
   }, [businessProfile]);
 
   useEffect(() => {
-    setPrefix(settings.invoicePrefix);
-    setNextNumber(String(settings.nextInvoiceNumber));
-    setDefaultCurrency(settings.defaultCurrency);
-    setDefaultTaxEnabled(Boolean(settings.defaultTaxEnabled));
-    setDefaultTaxLabel(settings.defaultTaxLabel || 'GST');
-    setDefaultTaxRate(String(settings.defaultTaxRate));
-    setTaxMode(settings.taxMode);
-    setPaymentTerms(settings.defaultPaymentTerms);
-    setDefaultNotes(settings.defaultNotes);
-    setPaymentInstructions(settings.defaultPaymentInstructions);
-    setBankDetails(settings.bankDetails);
-    setPaymentLink(settings.paymentLink);
-    setDefaultTemplate(normalizeTemplateId(settings.defaultTemplate));
-    setDefaultColorTheme(
-      settings.defaultColorTheme?.primary
-        ? resolveInvoiceTheme(settings.defaultTemplate, settings.defaultColorTheme)
-        : resolveInvoiceTheme(
-            settings.defaultTemplate,
-            undefined,
-            settings.defaultAccentColor
-          )
-    );
-    setHasCustomDefaultTheme(
-      !isDefaultThemeForTemplate(
-        settings.defaultTemplate,
-        settings.defaultColorTheme,
-        settings.defaultAccentColor
-      )
-    );
-    setAppearanceChoice((prev) => (prev === 'system' ? prev : settings.theme));
-    setUpiEnabled(Boolean(settings.upiEnabled));
-    setUpiId(settings.upiId || '');
-    setUpiPayeeName(settings.upiPayeeName || businessProfile.businessName);
-    setUpiQrMode(settings.upiQrMode || 'dynamic');
-    setUpiStaticQrDataUrl(settings.upiStaticQrDataUrl || '');
-    setUpiInstructions(settings.upiInstructions || '');
+    const prev = prevSettingsRef.current;
+    const ownerChanged = prev.ownerId !== settings.ownerId;
+    if (ownerChanged || prev.invoicePrefix !== settings.invoicePrefix) {
+      setPrefix(settings.invoicePrefix);
+    }
+    if (ownerChanged || prev.nextInvoiceNumber !== settings.nextInvoiceNumber) {
+      setNextNumber(String(settings.nextInvoiceNumber));
+    }
+    if (ownerChanged || prev.quotePrefix !== settings.quotePrefix) {
+      setQuotePrefix(settings.quotePrefix || 'QT');
+    }
+    if (ownerChanged || prev.nextQuoteNumber !== settings.nextQuoteNumber) {
+      setNextQuoteNumber(String(settings.nextQuoteNumber ?? 1001));
+    }
+    if (ownerChanged || prev.defaultCurrency !== settings.defaultCurrency) {
+      setDefaultCurrency(settings.defaultCurrency);
+    }
+    if (ownerChanged || prev.defaultTaxEnabled !== settings.defaultTaxEnabled) {
+      setDefaultTaxEnabled(Boolean(settings.defaultTaxEnabled));
+    }
+    if (ownerChanged || prev.defaultTaxLabel !== settings.defaultTaxLabel) {
+      setDefaultTaxLabel(settings.defaultTaxLabel || 'GST');
+    }
+    if (ownerChanged || prev.defaultTaxRate !== settings.defaultTaxRate) {
+      setDefaultTaxRate(String(settings.defaultTaxRate));
+    }
+    if (ownerChanged || prev.taxMode !== settings.taxMode) {
+      setTaxMode(settings.taxMode);
+    }
+    if (ownerChanged || prev.defaultPaymentTerms !== settings.defaultPaymentTerms) {
+      setPaymentTerms(settings.defaultPaymentTerms);
+    }
+    if (ownerChanged || prev.defaultNotes !== settings.defaultNotes) {
+      setDefaultNotes(settings.defaultNotes);
+    }
+    if (ownerChanged || prev.defaultPaymentInstructions !== settings.defaultPaymentInstructions) {
+      setPaymentInstructions(settings.defaultPaymentInstructions);
+    }
+    if (ownerChanged || prev.bankDetails !== settings.bankDetails) {
+      setBankDetails(settings.bankDetails);
+    }
+    if (ownerChanged || prev.paymentLink !== settings.paymentLink) {
+      setPaymentLink(settings.paymentLink);
+    }
+    if (
+      ownerChanged ||
+      prev.defaultTemplate !== settings.defaultTemplate ||
+      prev.defaultColorTheme !== settings.defaultColorTheme ||
+      prev.defaultAccentColor !== settings.defaultAccentColor
+    ) {
+      setDefaultTemplate(normalizeTemplateId(settings.defaultTemplate));
+      setDefaultColorTheme(
+        settings.defaultColorTheme?.primary
+          ? resolveInvoiceTheme(settings.defaultTemplate, settings.defaultColorTheme)
+          : resolveInvoiceTheme(
+              settings.defaultTemplate,
+              undefined,
+              settings.defaultAccentColor
+            )
+      );
+      setHasCustomDefaultTheme(
+        !isDefaultThemeForTemplate(
+          settings.defaultTemplate,
+          settings.defaultColorTheme,
+          settings.defaultAccentColor
+        )
+      );
+    }
+    if (ownerChanged || prev.theme !== settings.theme) {
+      setAppearanceChoice((curr) => (curr === 'system' ? curr : settings.theme));
+    }
+    if (ownerChanged || prev.upiEnabled !== settings.upiEnabled) {
+      setUpiEnabled(Boolean(settings.upiEnabled));
+    }
+    if (ownerChanged || prev.upiId !== settings.upiId) {
+      setUpiId(settings.upiId || '');
+    }
+    if (ownerChanged || prev.upiPayeeName !== settings.upiPayeeName) {
+      setUpiPayeeName(settings.upiPayeeName || businessProfile.businessName);
+    }
+    if (ownerChanged || prev.upiQrMode !== settings.upiQrMode) {
+      setUpiQrMode(settings.upiQrMode || 'dynamic');
+    }
+    if (ownerChanged || prev.upiStaticQrDataUrl !== settings.upiStaticQrDataUrl) {
+      setUpiStaticQrDataUrl(settings.upiStaticQrDataUrl || '');
+    }
+    if (ownerChanged || prev.upiInstructions !== settings.upiInstructions) {
+      setUpiInstructions(settings.upiInstructions || '');
+    }
+    prevSettingsRef.current = settings;
   }, [settings, businessProfile.businessName]);
 
   // Account & loading feedback
@@ -212,6 +305,10 @@ export const SettingsView: React.FC = () => {
   useEffect(() => {
     setDisplayName(activeUserName);
   }, [activeUserName]);
+  const [confirmResetAll, setConfirmResetAll] = useState(false);
+  const [resettingAllData, setResettingAllData] = useState(false);
+  const [confirmSignOut, setConfirmSignOut] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const [confirmDeleteAcc, setConfirmDeleteAcc] = useState(false);
   const [deletingAccount, setDeletingAccount] = useState(false);
   const [savingName, setSavingName] = useState(false);
@@ -320,13 +417,21 @@ export const SettingsView: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `invo-gen-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `invo-gen-backup-${toLocalIsoDate()}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
 
   const handleSaveAll = async () => {
+    setBizError('');
     setUpiError('');
+    const cleanBizName = bizName.trim();
+    if (!cleanBizName) {
+      setBizError('Business name is required.');
+      setSectionView('overview');
+      return;
+    }
+
     const trimmedId = upiId.trim();
 
     if (trimmedId && !validateUpiId(trimmedId)) {
@@ -345,7 +450,7 @@ export const SettingsView: React.FC = () => {
     setSavingAll(true);
     try {
       await updateBusinessProfile({
-        businessName: bizName.trim() || businessProfile.businessName,
+        businessName: cleanBizName,
         logoDataUrl: bizLogo,
         email: bizEmail,
         phone: bizPhone,
@@ -363,7 +468,9 @@ export const SettingsView: React.FC = () => {
 
       await updateSettings({
         invoicePrefix: prefix.trim() || 'INV',
-        nextInvoiceNumber: Math.max(1, Number(nextNumber) || 1),
+        nextInvoiceNumber: Math.max(1, Math.floor(Number(nextNumber) || 1)),
+        quotePrefix: quotePrefix.trim() || 'QT',
+        nextQuoteNumber: Math.max(1, Math.floor(Number(nextQuoteNumber) || 1001)),
         defaultCurrency,
         defaultTaxEnabled,
         defaultTaxLabel: defaultTaxLabel.trim() || 'GST',
@@ -383,7 +490,7 @@ export const SettingsView: React.FC = () => {
           : {}),
         upiEnabled,
         upiId: trimmedId,
-        upiPayeeName: upiPayeeName.trim() || bizName || businessProfile.businessName,
+        upiPayeeName: upiPayeeName.trim() || cleanBizName,
         upiQrMode,
         upiStaticQrDataUrl,
         upiInstructions: upiInstructions.trim(),
@@ -429,6 +536,13 @@ export const SettingsView: React.FC = () => {
 
   const handleThemeChoice = async (choice: 'light' | 'dark' | 'system') => {
     setAppearanceChoice(choice);
+    if (authMode !== 'sandbox') {
+      try {
+        window.localStorage.setItem('ig-theme-mode', choice);
+      } catch {
+        // Ignore storage restriction
+      }
+    }
     const resolvedTheme =
       choice === 'system'
         ? typeof window !== 'undefined' &&
@@ -528,12 +642,21 @@ export const SettingsView: React.FC = () => {
                   {bizLogo ? 'Change logo' : 'Upload logo'}
                   <input
                     type="file"
-                    accept="image/png,image/jpeg"
+                    accept="image/png,image/jpeg,image/webp"
                     onChange={handleLogoUpload}
                     className="hidden"
                   />
                 </label>
               </div>
+
+              {bizError && (
+                <div
+                  role="alert"
+                  className="text-xs bg-[color-mix(in_srgb,var(--bad)_10%,transparent)] border border-[color-mix(in_srgb,var(--bad)_30%,transparent)] text-[var(--bad)] rounded-[12px] p-3"
+                >
+                  {bizError}
+                </div>
+              )}
 
               {bizLogo && (
                 <div className="flex items-center gap-3">
@@ -545,7 +668,7 @@ export const SettingsView: React.FC = () => {
                         className="w-full h-full object-contain p-1"
                       />
                     ) : (
-                      <InlineSpinner className="w-4 h-4 text-[var(--pri)]" />
+                      <AlertTriangle className="w-4 h-4 text-[var(--warn)]" aria-label="Unavailable logo" />
                     )}
                   </div>
                   <button
@@ -565,7 +688,10 @@ export const SettingsView: React.FC = () => {
                     id="s-biz-name"
                     required
                     value={bizName}
-                    onChange={(e) => setBizName(e.target.value)}
+                    onChange={(e) => {
+                      setBizName(e.target.value);
+                      if (bizError) setBizError('');
+                    }}
                     className={inputCls}
                   />
                 </div>
@@ -787,13 +913,36 @@ export const SettingsView: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label htmlFor="s-inv-next" className={labelCls}>Next #</label>
+                  <label htmlFor="s-inv-next" className={labelCls}>Next invoice #</label>
                   <input
                     id="s-inv-next"
                     type="number"
                     min="1"
                     value={nextNumber}
                     onChange={(e) => setNextNumber(e.target.value)}
+                    className={`${inputCls} font-inter-num`}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="s-qt-prefix" className={labelCls}>Quote prefix</label>
+                  <input
+                    id="s-qt-prefix"
+                    value={quotePrefix}
+                    onChange={(e) => setQuotePrefix(e.target.value)}
+                    className={`${inputCls} font-inter-num`}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="s-qt-next" className={labelCls}>Next quote #</label>
+                  <input
+                    id="s-qt-next"
+                    type="number"
+                    min="1"
+                    value={nextQuoteNumber}
+                    onChange={(e) => setNextQuoteNumber(e.target.value)}
                     className={`${inputCls} font-inter-num`}
                   />
                 </div>
@@ -956,7 +1105,7 @@ export const SettingsView: React.FC = () => {
                         className="w-full h-full object-contain p-1"
                       />
                     ) : (
-                      <InlineSpinner className="w-5 h-5 text-[var(--pri)]" />
+                      <QrCode className="w-6 h-6 text-[var(--warn)]" />
                     )
                   ) : (
                     <QrCode className="w-7 h-7 text-[var(--pri)]" />
@@ -1352,17 +1501,18 @@ export const SettingsView: React.FC = () => {
                   </label>
                   <button
                     type="button"
-                    onClick={() => void loadSampleDataIntoCloud()}
-                    className="min-h-[44px] sm:min-h-0 justify-center sm:justify-start px-4 py-2.5 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-2 transition-colors"
-                  >
-                    <Database className="w-3.5 h-3.5 text-[var(--pri)]" /> Load Starter Studio Data
-                  </button>
-                  <button
-                    type="button"
                     onClick={() => setShowLandingForSignedIn(true)}
                     className="min-h-[44px] sm:min-h-0 justify-center sm:justify-start px-4 py-2.5 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-2 transition-colors"
                   >
                     <ExternalLink className="w-3.5 h-3.5 text-[var(--pri)]" /> Visit Home Page
+                  </button>
+                  <button
+                    type="button"
+                    disabled={resettingAllData}
+                    onClick={() => setConfirmResetAll(true)}
+                    className="min-h-[44px] sm:min-h-0 justify-center sm:justify-start px-4 py-2.5 text-xs font-medium rounded-full border border-[color-mix(in_srgb,var(--warn)_45%,transparent)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--warn)] inline-flex items-center gap-2 disabled:opacity-60 transition-colors"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 text-[var(--warn)]" /> Reset All Data
                   </button>
                 </>
               ) : (
@@ -1371,13 +1521,20 @@ export const SettingsView: React.FC = () => {
                   onClick={() => void resetSandboxData()}
                   className="min-h-[44px] sm:min-h-0 justify-center sm:justify-start px-4 py-2.5 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-2 transition-colors"
                 >
-                  <Database className="w-3.5 h-3.5 text-[var(--pri)]" /> Reset Demo Data
+                  <Database className="w-3.5 h-3.5 text-[var(--pri)]" /> Load Starter Studio Data
                 </button>
               )}
               <button
                 type="button"
-                onClick={() => void logout()}
-                className="min-h-[44px] sm:min-h-0 justify-center sm:justify-start px-4 py-2.5 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-2 transition-colors"
+                disabled={signingOut}
+                onClick={() => {
+                  if (authMode === 'sandbox') {
+                    void logout();
+                  } else {
+                    setConfirmSignOut(true);
+                  }
+                }}
+                className="min-h-[44px] sm:min-h-0 justify-center sm:justify-start px-4 py-2.5 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-2 disabled:opacity-60 transition-colors"
               >
                 <LogOut className="w-3.5 h-3.5" /> Sign Out
               </button>
@@ -1406,6 +1563,55 @@ export const SettingsView: React.FC = () => {
           </button>
         </div>
       )}
+
+      <ConfirmDialog
+        open={confirmResetAll}
+        title="Reset all workspace data?"
+        description="This permanently clears all clients, invoices, quotes, payments, transactions, notifications, activity logs, and custom business or invoice settings so your account starts fresh. You will stay signed in."
+        confirmLabel="Reset All Data"
+        destructive
+        busy={resettingAllData}
+        onCancel={() => {
+          if (!resettingAllData) setConfirmResetAll(false);
+        }}
+        onConfirm={async () => {
+          if (resettingAllData) return;
+          setResettingAllData(true);
+          try {
+            await resetAllData();
+            setAppearanceChoice('light');
+            setBizError('');
+            setUpiError('');
+            setConfirmResetAll(false);
+          } catch {
+            // Error toast handled by resetAllData
+          } finally {
+            setResettingAllData(false);
+          }
+        }}
+      />
+
+      <ConfirmDialog
+        open={confirmSignOut && authMode === 'cloud'}
+        title="Sign out of your account?"
+        description="You will be signed out on this device and returned to the home page. Your cloud data stays safely saved."
+        confirmLabel="Sign Out"
+        destructive
+        busy={signingOut}
+        onCancel={() => {
+          if (!signingOut) setConfirmSignOut(false);
+        }}
+        onConfirm={async () => {
+          if (signingOut) return;
+          setSigningOut(true);
+          try {
+            await logout();
+            setConfirmSignOut(false);
+          } finally {
+            setSigningOut(false);
+          }
+        }}
+      />
 
       <ConfirmDialog
         open={confirmDeleteAcc}
@@ -1445,8 +1651,8 @@ export const SettingsView: React.FC = () => {
           accentColor: previewTheme.primary,
           colorTheme: previewTheme,
           status: 'Sent',
-          issueDate: new Date().toISOString().slice(0, 10),
-          dueDate: new Date(Date.now() + 15 * 86400000).toISOString().slice(0, 10),
+          issueDate: toLocalIsoDate(),
+          dueDate: addLocalDaysIso(15),
           currency: defaultCurrency,
           paymentTerms: paymentTerms || 'Net 15',
           referenceNumber: 'PO-2026-08',
@@ -1478,7 +1684,7 @@ export const SettingsView: React.FC = () => {
             taxNumber: bizTax,
           },
           clientSnapshot: {
-            name: 'Aarav Mehta',
+            name: 'Rohan Kapoor',
             company: 'Northwind Digital',
             email: 'billing@northwind.example',
             billingAddress: '44 Residency Road, Bengaluru',
@@ -1519,12 +1725,12 @@ export const SettingsView: React.FC = () => {
         return (
           <ModalPortal>
             <div
-              className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex flex-col overflow-hidden"
+              className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex flex-col overflow-hidden print-modal-backdrop"
               role="dialog"
               aria-modal="true"
               aria-label={`Preview template ${previewTplId}`}
             >
-              <div className="px-4 sm:px-6 py-3 bg-[var(--card)] border-b border-[var(--line)] flex flex-wrap items-center justify-between gap-3">
+              <div className="no-print px-4 sm:px-6 py-3 bg-[var(--card)] border-b border-[var(--line)] flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5">
                   <button
                     type="button"
@@ -1556,7 +1762,7 @@ export const SettingsView: React.FC = () => {
                   </button>
                 </div>
               </div>
-              <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-6 md:p-10 bg-[var(--bg)]">
+              <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-6 md:p-10 bg-[var(--bg)] print-modal-scroll">
                 <div className="max-w-[800px] mx-auto">
                   <InvoiceTemplateRenderer invoice={sampleInvoice} />
                 </div>

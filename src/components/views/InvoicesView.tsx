@@ -15,16 +15,18 @@ import {
   Printer,
   Receipt,
   RotateCcw,
+  ScanLine,
   Search,
   Send,
   SlidersHorizontal,
   Trash2,
+  Upload,
   X,
   XCircle,
 } from 'lucide-react';
 import { useAppData } from '../../context/AppDataContext';
 import { formatMoney } from '../../lib/currencies';
-import { getEffectiveInvoiceStatus, isQuoteDocument } from '../../lib/finance';
+import { getEffectiveInvoiceStatus, isQuoteDocument, toLocalIsoDate } from '../../lib/finance';
 import { extractReadableError } from '../../lib/firebase';
 import {
   INVOICE_THEME_PRESETS,
@@ -34,9 +36,11 @@ import {
   resolveInvoiceTheme,
 } from '../../lib/invoiceColors';
 import { generateInvoicePdf } from '../../lib/pdfGenerator';
+import { DocumentScannerModal, type OcrReviewedDraft } from '../invoices/DocumentScannerModal';
 import { InvoiceTemplateRenderer, TEMPLATE_CATALOG } from '../invoices/InvoiceTemplateRenderer';
 import { PaymentReceiptModal } from '../invoices/PaymentReceiptModal';
 import { TemplateGalleryCards } from '../invoices/TemplateGalleryCards';
+import { CsvImportModal } from '../modals/CsvImportModal';
 import { InlineSpinner, SubtleProgressBar } from '../ui/MotionPrimitives';
 import { ConfirmDialog, EmptyState, ModalPortal, StatusBadge } from '../ui/SharedUi';
 import { InvoiceEditorModal } from './InvoiceEditorModal';
@@ -112,6 +116,9 @@ export const InvoicesView: React.FC<{
   const [editorOpen, setEditorOpen] = useState(
     Boolean(initialOpenNew || prefillClientId)
   );
+  const [importOpen, setImportOpen] = useState(false);
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [ocrDraft, setOcrDraft] = useState<OcrReviewedDraft | null>(null);
   const [editingInvoice, setEditingInvoice] = useState<Invoice | null>(null);
   const [viewingInvoiceId, setViewingInvoiceId] = useState<string | null>(
     initialInvoiceId || null
@@ -121,6 +128,7 @@ export const InvoicesView: React.FC<{
   useEffect(() => {
     if (initialOpenNew || prefillClientId) {
       setEditingInvoice(null);
+      setOcrDraft(null);
       setEditorDocType(initialDocumentType);
       setDocFilter(initialDocumentType);
       setStatusFilter('ALL');
@@ -151,7 +159,7 @@ export const InvoicesView: React.FC<{
   // Quick Record Payment Modal
   const [payingInvoice, setPayingInvoice] = useState<Invoice | null>(null);
   const [payAmount, setPayAmount] = useState('');
-  const [payDate, setPayDate] = useState(new Date().toISOString().slice(0, 10));
+  const [payDate, setPayDate] = useState(() => toLocalIsoDate());
   const [payMethod, setPayMethod] = useState<PaymentMethod>('UPI');
   const [payRef, setPayRef] = useState('');
   const [payNotes, setPayNotes] = useState('');
@@ -248,7 +256,7 @@ export const InvoicesView: React.FC<{
   const openPaymentModal = (inv: Invoice) => {
     setPayingInvoice(inv);
     setPayAmount(String(inv.outstandingBalance));
-    setPayDate(new Date().toISOString().slice(0, 10));
+    setPayDate(toLocalIsoDate());
     setPayMethod(inv.currency === 'INR' ? 'UPI' : 'Bank Transfer');
     setPayRef('');
     setPayNotes('');
@@ -257,11 +265,21 @@ export const InvoicesView: React.FC<{
 
   useEffect(() => {
     setDraftViewerColor(null);
+    setViewerColorsOpen(false);
+    setViewerTemplatesOpen(false);
     if (colorDebounceRef.current) {
       window.clearTimeout(colorDebounceRef.current);
       colorDebounceRef.current = null;
     }
   }, [viewingInvoiceId]);
+
+  useEffect(() => {
+    return () => {
+      if (colorDebounceRef.current) {
+        window.clearTimeout(colorDebounceRef.current);
+      }
+    };
+  }, []);
 
   const handleDownloadPdf = async (inv: Invoice) => {
     setPdfBusyId(inv.id);
@@ -463,15 +481,30 @@ export const InvoicesView: React.FC<{
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 w-full sm:w-auto">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 sm:gap-2.5 w-full sm:w-auto">
+          <button
+            type="button"
+            onClick={() => setScannerOpen(true)}
+            className="min-h-[42px] sm:min-h-0 justify-center px-3.5 sm:px-4 py-2.5 text-[13px] font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-1.5 transition-all hover:-translate-y-0.5 whitespace-nowrap"
+          >
+            <ScanLine className="w-3.5 h-3.5 text-[var(--pri)]" /> Scan doc
+          </button>
+          <button
+            type="button"
+            onClick={() => setImportOpen(true)}
+            className="min-h-[42px] sm:min-h-0 justify-center px-3.5 sm:px-4 py-2.5 text-[13px] font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-1.5 transition-all hover:-translate-y-0.5 whitespace-nowrap"
+          >
+            <Upload className="w-3.5 h-3.5 text-[var(--mute)]" /> Import CSV
+          </button>
           <button
             type="button"
             onClick={() => {
               setEditingInvoice(null);
+              setOcrDraft(null);
               setEditorDocType('quote');
               setEditorOpen(true);
             }}
-            className="flex-1 sm:flex-initial min-h-[42px] sm:min-h-0 justify-center px-3.5 sm:px-4 py-2.5 text-[13px] font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-1.5 transition-all hover:-translate-y-0.5 whitespace-nowrap"
+            className="min-h-[42px] sm:min-h-0 justify-center px-3.5 sm:px-4 py-2.5 text-[13px] font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-1.5 transition-all hover:-translate-y-0.5 whitespace-nowrap"
           >
             <Plus className="w-3.5 h-3.5 text-[var(--pri)]" /> New quote
           </button>
@@ -479,10 +512,11 @@ export const InvoicesView: React.FC<{
             type="button"
             onClick={() => {
               setEditingInvoice(null);
+              setOcrDraft(null);
               setEditorDocType('invoice');
               setEditorOpen(true);
             }}
-            className="flex-1 sm:flex-initial min-h-[44px] sm:min-h-0 justify-center px-[18px] py-2.5 text-[14px] font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center gap-2 transition-all hover:-translate-y-0.5 whitespace-nowrap"
+            className="min-h-[44px] sm:min-h-0 justify-center px-[18px] py-2.5 text-[14px] font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center gap-2 transition-all hover:-translate-y-0.5 whitespace-nowrap"
           >
             <Plus className="w-[18px] h-[18px]" /> Create invoice
           </button>
@@ -672,6 +706,22 @@ export const InvoicesView: React.FC<{
               <option value="grandTotal:desc">Highest Amount</option>
               <option value="invoiceNumber:asc">Invoice Number</option>
             </select>
+            {hasAdvancedFilters && (
+              <button
+                type="button"
+                onClick={() => {
+                  setClientFilter('ALL');
+                  setDateFrom('');
+                  setDateTo('');
+                  setMinAmount('');
+                  setMaxAmount('');
+                  setPage(1);
+                }}
+                className="col-span-2 sm:col-span-1 text-xs font-medium text-[var(--pri)] hover:underline px-2 py-1"
+              >
+                Clear filters
+              </button>
+            )}
           </div>
         )}
 
@@ -688,6 +738,7 @@ export const InvoicesView: React.FC<{
               actionLabel={docFilter === 'quote' ? 'Create Quote' : 'Create Invoice'}
               onAction={() => {
                 setEditingInvoice(null);
+                setOcrDraft(null);
                 setEditorDocType(docFilter);
                 setEditorOpen(true);
               }}
@@ -1139,10 +1190,13 @@ export const InvoicesView: React.FC<{
           activeViewerTheme.tableHeader === tplDefTheme.tableHeader &&
           activeViewerTheme.totalHighlight === tplDefTheme.totalHighlight;
 
+        const viewerStatus = getEffectiveInvoiceStatus(viewingInvoice);
+        const isViewerLocked = viewerStatus === 'Cancelled';
+
         return (
           <ModalPortal>
             <div
-              className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex flex-col overflow-hidden"
+              className="print-modal-backdrop fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex flex-col overflow-hidden"
               role="dialog"
               aria-modal="true"
               aria-label={`Preview ${viewingInvoice.invoiceNumber}`}
@@ -1160,133 +1214,137 @@ export const InvoicesView: React.FC<{
                   <span className="font-inter-num text-sm font-medium">
                     {viewingInvoice.invoiceNumber}
                   </span>
-                  <StatusBadge status={getEffectiveInvoiceStatus(viewingInvoice)} />
+                  <StatusBadge status={viewerStatus} />
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 w-full sm:w-auto">
-                  <button
-                    type="button"
-                    onClick={() => setViewerColorsOpen((v) => !v)}
-                    aria-expanded={viewerColorsOpen}
-                    aria-label="Toggle color themes"
-                    className={`md:hidden min-h-[38px] px-3 py-1.5 text-xs font-medium rounded-full border inline-flex items-center gap-1.5 ${
-                      viewerColorsOpen
-                        ? 'border-[var(--pri)] text-[var(--pri)] bg-[color-mix(in_srgb,var(--pri)_12%,transparent)]'
-                        : 'bg-[var(--c2)] border-[var(--line)] text-[var(--ink)]'
-                    }`}
-                  >
-                    <Palette className="w-3.5 h-3.5" />
-                    <span>Color</span>
-                  </button>
-
-                  {/* Inline Multi-Token Color Theme Picker */}
-                  <div
-                    className={`${
-                      viewerColorsOpen ? 'flex w-full order-last' : 'hidden'
-                    } md:flex md:w-auto md:order-none items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--c2)] border border-[var(--line)] overflow-x-auto`}
-                  >
-                    {INVOICE_THEME_PRESETS.slice(0, 7).map((preset) => {
-                      const active =
-                        activeViewerTheme.presetId === preset.presetId ||
-                        (activeViewerTheme.primary === preset.primary &&
-                          activeViewerTheme.tableHeader === preset.tableHeader);
-                      return (
-                        <button
-                          key={preset.presetId}
-                          type="button"
-                          title={preset.name}
-                          aria-label={`Apply color theme ${preset.name}`}
-                          onClick={() => {
-                            setDraftViewerColor(null);
-                            void handleAppearanceUpdate(viewingInvoice.id, {
-                              colorTheme: preset,
-                            });
-                          }}
-                          className={`w-5 h-5 md:w-4 md:h-4 shrink-0 rounded-full border ${
-                            active
-                              ? 'ring-2 ring-offset-1 ring-[var(--pri)] border-white'
-                              : 'border-black/15'
-                          }`}
-                          style={{ backgroundColor: preset.primary }}
-                        />
-                      );
-                    })}
-                    {(settings.customThemes ?? []).slice(0, 3).map((saved) => {
-                      const active =
-                        activeViewerTheme.name === saved.theme.name &&
-                        activeViewerTheme.primary === saved.theme.primary;
-                      return (
-                        <button
-                          key={saved.id}
-                          type="button"
-                          title={`Saved: ${saved.theme.name}`}
-                          aria-label={`Apply saved theme ${saved.theme.name}`}
-                          onClick={() => {
-                            setDraftViewerColor(null);
-                            void handleAppearanceUpdate(viewingInvoice.id, {
-                              colorTheme: saved.theme,
-                            });
-                          }}
-                          className={`w-5 h-5 md:w-4 md:h-4 shrink-0 rounded-full border ${
-                            active
-                              ? 'ring-2 ring-offset-1 ring-[var(--pri)] border-white'
-                              : 'border-black/20'
-                          }`}
-                          style={{ backgroundColor: saved.theme.primary }}
-                        />
-                      );
-                    })}
-                    <input
-                      type="color"
-                      aria-label="Custom viewer theme primary color"
-                      value={draftViewerColor || activeViewerTheme.primary}
-                      onChange={(e) => {
-                        const nextHex = e.target.value.toUpperCase();
-                        setDraftViewerColor(nextHex);
-                        if (colorDebounceRef.current) {
-                          window.clearTimeout(colorDebounceRef.current);
-                        }
-                        const targetId = viewingInvoice.id;
-                        colorDebounceRef.current = window.setTimeout(() => {
-                          void handleAppearanceUpdate(targetId, {
-                            colorTheme: buildThemeFromPrimary(nextHex, 'Custom Theme'),
-                          });
-                        }, 280);
-                      }}
-                      className="w-6 h-6 md:w-5 md:h-5 p-0 border-0 rounded cursor-pointer bg-transparent shrink-0"
-                    />
-                    {!isDefaultViewerTheme && (
+                  {!isViewerLocked && (
+                    <>
                       <button
                         type="button"
-                        title="Reset to template default theme"
-                        onClick={() => {
-                          setDraftViewerColor(null);
-                          void handleAppearanceUpdate(viewingInvoice.id, {
-                            colorTheme: TEMPLATE_DEFAULT_THEMES[viewerTplId],
-                          });
-                        }}
-                        className="text-[11px] text-[var(--pri)] hover:underline ml-0.5 shrink-0"
+                        onClick={() => setViewerColorsOpen((v) => !v)}
+                        aria-expanded={viewerColorsOpen}
+                        aria-label="Toggle color themes"
+                        className={`md:hidden min-h-[38px] px-3 py-1.5 text-xs font-medium rounded-full border inline-flex items-center gap-1.5 ${
+                          viewerColorsOpen
+                            ? 'border-[var(--pri)] text-[var(--pri)] bg-[color-mix(in_srgb,var(--pri)_12%,transparent)]'
+                            : 'bg-[var(--c2)] border-[var(--line)] text-[var(--ink)]'
+                        }`}
                       >
-                        <RotateCcw className="w-3.5 h-3.5 md:w-3 md:h-3" />
+                        <Palette className="w-3.5 h-3.5" />
+                        <span>Color</span>
                       </button>
-                    )}
-                  </div>
 
-                  <button
-                    type="button"
-                    aria-expanded={viewerTemplatesOpen}
-                    onClick={() => setViewerTemplatesOpen((v) => !v)}
-                    className={`min-h-[38px] sm:min-h-0 px-3.5 py-1.5 text-xs font-medium rounded-full border inline-flex items-center gap-1.5 transition-colors ${
-                      viewerTemplatesOpen
-                        ? 'border-[var(--pri)] text-[var(--pri)] bg-[color-mix(in_srgb,var(--pri)_12%,transparent)]'
-                        : 'bg-[var(--c2)] border-[var(--line)] text-[var(--ink)] hover:border-[var(--pri)]'
-                    }`}
-                  >
-                    <LayoutTemplate className="w-3.5 h-3.5 text-[var(--pri)]" />
-                    <span>
-                      {TEMPLATE_CATALOG.find((t) => t.id === viewerTplId)?.name || 'Template'}
-                    </span>
-                  </button>
+                      {/* Inline Multi-Token Color Theme Picker */}
+                      <div
+                        className={`${
+                          viewerColorsOpen ? 'flex w-full order-last' : 'hidden'
+                        } md:flex md:w-auto md:order-none items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--c2)] border border-[var(--line)] overflow-x-auto`}
+                      >
+                        {INVOICE_THEME_PRESETS.slice(0, 7).map((preset) => {
+                          const active =
+                            activeViewerTheme.presetId === preset.presetId ||
+                            (activeViewerTheme.primary === preset.primary &&
+                              activeViewerTheme.tableHeader === preset.tableHeader);
+                          return (
+                            <button
+                              key={preset.presetId}
+                              type="button"
+                              title={preset.name}
+                              aria-label={`Apply color theme ${preset.name}`}
+                              onClick={() => {
+                                setDraftViewerColor(null);
+                                void handleAppearanceUpdate(viewingInvoice.id, {
+                                  colorTheme: preset,
+                                });
+                              }}
+                              className={`w-5 h-5 md:w-4 md:h-4 shrink-0 rounded-full border ${
+                                active
+                                  ? 'ring-2 ring-offset-1 ring-[var(--pri)] border-white'
+                                  : 'border-black/15'
+                              }`}
+                              style={{ backgroundColor: preset.primary }}
+                            />
+                          );
+                        })}
+                        {(settings.customThemes ?? []).slice(0, 3).map((saved) => {
+                          const active =
+                            activeViewerTheme.name === saved.theme.name &&
+                            activeViewerTheme.primary === saved.theme.primary;
+                          return (
+                            <button
+                              key={saved.id}
+                              type="button"
+                              title={`Saved: ${saved.theme.name}`}
+                              aria-label={`Apply saved theme ${saved.theme.name}`}
+                              onClick={() => {
+                                setDraftViewerColor(null);
+                                void handleAppearanceUpdate(viewingInvoice.id, {
+                                  colorTheme: saved.theme,
+                                });
+                              }}
+                              className={`w-5 h-5 md:w-4 md:h-4 shrink-0 rounded-full border ${
+                                active
+                                  ? 'ring-2 ring-offset-1 ring-[var(--pri)] border-white'
+                                  : 'border-black/20'
+                              }`}
+                              style={{ backgroundColor: saved.theme.primary }}
+                            />
+                          );
+                        })}
+                        <input
+                          type="color"
+                          aria-label="Custom viewer theme primary color"
+                          value={draftViewerColor || activeViewerTheme.primary}
+                          onChange={(e) => {
+                            const nextHex = e.target.value.toUpperCase();
+                            setDraftViewerColor(nextHex);
+                            if (colorDebounceRef.current) {
+                              window.clearTimeout(colorDebounceRef.current);
+                            }
+                            const targetId = viewingInvoice.id;
+                            colorDebounceRef.current = window.setTimeout(() => {
+                              void handleAppearanceUpdate(targetId, {
+                                colorTheme: buildThemeFromPrimary(nextHex, 'Custom Theme'),
+                              });
+                            }, 280);
+                          }}
+                          className="w-6 h-6 md:w-5 md:h-5 p-0 border-0 rounded cursor-pointer bg-transparent shrink-0"
+                        />
+                        {!isDefaultViewerTheme && (
+                          <button
+                            type="button"
+                            title="Reset to template default theme"
+                            onClick={() => {
+                              setDraftViewerColor(null);
+                              void handleAppearanceUpdate(viewingInvoice.id, {
+                                colorTheme: TEMPLATE_DEFAULT_THEMES[viewerTplId],
+                              });
+                            }}
+                            className="text-[11px] text-[var(--pri)] hover:underline ml-0.5 shrink-0"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5 md:w-3 md:h-3" />
+                          </button>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        aria-expanded={viewerTemplatesOpen}
+                        onClick={() => setViewerTemplatesOpen((v) => !v)}
+                        className={`min-h-[38px] sm:min-h-0 px-3.5 py-1.5 text-xs font-medium rounded-full border inline-flex items-center gap-1.5 transition-colors ${
+                          viewerTemplatesOpen
+                            ? 'border-[var(--pri)] text-[var(--pri)] bg-[color-mix(in_srgb,var(--pri)_12%,transparent)]'
+                            : 'bg-[var(--c2)] border-[var(--line)] text-[var(--ink)] hover:border-[var(--pri)]'
+                        }`}
+                      >
+                        <LayoutTemplate className="w-3.5 h-3.5 text-[var(--pri)]" />
+                        <span>
+                          {TEMPLATE_CATALOG.find((t) => t.id === viewerTplId)?.name || 'Template'}
+                        </span>
+                      </button>
+                    </>
+                  )}
 
                   <button
                     type="button"
@@ -1305,7 +1363,7 @@ export const InvoicesView: React.FC<{
                     <Printer className="w-3.5 h-3.5" /> Print
                   </button>
                   {isQuoteDocument(viewingInvoice) ? (
-                    getEffectiveInvoiceStatus(viewingInvoice) !== 'Cancelled' && (
+                    !isViewerLocked && (
                       <button
                         type="button"
                         disabled={convertingId === viewingInvoice.id}
@@ -1329,9 +1387,9 @@ export const InvoicesView: React.FC<{
                           <Receipt className="w-3.5 h-3.5" /> View Receipt
                         </button>
                       )}
-                      {getEffectiveInvoiceStatus(viewingInvoice) !== 'Paid' &&
-                        getEffectiveInvoiceStatus(viewingInvoice) !== 'Draft' &&
-                        getEffectiveInvoiceStatus(viewingInvoice) !== 'Cancelled' && (
+                      {viewerStatus !== 'Paid' &&
+                        viewerStatus !== 'Draft' &&
+                        !isViewerLocked && (
                           <button
                             type="button"
                             onClick={() => openPaymentModal(viewingInvoice)}
@@ -1345,7 +1403,7 @@ export const InvoicesView: React.FC<{
                 </div>
               </div>
 
-              {viewerTemplatesOpen && (
+              {viewerTemplatesOpen && !isViewerLocked && (
                 <div className="no-print px-3.5 sm:px-6 py-4 bg-[var(--card)] border-b border-[var(--line)] max-h-[42vh] overflow-y-auto">
                   <div className="max-w-[800px] mx-auto space-y-2.5">
                     <div className="flex items-center justify-between">
@@ -1373,8 +1431,8 @@ export const InvoicesView: React.FC<{
                 </div>
               )}
 
-              <div className="flex-1 min-h-0 overflow-y-auto p-2.5 sm:p-6 md:p-10 bg-[var(--bg)]">
-                <div className="max-w-[800px] mx-auto overflow-x-auto">
+              <div className="print-modal-scroll flex-1 min-h-0 overflow-y-auto p-2.5 sm:p-6 md:p-10 bg-[var(--bg)]">
+                <div className="max-w-[800px] mx-auto overflow-x-auto print:overflow-visible">
                   <InvoiceTemplateRenderer invoice={viewingInvoice} />
                 </div>
               </div>
@@ -1388,15 +1446,27 @@ export const InvoicesView: React.FC<{
         <InvoiceEditorModal
           key={
             editingInvoice?.id ||
-            `new-${editorDocType}-${prefillClientId || 'default'}`
+            (ocrDraft
+              ? `ocr-${ocrDraft.documentType}-${ocrDraft.invoiceNumber || 'draft'}-${ocrDraft.items.length}`
+              : `new-${editorDocType}-${prefillClientId || 'default'}`)
           }
           open={editorOpen}
           editingInvoice={editingInvoice}
-          initialDocumentType={editingInvoice ? (isQuoteDocument(editingInvoice) ? 'quote' : 'invoice') : editorDocType}
+          initialDocumentType={
+            editingInvoice
+              ? isQuoteDocument(editingInvoice)
+                ? 'quote'
+                : 'invoice'
+              : ocrDraft
+                ? ocrDraft.documentType
+                : editorDocType
+          }
           prefillClientId={prefillClientId}
+          ocrDraft={editingInvoice ? null : ocrDraft}
           onClose={() => {
             setEditorOpen(false);
             setEditingInvoice(null);
+            setOcrDraft(null);
             onClearPrefills?.();
           }}
         />
@@ -1603,6 +1673,29 @@ export const InvoicesView: React.FC<{
         }
         colorTheme={settings.defaultColorTheme}
         onClose={() => setReceiptPayment(null)}
+      />
+
+      <CsvImportModal
+        open={importOpen}
+        mode="invoices"
+        defaultDocType={docFilter}
+        onClose={() => setImportOpen(false)}
+      />
+
+      <DocumentScannerModal
+        open={scannerOpen}
+        defaultCurrency={settings.defaultCurrency}
+        defaultTaxRate={settings.defaultTaxRate}
+        defaultPaymentTerms={settings.defaultPaymentTerms}
+        onClose={() => setScannerOpen(false)}
+        onApplyDraft={(draft) => {
+          setScannerOpen(false);
+          setEditingInvoice(null);
+          setEditorDocType(draft.documentType);
+          setDocFilter(draft.documentType);
+          setOcrDraft(draft);
+          setEditorOpen(true);
+        }}
       />
     </div>
   );
