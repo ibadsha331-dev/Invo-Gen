@@ -187,6 +187,7 @@ export const PaymentsView: React.FC<{
   const [pdfBusyId, setPdfBusyId] = useState<string | null>(null);
 
   const handleReceiptPdfDownload = async (pay: Payment) => {
+    if (pdfBusyId === pay.id) return;
     setPdfBusyId(pay.id);
     const linkedInv = pay.invoiceId ? invoices.find((i) => i.id === pay.invoiceId) : undefined;
     const linkedCli = clients.find((c) => c.id === pay.clientId);
@@ -211,11 +212,24 @@ export const PaymentsView: React.FC<{
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     setFormError('');
     const parsedAmt = Number(amount);
     if (!Number.isFinite(parsedAmt) || parsedAmt <= 0) {
       setFormError('Payment amount must be greater than zero.');
       return;
+    }
+    if (editingPay?.invoiceId) {
+      const linkedInv = invoices.find((i) => i.id === editingPay.invoiceId);
+      if (linkedInv && parsedAmt > linkedInv.outstandingBalance + editingPay.amount + 0.009) {
+        setFormError(
+          `Updated amount cannot exceed remaining invoice headroom (${formatMoney(
+            linkedInv.outstandingBalance + editingPay.amount,
+            linkedInv.currency
+          )}).`
+        );
+        return;
+      }
     }
     setBusy(true);
     try {
@@ -232,6 +246,14 @@ export const PaymentsView: React.FC<{
         const inv = invoices.find((i) => i.id === selectedInvoiceId);
         if (!inv) {
           throw new Error('Please select an invoice to apply this payment to.');
+        }
+        if (parsedAmt > inv.outstandingBalance + 0.009) {
+          throw new Error(
+            `Payment cannot exceed the outstanding balance (${formatMoney(
+              inv.outstandingBalance,
+              inv.currency
+            )}).`
+          );
         }
         const created = await recordPayment({
           invoiceId: inv.id,
@@ -477,10 +499,27 @@ export const PaymentsView: React.FC<{
 
           {filtered.length === 0 ? (
             <EmptyState
-              title="No payments recorded"
-              description="Record payments against issued invoices or create standalone client payment receipts."
-              actionLabel={clients.length > 0 ? 'Create receipt' : undefined}
-              onAction={clients.length > 0 ? () => openNew('standalone') : undefined}
+              title={search.trim() || methodFilter !== 'ALL' ? 'No payments match your filters' : 'No payments recorded'}
+              description={
+                search.trim() || methodFilter !== 'ALL'
+                  ? 'Clear your search or method filter to view recorded payments.'
+                  : 'Record payments against issued invoices or create standalone client payment receipts.'
+              }
+              actionLabel={
+                search.trim() || methodFilter !== 'ALL'
+                  ? 'Clear filters'
+                  : clients.length > 0
+                    ? 'Create receipt'
+                    : undefined
+              }
+              onAction={() => {
+                if (search.trim() || methodFilter !== 'ALL') {
+                  setSearch('');
+                  setMethodFilter('ALL');
+                } else if (clients.length > 0) {
+                  openNew('standalone');
+                }
+              }}
               icon={<CreditCard className="w-8 h-8" />}
             />
           ) : (

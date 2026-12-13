@@ -23,6 +23,10 @@ import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import { computeInvoiceStatus, roundCurrency, toLocalIsoDate } from './finance';
 import {
   isValidFirestoreId,
+  MAX_INVOICE_CREATE_BATCH_OPS,
+  MAX_ITEM_MUTATION_BATCH_OPS,
+  MAX_PAYMENT_CREATE_BATCH_OPS,
+  MAX_PLAIN_BATCH_OPS,
   mapActivityLogDoc,
   mapBusinessProfileDoc,
   mapClientDoc,
@@ -32,6 +36,8 @@ import {
   mapPaymentDoc,
   mapSettingsDoc,
   mapTransactionDoc,
+  needsBusinessProfileSchemaRepair,
+  needsSettingsSchemaRepair,
   sanitizeColorTheme,
   sanitizeCurrency,
   sanitizeDateStr,
@@ -72,16 +78,29 @@ import type {
   Transaction,
 } from '../types/models';
 
-const MAX_BATCH_OPS = 450;
+export {
+  MAX_INVOICE_CREATE_BATCH_OPS,
+  MAX_ITEM_MUTATION_BATCH_OPS,
+  MAX_PAYMENT_CREATE_BATCH_OPS,
+  MAX_PLAIN_BATCH_OPS,
+  needsBusinessProfileSchemaRepair,
+  needsSettingsSchemaRepair,
+};
 
 type BatchOp =
   | { type: 'set'; ref: DocumentReference; data: Record<string, unknown> }
   | { type: 'update'; ref: DocumentReference; data: Record<string, unknown> }
   | { type: 'delete'; ref: DocumentReference };
 
-async function commitBatchOps(ops: BatchOp[], opType: OperationType, path: string): Promise<void> {
-  for (let i = 0; i < ops.length; i += MAX_BATCH_OPS) {
-    const chunk = ops.slice(i, i + MAX_BATCH_OPS);
+async function commitBatchOps(
+  ops: BatchOp[],
+  opType: OperationType,
+  path: string,
+  chunkSize = MAX_PLAIN_BATCH_OPS
+): Promise<void> {
+  const safeChunkSize = Math.max(1, Math.min(MAX_PLAIN_BATCH_OPS, chunkSize));
+  for (let i = 0; i < ops.length; i += safeChunkSize) {
+    const chunk = ops.slice(i, i + safeChunkSize);
     const batch = writeBatch(db);
     for (const op of chunk) {
       if (op.type === 'set') {
@@ -99,6 +118,7 @@ async function commitBatchOps(ops: BatchOp[], opType: OperationType, path: strin
     }
   }
 }
+
 
 const recentlyMutatedInvoiceIds = new Map<string, number>();
 
@@ -177,7 +197,12 @@ export async function ensureFirestoreUserBootstrap(
       if (photoUrl && existingData.photoUrl !== photoUrl) {
         syncPatch.photoUrl = photoUrl;
       }
-      if (Object.keys(syncPatch).length > 0) {
+      if (
+        Object.keys(syncPatch).length > 0 &&
+        typeof existingData.displayName === 'string' &&
+        existingData.displayName.trim().length > 0 &&
+        Boolean(existingData.createdAt)
+      ) {
         hasWrites = true;
         batch.update(userRef, {
           ...syncPatch,
@@ -186,6 +211,7 @@ export async function ensureFirestoreUserBootstrap(
       }
     }
 
+    let rebuildBizDoc: Record<string, unknown> | null = null;
     if (!bizSnap.exists()) {
       hasWrites = true;
       batch.set(bizRef, {
@@ -198,8 +224,19 @@ export async function ensureFirestoreUserBootstrap(
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+    } else {
+      const bizData = bizSnap.data() as Record<string, unknown>;
+      if (needsBusinessProfileSchemaRepair(bizData, uid)) {
+        const mappedBiz = mapBusinessProfileDoc(uid, bizData);
+        rebuildBizDoc = {
+          ...toBusinessProfileCreateDoc(uid, mappedBiz),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+      }
     }
 
+    let rebuildSettingsDoc: Record<string, unknown> | null = null;
     if (!settingsSnap.exists()) {
       hasWrites = true;
       batch.set(settingsRef, {
@@ -226,6 +263,16 @@ export async function ensureFirestoreUserBootstrap(
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+    } else {
+      const settingsData = settingsSnap.data() as Record<string, unknown>;
+      if (needsSettingsSchemaRepair(settingsData, uid)) {
+        const mappedSettings = mapSettingsDoc(uid, settingsData);
+        rebuildSettingsDoc = {
+          ...toSettingsCreateDoc(uid, mappedSettings),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+      }
     }
 
     if (hasWrites) {
@@ -233,6 +280,24 @@ export async function ensureFirestoreUserBootstrap(
         await batch.commit();
       } catch (error) {
         handleFirestoreError(error, OperationType.CREATE, `users/${uid}`);
+      }
+    }
+
+    if (rebuildBizDoc) {
+      try {
+        await deleteDoc(bizRef);
+        await setDoc(bizRef, rebuildBizDoc);
+      } catch (error) {
+        console.warn('Non-destructive business profile schema repair skipped:', error);
+      }
+    }
+
+    if (rebuildSettingsDoc) {
+      try {
+        await deleteDoc(settingsRef);
+        await setDoc(settingsRef, rebuildSettingsDoc);
+      } catch (error) {
+        console.warn('Non-destructive settings schema repair skipped:', error);
       }
     }
 
@@ -592,6 +657,17 @@ export async function upsertBusinessProfileFirestore(
   try {
     const snap = await getDoc(ref);
     if (snap.exists()) {
+      const existingData = snap.data() as Record<string, unknown>;
+      if (needsBusinessProfileSchemaRepair(existingData, uid)) {
+        const merged = { ...mapBusinessProfileDoc(uid, existingData), ...patch };
+        await deleteDoc(ref);
+        await setDoc(ref, {
+          ...toBusinessProfileCreateDoc(uid, merged),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        return;
+      }
       const updateBody = toBusinessProfileUpdateDoc(patch);
       if (Object.keys(updateBody).length > 0) {
         await updateDoc(ref, {
@@ -619,6 +695,17 @@ export async function upsertSettingsFirestore(
   try {
     const snap = await getDoc(ref);
     if (snap.exists()) {
+      const existingData = snap.data() as Record<string, unknown>;
+      if (needsSettingsSchemaRepair(existingData, uid)) {
+        const merged = { ...mapSettingsDoc(uid, existingData), ...patch };
+        await deleteDoc(ref);
+        await setDoc(ref, {
+          ...toSettingsCreateDoc(uid, merged),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        return;
+      }
       const updateBody = toSettingsUpdateDoc(patch);
       if (Object.keys(updateBody).length > 0) {
         await updateDoc(ref, {
@@ -726,6 +813,64 @@ export async function deleteClientFirestore(clientId: string): Promise<void> {
   }
 }
 
+async function incrementSettingsCounterSafe(
+  uid: string,
+  patch: Partial<Pick<ApplicationSettings, 'nextInvoiceNumber' | 'nextQuoteNumber'>>
+): Promise<void> {
+  if (!patch || Object.keys(patch).length === 0) return;
+  const settingsRef = doc(db, 'application_settings', uid);
+  const safeInv = patch.nextInvoiceNumber !== undefined ? Math.max(1, Math.round(patch.nextInvoiceNumber)) : undefined;
+  const safeQt = patch.nextQuoteNumber !== undefined ? Math.max(1, Math.round(patch.nextQuoteNumber)) : undefined;
+
+  try {
+    const snap = await getDoc(settingsRef);
+    if (!snap.exists()) {
+      await setDoc(settingsRef, {
+        ...toSettingsCreateDoc(uid, {
+          ownerId: uid,
+          ...(safeInv !== undefined ? { nextInvoiceNumber: safeInv } : {}),
+          ...(safeQt !== undefined ? { nextQuoteNumber: safeQt } : {}),
+        }),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
+
+    const data = snap.data() as Record<string, unknown>;
+    const nextPatch: Partial<ApplicationSettings> = {};
+    if (safeInv !== undefined) {
+      const current = Number(data.nextInvoiceNumber ?? 1001);
+      nextPatch.nextInvoiceNumber = Math.max(Math.max(1, Math.round(current)), safeInv);
+    }
+    if (safeQt !== undefined) {
+      const current = Number(data.nextQuoteNumber ?? 1001);
+      nextPatch.nextQuoteNumber = Math.max(Math.max(1, Math.round(current)), safeQt);
+    }
+
+    if (needsSettingsSchemaRepair(data, uid)) {
+      const repaired = mapSettingsDoc(uid, data);
+      await deleteDoc(settingsRef);
+      await setDoc(settingsRef, {
+        ...toSettingsCreateDoc(uid, { ...repaired, ...nextPatch }),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
+
+    await updateDoc(settingsRef, {
+      ...toSettingsUpdateDoc(nextPatch),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    console.warn(
+      'Application settings counter update skipped:',
+      err instanceof Error ? err.message : String(err)
+    );
+  }
+}
+
 export async function saveInvoiceAtomicFirestore(
   uid: string,
   invoice: Invoice & { projectId?: string },
@@ -736,48 +881,6 @@ export async function saveInvoiceAtomicFirestore(
   const invId = sanitizeDocId(invoice.id, 'inv');
   const invRef = doc(db, 'invoices', invId);
   markLocalInvoiceMutation(invId);
-
-  if (!isEdit && counterUpdate && items.length <= 400) {
-    const settingsRef = doc(db, 'application_settings', uid);
-    try {
-      await runTransaction(db, async (tx) => {
-        const settingsSnap = await tx.get(settingsRef);
-        tx.set(invRef, {
-          ...toInvoiceCreateDoc(uid, invoice),
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-        items.forEach((item, idx) => {
-          const itemId = sanitizeDocId(item.id, 'item');
-          const itemRef = doc(db, 'invoices', invId, 'items', itemId);
-          tx.set(itemRef, {
-            ...toInvoiceItemCreateDoc(uid, invId, item, idx),
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        });
-        if (settingsSnap.exists()) {
-          const settingsData = settingsSnap.data() as Record<string, unknown>;
-          const currentCounter = counterUpdate.isQuote
-            ? Number(settingsData.nextQuoteNumber ?? 1001)
-            : Number(settingsData.nextInvoiceNumber ?? 1001);
-          const nextVal = Math.max(
-            Math.max(1, Math.round(currentCounter + 1)),
-            Math.round(counterUpdate.nextValue)
-          );
-          tx.update(settingsRef, {
-            ...(counterUpdate.isQuote
-              ? { nextQuoteNumber: nextVal }
-              : { nextInvoiceNumber: nextVal }),
-            updatedAt: serverTimestamp(),
-          });
-        }
-      });
-      return;
-    } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, `invoices/${invId}`);
-    }
-  }
 
   const existingItemIds = new Set<string>();
   if (isEdit) {
@@ -792,39 +895,14 @@ export async function saveInvoiceAtomicFirestore(
   }
 
   const nextItemIds = new Set<string>();
-  const ops: BatchOp[] = [];
-
-  if (isEdit) {
-    const updateBody = toInvoiceUpdateDoc(uid, invoice);
-    if (!invoice.projectId) updateBody.projectId = deleteField();
-    if (!invoice.colorTheme) updateBody.colorTheme = deleteField();
-    if (!invoice.upiSnapshot) updateBody.upiSnapshot = deleteField();
-    ops.push({
-      type: 'update',
-      ref: invRef,
-      data: {
-        ...updateBody,
-        updatedAt: serverTimestamp(),
-      },
-    });
-  } else {
-    ops.push({
-      type: 'set',
-      ref: invRef,
-      data: {
-        ...toInvoiceCreateDoc(uid, invoice),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      },
-    });
-  }
+  const itemOps: BatchOp[] = [];
 
   items.forEach((item, idx) => {
     const itemId = sanitizeDocId(item.id, 'item');
     nextItemIds.add(itemId);
     const itemRef = doc(db, 'invoices', invId, 'items', itemId);
     if (existingItemIds.has(itemId)) {
-      ops.push({
+      itemOps.push({
         type: 'update',
         ref: itemRef,
         data: {
@@ -833,7 +911,7 @@ export async function saveInvoiceAtomicFirestore(
         },
       });
     } else {
-      ops.push({
+      itemOps.push({
         type: 'set',
         ref: itemRef,
         data: {
@@ -847,31 +925,67 @@ export async function saveInvoiceAtomicFirestore(
 
   for (const oldId of existingItemIds) {
     if (!nextItemIds.has(oldId)) {
-      ops.push({
+      itemOps.push({
         type: 'delete',
         ref: doc(db, 'invoices', invId, 'items', oldId),
       });
     }
   }
 
-  if (counterUpdate) {
-    ops.push({
-      type: 'update',
-      ref: doc(db, 'application_settings', uid),
-      data: {
-        ...(counterUpdate.isQuote
-          ? { nextQuoteNumber: Math.max(1, Math.round(counterUpdate.nextValue)) }
-          : { nextInvoiceNumber: Math.max(1, Math.round(counterUpdate.nextValue)) }),
-        updatedAt: serverTimestamp(),
-      },
-    });
-  }
+  const invOp: BatchOp = isEdit
+    ? (() => {
+        const updateBody = toInvoiceUpdateDoc(uid, invoice);
+        if (!invoice.projectId) updateBody.projectId = deleteField();
+        if (!invoice.colorTheme) updateBody.colorTheme = deleteField();
+        if (!invoice.upiSnapshot) updateBody.upiSnapshot = deleteField();
+        return {
+          type: 'update',
+          ref: invRef,
+          data: {
+            ...updateBody,
+            updatedAt: serverTimestamp(),
+          },
+        };
+      })()
+    : {
+        type: 'set',
+        ref: invRef,
+        data: {
+          ...toInvoiceCreateDoc(uid, invoice),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        },
+      };
+
+  // Keep each batch safely below Firestore's 20 cross-document rule-evaluation cap:
+  // Parent invoice (<= 2 calls) + up to MAX_ITEM_MUTATION_BATCH_OPS items (<= 16 calls) <= 18 total calls.
+  const firstItemChunk = itemOps.slice(0, MAX_ITEM_MUTATION_BATCH_OPS);
+  const remainingItemOps = itemOps.slice(MAX_ITEM_MUTATION_BATCH_OPS);
 
   await commitBatchOps(
-    ops,
+    [invOp, ...firstItemChunk],
     isEdit ? OperationType.UPDATE : OperationType.CREATE,
-    `invoices/${invId}`
+    `invoices/${invId}`,
+    1 + MAX_ITEM_MUTATION_BATCH_OPS
   );
+
+  if (remainingItemOps.length > 0) {
+    await commitBatchOps(
+      remainingItemOps,
+      OperationType.WRITE,
+      `invoices/${invId}/items`,
+      MAX_ITEM_MUTATION_BATCH_OPS
+    );
+  }
+
+  if (counterUpdate) {
+    await incrementSettingsCounterSafe(
+      uid,
+      counterUpdate.isQuote
+        ? { nextQuoteNumber: counterUpdate.nextValue }
+        : { nextInvoiceNumber: counterUpdate.nextValue }
+    );
+  }
 }
 
 export async function updateInvoiceStatusFirestore(
@@ -918,19 +1032,31 @@ export async function updateInvoiceAppearanceFirestore(
 }
 
 export async function deleteDraftInvoiceAtomicFirestore(invoiceId: string): Promise<void> {
-  const ops: BatchOp[] = [];
   try {
     const itemsSnap = await getDocs(
       query(collection(db, 'invoices', invoiceId, 'items'), limit(500))
     );
-    for (const itemDoc of itemsSnap.docs) {
-      ops.push({ type: 'delete', ref: itemDoc.ref });
+    const itemOps: BatchOp[] = itemsSnap.docs.map((itemDoc) => ({
+      type: 'delete',
+      ref: itemDoc.ref,
+    }));
+    if (itemOps.length > 0) {
+      await commitBatchOps(
+        itemOps,
+        OperationType.DELETE,
+        `invoices/${invoiceId}/items`,
+        MAX_ITEM_MUTATION_BATCH_OPS
+      );
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, `invoices/${invoiceId}/items`);
   }
-  ops.push({ type: 'delete', ref: doc(db, 'invoices', invoiceId) });
-  await commitBatchOps(ops, OperationType.DELETE, `invoices/${invoiceId}`);
+  await commitBatchOps(
+    [{ type: 'delete', ref: doc(db, 'invoices', invoiceId) }],
+    OperationType.DELETE,
+    `invoices/${invoiceId}`,
+    1
+  );
 }
 
 export async function importInvoicesBatchFirestore(
@@ -945,16 +1071,25 @@ export async function importInvoicesBatchFirestore(
     await importClientsBatchFirestore(uid, newClients);
   }
 
-  const invoiceOps: BatchOp[] = newInvoices.map((inv) => ({
-    type: 'set',
-    ref: doc(db, 'invoices', sanitizeDocId(inv.id, 'inv')),
-    data: {
-      ...toInvoiceCreateDoc(uid, inv),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    },
-  }));
-  await commitBatchOps(invoiceOps, OperationType.CREATE, 'invoices');
+  const invoiceOps: BatchOp[] = newInvoices.map((inv) => {
+    const invId = sanitizeDocId(inv.id, 'inv');
+    markLocalInvoiceMutation(invId);
+    return {
+      type: 'set',
+      ref: doc(db, 'invoices', invId),
+      data: {
+        ...toInvoiceCreateDoc(uid, inv),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      },
+    };
+  });
+  await commitBatchOps(
+    invoiceOps,
+    OperationType.CREATE,
+    'invoices',
+    MAX_INVOICE_CREATE_BATCH_OPS
+  );
 
   const itemOps: BatchOp[] = [];
   for (const inv of newInvoices) {
@@ -973,7 +1108,12 @@ export async function importInvoicesBatchFirestore(
     });
   }
   if (itemOps.length > 0) {
-    await commitBatchOps(itemOps, OperationType.CREATE, 'invoices/items');
+    await commitBatchOps(
+      itemOps,
+      OperationType.CREATE,
+      'invoices/items',
+      MAX_ITEM_MUTATION_BATCH_OPS
+    );
   }
 
   if (newPayments.length > 0) {
@@ -986,7 +1126,12 @@ export async function importInvoicesBatchFirestore(
         updatedAt: serverTimestamp(),
       },
     }));
-    await commitBatchOps(paymentOps, OperationType.CREATE, 'payments');
+    await commitBatchOps(
+      paymentOps,
+      OperationType.CREATE,
+      'payments',
+      MAX_PAYMENT_CREATE_BATCH_OPS
+    );
   }
 
   if (newTransactions.length > 0) {
@@ -1003,20 +1148,7 @@ export async function importInvoicesBatchFirestore(
   }
 
   if (settingsPatch && Object.keys(settingsPatch).length > 0) {
-    await commitBatchOps(
-      [
-        {
-          type: 'update',
-          ref: doc(db, 'settings', uid),
-          data: {
-            ...toSettingsUpdateDoc(settingsPatch),
-            updatedAt: serverTimestamp(),
-          },
-        },
-      ],
-      OperationType.UPDATE,
-      `settings/${uid}`
-    );
+    await incrementSettingsCounterSafe(uid, settingsPatch);
   }
 }
 
@@ -1420,7 +1552,7 @@ async function purgeAllUserFirestoreData(uid: string): Promise<void> {
           break;
         }
         const ops: BatchOp[] = subSnap.docs.map((d) => ({ type: 'delete', ref: d.ref }));
-        await commitBatchOps(ops, OperationType.DELETE, `invoices/${invDoc.id}/items`);
+        await commitBatchOps(ops, OperationType.DELETE, `invoices/${invDoc.id}/items`, MAX_ITEM_MUTATION_BATCH_OPS);
         if (subSnap.size < 500) break;
       }
     }
@@ -1466,9 +1598,11 @@ async function purgeAllUserFirestoreData(uid: string): Promise<void> {
 
     const userRef = doc(db, 'users', uid);
     if (remainingProtectedRefs.length > 0) {
-      for (let i = 0; i < remainingProtectedRefs.length; i += 480) {
-        const chunk = remainingProtectedRefs.slice(i, i + 480);
-        const isFinalChunk = !hasMoreOtherDocs && i + 480 >= remainingProtectedRefs.length;
+      // Keep each protected deletion batch within Firestore's 20 cross-doc rule call limit (5 * <=3 = 15 <= 20)
+      const PROTECTED_CHUNK = 5;
+      for (let i = 0; i < remainingProtectedRefs.length; i += PROTECTED_CHUNK) {
+        const chunk = remainingProtectedRefs.slice(i, i + PROTECTED_CHUNK);
+        const isFinalChunk = !hasMoreOtherDocs && i + PROTECTED_CHUNK >= remainingProtectedRefs.length;
 
         const userSnap = await getDoc(userRef).catch((e) =>
           handleFirestoreError(e, OperationType.GET, `users/${uid}`)

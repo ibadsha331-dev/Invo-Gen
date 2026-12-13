@@ -2,9 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   isValidFirestoreId,
+  MAX_INVOICE_CREATE_BATCH_OPS,
+  MAX_ITEM_MUTATION_BATCH_OPS,
+  MAX_PAYMENT_CREATE_BATCH_OPS,
   mapBusinessProfileDoc,
   mapInvoiceDoc,
   mapSettingsDoc,
+  needsBusinessProfileSchemaRepair,
+  needsSettingsSchemaRepair,
   sanitizeBusinessSnapshot,
   sanitizeDocId,
   toBusinessProfileUpdateDoc,
@@ -302,3 +307,56 @@ test('settings mappers preserve quote sequence fields and clamp invalid numbers 
   assert.equal(patched.quotePrefix, 'QTN');
   assert.equal(patched.nextQuoteNumber, 1);
 });
+
+test('Firestore batch budget constants remain safely below the 20 cross-document rule-call cap', () => {
+  assert.equal(MAX_INVOICE_CREATE_BATCH_OPS <= 4, true);
+  assert.equal(MAX_ITEM_MUTATION_BATCH_OPS <= 4, true);
+  assert.equal(MAX_PAYMENT_CREATE_BATCH_OPS <= 2, true);
+});
+
+test('schema repair helpers detect legacy/malformed BusinessProfile and Settings docs non-destructively', () => {
+  const validBiz = {
+    ownerId: 'uid_1',
+    businessName: 'Studio',
+    createdAt: 'ts',
+    updatedAt: 'ts',
+  };
+  assert.equal(needsBusinessProfileSchemaRepair(validBiz, 'uid_1'), false);
+  assert.equal(needsBusinessProfileSchemaRepair({ ...validBiz, createdAt: undefined }, 'uid_1'), true);
+  assert.equal(needsBusinessProfileSchemaRepair({ ...validBiz, legacyField: 'x' }, 'uid_1'), true);
+
+  const validSettings = {
+    ownerId: 'uid_1',
+    invoicePrefix: 'INV',
+    nextInvoiceNumber: 1001,
+    defaultCurrency: 'INR',
+    defaultTemplate: 'bold-statement',
+    theme: 'light',
+    createdAt: 'ts',
+    updatedAt: 'ts',
+  };
+  assert.equal(needsSettingsSchemaRepair(validSettings, 'uid_1'), false);
+  assert.equal(needsSettingsSchemaRepair({ ...validSettings, theme: 'system' }, 'uid_1'), true);
+  assert.equal(needsSettingsSchemaRepair({ ...validSettings, unknownKey: 123 }, 'uid_1'), true);
+});
+
+test('mapInvoiceDoc and toInvoiceCreateDoc cap customFields to 10 entries', () => {
+  const manyFields = Array.from({ length: 15 }, (_, idx) => ({
+    id: `cf_${idx}`,
+    label: `Label ${idx}`,
+    value: `Val ${idx}`,
+  }));
+  const mapped = mapInvoiceDoc('inv_cf', {
+    invoiceNumber: 'INV-CF',
+    clientId: 'cli_1',
+    customFields: manyFields,
+  });
+  assert.equal(mapped.customFields?.length, 10);
+
+  const created = toInvoiceCreateDoc('uid_1', {
+    ...mapped,
+    ownerId: 'uid_1',
+  });
+  assert.equal((created.customFields as unknown[]).length, 10);
+});
+

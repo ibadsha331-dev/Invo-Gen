@@ -9,6 +9,7 @@ import {
   parseInvoicesCsv,
 } from '../../lib/csv';
 import { formatMoney } from '../../lib/currencies';
+import { calculateInvoiceTotals, normalizeItemsWithTotals } from '../../lib/finance';
 import { extractReadableError } from '../../lib/firebase';
 import { InlineSpinner } from '../ui/MotionPrimitives';
 import { ModalPortal } from '../ui/SharedUi';
@@ -39,10 +40,16 @@ export const CsvImportModal: React.FC<{
     onClose();
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const readCsvFile = (file: File) => {
     setErrorMsg('');
+    if (!file.name.toLowerCase().endsWith('.csv') && !file.type.includes('csv') && file.type && !file.type.startsWith('text/')) {
+      setErrorMsg('Please select a valid .csv file.');
+      return;
+    }
+    if (file.size === 0) {
+      setErrorMsg('The selected CSV file is empty.');
+      return;
+    }
     setFileName(file.name);
     const reader = new FileReader();
     reader.onload = () => {
@@ -54,6 +61,12 @@ export const CsvImportModal: React.FC<{
       setErrorMsg('Unable to read the selected CSV file.');
     };
     reader.readAsText(file);
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    readCsvFile(file);
     e.target.value = '';
   };
 
@@ -117,12 +130,42 @@ export const CsvImportModal: React.FC<{
       const eKey = row.clientEmail.trim().toLowerCase();
       const nKey = (row.clientCompany || row.clientName).trim().toLowerCase();
       const clientExists = (Boolean(eKey) && knownEmails.has(eKey)) || knownNames.has(nKey);
-      const totalEstimate = row.items.reduce((s, it) => s + it.quantity * it.unitPrice, 0);
+      const previewItems = normalizeItemsWithTotals(
+        row.items.map((it, idx) => ({
+          id: `pv_${idx}`,
+          ownerId: 'preview',
+          invoiceId: 'preview',
+          sortOrder: idx,
+          description: it.description,
+          quantity: it.quantity,
+          unit: it.unit,
+          unitPrice: it.unitPrice,
+          discountType: 'fixed',
+          discountValue: 0,
+          taxRate: row.taxEnabled ? it.taxRate : 0,
+          lineTotal: 0,
+        })),
+        row.currency,
+        row.invoiceTaxRate,
+        row.taxMode,
+        row.taxEnabled
+      );
+      const totals = calculateInvoiceTotals({
+        items: previewItems,
+        currency: row.currency,
+        taxEnabled: row.taxEnabled,
+        taxMode: row.taxMode,
+        discountType: 'fixed',
+        discountValue: 0,
+        invoiceTaxRate: row.invoiceTaxRate,
+        additionalCharges: 0,
+        amountPaid: 0,
+      });
       return {
         ...row,
         isDuplicate,
         clientExists,
-        totalEstimate,
+        totalEstimate: totals.grandTotal,
       };
     });
 
@@ -141,7 +184,7 @@ export const CsvImportModal: React.FC<{
   const readyCount = activePreview?.readyCount ?? 0;
 
   const handleImport = async () => {
-    if (!activePreview || readyCount === 0) return;
+    if (importing || !activePreview || readyCount === 0) return;
     setImporting(true);
     setErrorMsg('');
     try {
@@ -230,13 +273,7 @@ export const CsvImportModal: React.FC<{
                 onDrop={(e) => {
                   e.preventDefault();
                   const file = e.dataTransfer.files?.[0];
-                  if (!file) return;
-                  setFileName(file.name);
-                  const reader = new FileReader();
-                  reader.onload = () => {
-                    if (typeof reader.result === 'string') setRawText(reader.result);
-                  };
-                  reader.readAsText(file);
+                  if (file) readCsvFile(file);
                 }}
                 className="border-2 border-dashed border-[var(--line)] hover:border-[var(--pri)] rounded-[16px] p-5 sm:p-6 text-center cursor-pointer bg-[var(--c2)]/60 transition-colors"
               >

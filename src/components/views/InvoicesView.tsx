@@ -282,6 +282,7 @@ export const InvoicesView: React.FC<{
   }, []);
 
   const handleDownloadPdf = async (inv: Invoice) => {
+    if (pdfBusyId === inv.id) return;
     setPdfBusyId(inv.id);
     try {
       await generateInvoicePdf(inv);
@@ -298,9 +299,23 @@ export const InvoicesView: React.FC<{
 
   const handleRecordPayment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!payingInvoice) return;
-    setPayBusy(true);
+    if (!payingInvoice || payBusy) return;
     setPayError(null);
+    const parsedAmt = Number(payAmount);
+    if (!Number.isFinite(parsedAmt) || parsedAmt <= 0) {
+      setPayError('Payment amount must be greater than zero.');
+      return;
+    }
+    if (parsedAmt > payingInvoice.outstandingBalance + 0.009) {
+      setPayError(
+        `Amount cannot exceed the outstanding balance (${formatMoney(
+          payingInvoice.outstandingBalance,
+          payingInvoice.currency
+        )}).`
+      );
+      return;
+    }
+    setPayBusy(true);
     try {
       await recordPayment({
         invoiceId: payingInvoice.id,
@@ -308,7 +323,7 @@ export const InvoicesView: React.FC<{
         clientId: payingInvoice.clientId,
         clientName:
           payingInvoice.clientSnapshot.company || payingInvoice.clientSnapshot.name,
-        amount: Number(payAmount),
+        amount: parsedAmt,
         currency: payingInvoice.currency,
         paymentDate: payDate,
         method: payMethod,
@@ -333,6 +348,7 @@ export const InvoicesView: React.FC<{
     invoiceId: string,
     nextStatus: Invoice['status']
   ) => {
+    if (actionBusyId === invoiceId) return;
     setActionBusyId(invoiceId);
     try {
       await updateInvoiceStatus(invoiceId, nextStatus);
@@ -348,6 +364,7 @@ export const InvoicesView: React.FC<{
   };
 
   const handleDuplicate = async (invoiceId: string) => {
+    if (actionBusyId === invoiceId) return;
     setActionBusyId(invoiceId);
     try {
       await duplicateInvoice(invoiceId);
@@ -393,6 +410,7 @@ export const InvoicesView: React.FC<{
   };
 
   const handleConvertToInvoice = async (quoteId: string) => {
+    if (convertingId === quoteId) return;
     setConvertingId(quoteId);
     try {
       const created = await convertQuoteToInvoice(quoteId);
@@ -728,22 +746,48 @@ export const InvoicesView: React.FC<{
         {/* Documents Table / Empty */}
         {paged.length === 0 ? (
           <div className="py-6">
-            <EmptyState
-              title={docFilter === 'quote' ? 'No quotes match' : 'No invoices match'}
-              description={
-                docFilter === 'quote'
-                  ? 'Create a price quote for a client and convert it into an invoice once approved.'
-                  : 'Create your first invoice or adjust your search and filter criteria.'
-              }
-              actionLabel={docFilter === 'quote' ? 'Create Quote' : 'Create Invoice'}
-              onAction={() => {
-                setEditingInvoice(null);
-                setOcrDraft(null);
-                setEditorDocType(docFilter);
-                setEditorOpen(true);
-              }}
-              icon={<FileText className="w-8 h-8" />}
-            />
+            {(() => {
+              const filtersActive = Boolean(
+                search.trim() || statusFilter !== 'ALL' || hasAdvancedFilters
+              );
+              return (
+                <EmptyState
+                  title={docFilter === 'quote' ? 'No quotes match' : 'No invoices match'}
+                  description={
+                    filtersActive
+                      ? 'Clear or adjust your search query and filters to view matching documents.'
+                      : docFilter === 'quote'
+                        ? 'Create a price quote for a client and convert it into an invoice once approved.'
+                        : 'Create your first invoice or adjust your search and filter criteria.'
+                  }
+                  actionLabel={
+                    filtersActive
+                      ? 'Clear filters'
+                      : docFilter === 'quote'
+                        ? 'Create Quote'
+                        : 'Create Invoice'
+                  }
+                  onAction={() => {
+                    if (filtersActive) {
+                      setSearch('');
+                      setStatusFilter('ALL');
+                      setClientFilter('ALL');
+                      setDateFrom('');
+                      setDateTo('');
+                      setMinAmount('');
+                      setMaxAmount('');
+                      setPage(1);
+                    } else {
+                      setEditingInvoice(null);
+                      setOcrDraft(null);
+                      setEditorDocType(docFilter);
+                      setEditorOpen(true);
+                    }
+                  }}
+                  icon={<FileText className="w-8 h-8" />}
+                />
+              );
+            })()}
           </div>
         ) : (
           <>
@@ -1485,9 +1529,20 @@ export const InvoicesView: React.FC<{
               onSubmit={handleRecordPayment}
               className="my-auto w-full max-w-md bg-[var(--card)] border border-[var(--line)] rounded-[20px] p-5 sm:p-6 shadow-[var(--sh)] space-y-4 text-[var(--ink)]"
             >
-              <h2 id="record-pay-title" className="font-display text-lg font-semibold font-inter-num">
-                Record Payment · {payingInvoice.invoiceNumber}
-              </h2>
+              <div className="flex items-center justify-between gap-3">
+                <h2 id="record-pay-title" className="font-display text-lg font-semibold font-inter-num">
+                  Record Payment · {payingInvoice.invoiceNumber}
+                </h2>
+                <button
+                  type="button"
+                  disabled={payBusy}
+                  aria-label="Close payment modal"
+                  onClick={() => setPayingInvoice(null)}
+                  className="w-8 h-8 grid place-items-center rounded-full text-[var(--mute)] hover:text-[var(--ink)] hover:bg-[var(--c2)] transition-colors shrink-0 disabled:opacity-50"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
               <p className="text-xs text-[var(--mute)] font-inter-num">
                 Outstanding balance:{' '}
                 <span className="font-medium text-[var(--ink)]">

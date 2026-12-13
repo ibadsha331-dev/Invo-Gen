@@ -648,17 +648,46 @@ export const InvoiceEditorModal: React.FC<Props> = ({
   };
 
   const handleQuickCreateClient = async () => {
-    if (!newClientName.trim()) {
+    if (creatingClient) return;
+    const trimmedName = newClientName.trim();
+    const trimmedCompany = newClientCompany.trim();
+    const trimmedEmail = newClientEmail.trim();
+    if (!trimmedName) {
       setError('New client contact name is required.');
+      return;
+    }
+    if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setError('New client email address is invalid.');
+      return;
+    }
+    const existingMatch = clients.find((c) => {
+      if (trimmedEmail && (c.email || '').trim().toLowerCase() === trimmedEmail.toLowerCase()) {
+        return true;
+      }
+      return (
+        `${(c.company || '').trim().toLowerCase()}::${c.name.trim().toLowerCase()}` ===
+        `${trimmedCompany.toLowerCase()}::${trimmedName.toLowerCase()}`
+      );
+    });
+    if (existingMatch) {
+      setClientId(existingMatch.id);
+      setClientAddressOverride(existingMatch.billingAddress || '');
+      setNewClientOpen(false);
+      setError('');
+      pushToast({
+        title: 'Existing client selected',
+        description: `Matched "${existingMatch.company || existingMatch.name}" without creating a duplicate.`,
+        variant: 'info',
+      });
       return;
     }
     setError('');
     setCreatingClient(true);
     try {
       const created = await saveClient({
-        name: newClientName.trim(),
-        company: newClientCompany.trim(),
-        email: newClientEmail.trim(),
+        name: trimmedName,
+        company: trimmedCompany,
+        email: trimmedEmail,
         billingAddress: newClientAddress.trim(),
         country: 'India',
         archived: false,
@@ -720,13 +749,14 @@ export const InvoiceEditorModal: React.FC<Props> = ({
   };
 
   const addCustomField = () => {
-    setCustomFields((prev) => [
-      ...prev,
-      { id: generateId('cf'), label: '', value: '' },
-    ]);
+    setCustomFields((prev) => {
+      if (prev.length >= 10) return prev;
+      return [...prev, { id: generateId('cf'), label: '', value: '' }];
+    });
   };
 
   const handleDownloadPdf = async () => {
+    if (pdfBusy) return;
     setPdfBusy(true);
     try {
       await generateInvoicePdf(previewInvoice, previewInvoice.items);
@@ -757,6 +787,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
   };
 
   const handlePersist = async (targetStatus: InvoiceStatus) => {
+    if (saving) return;
     setError('');
     if (!clientId) {
       showValidationError('Please select or create a client.');
@@ -793,8 +824,20 @@ export const InvoiceEditorModal: React.FC<Props> = ({
       showValidationError('Line item prices, discounts, and tax rates cannot be negative.');
       return;
     }
+    if (items.some((it) => Number(it.taxRate ?? 0) > 100)) {
+      showValidationError('Line item tax rates cannot exceed 100%.');
+      return;
+    }
+    if (taxEnabled && (Number(invoiceTaxRate) < 0 || Number(invoiceTaxRate) > 100)) {
+      showValidationError('Tax rate must be between 0% and 100%.');
+      return;
+    }
     if (Number(discountValue) < 0 || Number(additionalCharges) < 0) {
       showValidationError('Discount and additional charges cannot be negative.');
+      return;
+    }
+    if (discountType === 'percentage' && Number(discountValue) > 100) {
+      showValidationError('Percentage discount cannot exceed 100%.');
       return;
     }
     setSaving(true);

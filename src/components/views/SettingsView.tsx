@@ -423,11 +423,28 @@ export const SettingsView: React.FC = () => {
   };
 
   const handleSaveAll = async () => {
+    if (savingAll) return;
     setBizError('');
     setUpiError('');
     const cleanBizName = bizName.trim();
     if (!cleanBizName) {
       setBizError('Business name is required.');
+      setSectionView('overview');
+      return;
+    }
+    const cleanBizEmail = bizEmail.trim();
+    if (cleanBizEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanBizEmail)) {
+      setBizError('Please enter a valid business email address.');
+      setSectionView('overview');
+      return;
+    }
+    const parsedTax = Number(defaultTaxRate);
+    if (Number.isNaN(parsedTax) || parsedTax < 0 || parsedTax > 100) {
+      pushToast({
+        title: 'Invalid default tax rate',
+        description: 'Default tax rate must be between 0% and 100%.',
+        variant: 'error',
+      });
       setSectionView('overview');
       return;
     }
@@ -507,6 +524,7 @@ export const SettingsView: React.FC = () => {
   };
 
   const handleSelectDefaultTemplate = async (nextTpl: InvoiceTemplateId) => {
+    if (savingTemplate) return;
     const safeNext = normalizeTemplateId(nextTpl);
     const nextTheme = hasCustomDefaultTheme
       ? defaultColorTheme
@@ -1412,9 +1430,18 @@ export const SettingsView: React.FC = () => {
                       type="button"
                       disabled={savingName}
                       onClick={async () => {
+                        if (savingName) return;
+                        if (!displayName.trim()) {
+                          pushToast({
+                            title: 'Display name required',
+                            description: 'Please enter a display name before saving.',
+                            variant: 'error',
+                          });
+                          return;
+                        }
                         setSavingName(true);
                         try {
-                          await updateUserDisplayName(displayName);
+                          await updateUserDisplayName(displayName.trim());
                         } catch (err) {
                           pushToast({
                             title: 'Could not update display name',
@@ -1763,7 +1790,7 @@ export const SettingsView: React.FC = () => {
                 </div>
               </div>
               <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-6 md:p-10 bg-[var(--bg)] print-modal-scroll">
-                <div className="max-w-[800px] mx-auto">
+                <div className="max-w-[800px] mx-auto overflow-x-auto print:overflow-visible">
                   <InvoiceTemplateRenderer invoice={sampleInvoice} />
                 </div>
               </div>

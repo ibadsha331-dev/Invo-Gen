@@ -128,7 +128,7 @@ export const PaymentReceiptModal: React.FC<Props> = ({
 
         {/* White-Paper A4 Receipt Canvas */}
         <div className="flex-1 min-h-0 overflow-y-auto p-2.5 sm:p-6 md:p-10 bg-[var(--bg)] print-modal-scroll">
-          <div className="max-w-[780px] mx-auto">
+          <div className="max-w-[780px] mx-auto overflow-x-auto print:overflow-visible">
             <div className="font-sans bg-white text-slate-900 shadow-sm border border-slate-200 print-only-sheet overflow-hidden">
               {/* Banner */}
               <div

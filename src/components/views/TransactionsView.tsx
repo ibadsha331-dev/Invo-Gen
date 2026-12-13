@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowLeftRight, Download, Plus, Search, Trash2, X } from 'lucide-react';
+import { ArrowLeftRight, Download, Edit3, Plus, Search, Trash2, X } from 'lucide-react';
 import { useAppData } from '../../context/AppDataContext';
 import { CURRENCY_LIST, formatMoney } from '../../lib/currencies';
 import { buildCsv, downloadCsv } from '../../lib/csv';
@@ -7,7 +7,7 @@ import { toLocalIsoDate } from '../../lib/finance';
 import { extractReadableError } from '../../lib/firebase';
 import { InlineSpinner } from '../ui/MotionPrimitives';
 import { ConfirmDialog, EmptyState, ModalPortal, StatusBadge } from '../ui/SharedUi';
-import type { CurrencyCode, PaymentMethod, TransactionType } from '../../types/models';
+import type { CurrencyCode, PaymentMethod, Transaction, TransactionType } from '../../types/models';
 
 const TX_TYPES: TransactionType[] = ['Income', 'Refund', 'Adjustment', 'Manual Entry'];
 const PAYMENT_METHODS: PaymentMethod[] = [
@@ -39,6 +39,7 @@ export const TransactionsView: React.FC = () => {
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingTx, setEditingTx] = useState<Transaction | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -54,6 +55,7 @@ export const TransactionsView: React.FC = () => {
   const [saving, setSaving] = useState(false);
 
   const openNewModal = () => {
+    setEditingTx(null);
     setFormError('');
     setDate(toLocalIsoDate());
     setDescription('');
@@ -63,6 +65,20 @@ export const TransactionsView: React.FC = () => {
     setMethod(settings.defaultCurrency === 'INR' ? 'UPI' : 'Bank Transfer');
     setClientId('');
     setNotes('');
+    setModalOpen(true);
+  };
+
+  const openEditModal = (tx: Transaction) => {
+    setEditingTx(tx);
+    setFormError('');
+    setDate(tx.date || toLocalIsoDate());
+    setDescription(tx.description || '');
+    setType(tx.type);
+    setAmount(String(Math.abs(tx.amount)));
+    setCurrency(tx.currency);
+    setMethod(tx.method);
+    setClientId(tx.clientId || '');
+    setNotes(tx.notes || '');
     setModalOpen(true);
   };
 
@@ -91,8 +107,9 @@ export const TransactionsView: React.FC = () => {
       .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   }, [transactions, typeFilter, dateFrom, dateTo, search]);
 
-  const handleAdd = async (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     setFormError('');
     if (!description.trim()) {
       setFormError('Description is required.');
@@ -107,6 +124,7 @@ export const TransactionsView: React.FC = () => {
     try {
       const cli = clients.find((c) => c.id === clientId);
       await saveTransaction({
+        id: editingTx?.id,
         date,
         description: description.trim(),
         type,
@@ -118,6 +136,7 @@ export const TransactionsView: React.FC = () => {
         notes,
       });
       setModalOpen(false);
+      setEditingTx(null);
       setDescription('');
       setAmount('');
       setNotes('');
@@ -286,9 +305,26 @@ export const TransactionsView: React.FC = () => {
         {filtered.length === 0 ? (
           <EmptyState
             title="No transactions match"
-            description="Record manual income, refunds, or adjustments, or log invoice payments."
-            actionLabel="Add entry"
-            onAction={openNewModal}
+            description={
+              typeFilter !== 'ALL' || search.trim() || dateFrom || dateTo
+                ? 'Try clearing or widening your search, type, or date range filters.'
+                : 'Record manual income, refunds, or adjustments, or log invoice payments.'
+            }
+            actionLabel={
+              typeFilter !== 'ALL' || search.trim() || dateFrom || dateTo
+                ? 'Clear filters'
+                : 'Add entry'
+            }
+            onAction={() => {
+              if (typeFilter !== 'ALL' || search.trim() || dateFrom || dateTo) {
+                setTypeFilter('ALL');
+                setSearch('');
+                setDateFrom('');
+                setDateTo('');
+              } else {
+                openNewModal();
+              }
+            }}
             icon={<ArrowLeftRight className="w-8 h-8" />}
           />
         ) : (
@@ -331,14 +367,24 @@ export const TransactionsView: React.FC = () => {
                         <span>{tx.method}</span>
                       </div>
                       {!tx.paymentId && (
-                        <button
-                          type="button"
-                          aria-label={`Delete transaction ${tx.description}`}
-                          onClick={() => setDeleteId(tx.id)}
-                          className="min-w-[34px] min-h-[34px] grid place-items-center rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--mute)] hover:text-[var(--bad)] shrink-0"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            aria-label={`Edit transaction ${tx.description}`}
+                            onClick={() => openEditModal(tx)}
+                            className="min-w-[34px] min-h-[34px] grid place-items-center rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--mute)] hover:text-[var(--pri)]"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Delete transaction ${tx.description}`}
+                            onClick={() => setDeleteId(tx.id)}
+                            className="min-w-[34px] min-h-[34px] grid place-items-center rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--mute)] hover:text-[var(--bad)]"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       )}
                     </div>
                   </div>
@@ -397,14 +443,26 @@ export const TransactionsView: React.FC = () => {
                         </td>
                         <td className="px-3 py-3.5 text-right whitespace-nowrap">
                           {!tx.paymentId && (
-                            <button
-                              type="button"
-                              aria-label={`Delete transaction ${tx.description}`}
-                              onClick={() => setDeleteId(tx.id)}
-                              className="p-1.5 rounded-full text-[var(--mute)] hover:text-[var(--bad)] hover:bg-[var(--c2)] transition-colors"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                title="Edit entry"
+                                aria-label={`Edit transaction ${tx.description}`}
+                                onClick={() => openEditModal(tx)}
+                                className="p-1.5 rounded-full text-[var(--mute)] hover:text-[var(--pri)] hover:bg-[var(--c2)] transition-colors"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                title="Delete entry"
+                                aria-label={`Delete transaction ${tx.description}`}
+                                onClick={() => setDeleteId(tx.id)}
+                                className="p-1.5 rounded-full text-[var(--mute)] hover:text-[var(--bad)] hover:bg-[var(--c2)] transition-colors"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
                           )}
                         </td>
                       </tr>
@@ -427,18 +485,21 @@ export const TransactionsView: React.FC = () => {
             aria-labelledby="tx-modal-title"
           >
             <form
-              onSubmit={handleAdd}
+              onSubmit={handleSave}
               className="my-auto w-full max-w-md bg-[var(--card)] border border-[var(--line)] rounded-[20px] p-5 sm:p-6 shadow-[var(--sh)] space-y-4 text-[var(--ink)]"
             >
               <div className="flex items-center justify-between gap-3">
                 <h2 id="tx-modal-title" className="font-display text-lg font-semibold">
-                  Add ledger entry
+                  {editingTx ? 'Edit ledger entry' : 'Add ledger entry'}
                 </h2>
                 <button
                   type="button"
                   disabled={saving}
                   aria-label="Close transaction modal"
-                  onClick={() => setModalOpen(false)}
+                  onClick={() => {
+                    setModalOpen(false);
+                    setEditingTx(null);
+                  }}
                   className="w-8 h-8 grid place-items-center rounded-full text-[var(--mute)] hover:text-[var(--ink)] hover:bg-[var(--c2)] transition-colors shrink-0 disabled:opacity-50"
                 >
                   <X className="w-4 h-4" />
@@ -590,7 +651,7 @@ export const TransactionsView: React.FC = () => {
                   className="min-h-[42px] sm:min-h-0 px-5 py-2 text-xs font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center gap-1.5 disabled:opacity-60"
                 >
                   {saving && <InlineSpinner />}
-                  {saving ? 'Saving...' : 'Save Entry'}
+                  {saving ? 'Saving...' : editingTx ? 'Save Changes' : 'Save Entry'}
                 </button>
               </div>
             </form>

@@ -253,6 +253,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const sandboxActiveRef = useRef(false);
   const sandboxSessionEpochRef = useRef(0);
   const pendingDisplayNameRef = useRef<string | undefined>(undefined);
+  const signupInProgressRef = useRef(false);
   const refreshTokenRef = useRef(0);
   const refreshInFlightRef = useRef<Promise<void> | null>(null);
   const syncWarnedRef = useRef(false);
@@ -388,6 +389,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     let mounted = true;
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       if (!mounted) return;
+      if (signupInProgressRef.current) return;
       if (user) {
         syncWarnedRef.current = false;
         if (sandboxActiveRef.current) {
@@ -713,6 +715,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         throw new Error('Password must be at least 6 characters long.');
       }
       try {
+        signupInProgressRef.current = true;
         pendingDisplayNameRef.current = cleanName;
         const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
         if (cred.user) {
@@ -730,6 +733,8 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         pendingDisplayNameRef.current = undefined;
         setCloudDisplayNameOverride(null);
         throw new Error(mapFirebaseAuthError(err, 'Account registration failed.'));
+      } finally {
+        signupInProgressRef.current = false;
       }
     },
     [activateCloudSession, pushToast]
@@ -1231,7 +1236,9 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         invoiceTaxRate: effectiveInvoiceTaxRate,
         accentColor: cleanedTheme?.primary || input.accentColor || '',
         ...(cleanedTheme ? { colorTheme: cleanedTheme } : {}),
-        customFields: (input.customFields || []).filter((cf) => cf.label.trim() || cf.value.trim()),
+        customFields: (input.customFields || [])
+          .filter((cf) => cf.label.trim() || cf.value.trim())
+          .slice(0, 10),
         status: computedStatus,
         subtotal: totals.subtotal,
         totalDiscounts: totals.totalDiscounts,
@@ -1429,15 +1436,17 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const src = dataset.invoices.find((i) => i.id === invoiceId);
       if (!src) return null;
       const isQuote = isQuoteDocument(src);
-      const nextNum = isQuote
-        ? computeNextQuoteNumber(
-            dataset.settings.quotePrefix || 'QT',
-            dataset.settings.nextQuoteNumber ?? 1001
-          )
-        : computeNextInvoiceNumber(
-            dataset.settings.invoicePrefix,
-            dataset.settings.nextInvoiceNumber
-          );
+      const usedNums = new Set(dataset.invoices.map((i) => i.invoiceNumber.trim().toLowerCase()));
+      let seq = isQuote ? (dataset.settings.nextQuoteNumber ?? 1001) : dataset.settings.nextInvoiceNumber;
+      let nextNum = isQuote
+        ? computeNextQuoteNumber(dataset.settings.quotePrefix || 'QT', seq)
+        : computeNextInvoiceNumber(dataset.settings.invoicePrefix, seq);
+      while (usedNums.has(nextNum.trim().toLowerCase())) {
+        seq += 1;
+        nextNum = isQuote
+          ? computeNextQuoteNumber(dataset.settings.quotePrefix || 'QT', seq)
+          : computeNextInvoiceNumber(dataset.settings.invoicePrefix, seq);
+      }
       const today = toLocalIsoDate();
       const due = addLocalDaysIso(15);
 
@@ -1465,10 +1474,13 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const quote = dataset.invoices.find((i) => i.id === quoteId);
       if (!quote || !isQuoteDocument(quote)) return null;
 
-      const nextNum = computeNextInvoiceNumber(
-        dataset.settings.invoicePrefix,
-        dataset.settings.nextInvoiceNumber
-      );
+      const usedNums = new Set(dataset.invoices.map((i) => i.invoiceNumber.trim().toLowerCase()));
+      let seq = dataset.settings.nextInvoiceNumber;
+      let nextNum = computeNextInvoiceNumber(dataset.settings.invoicePrefix, seq);
+      while (usedNums.has(nextNum.trim().toLowerCase())) {
+        seq += 1;
+        nextNum = computeNextInvoiceNumber(dataset.settings.invoicePrefix, seq);
+      }
       const today = toLocalIsoDate();
       const due = addLocalDaysIso(15);
 

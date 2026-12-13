@@ -123,9 +123,44 @@ export const ClientsView: React.FC<{
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) {
+    if (saving) return;
+    setFormError('');
+    const trimmedName = name.trim();
+    const trimmedCompany = company.trim();
+    const trimmedEmail = email.trim();
+    if (!trimmedName) {
       setFormError('Client name is required.');
       return;
+    }
+    if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setFormError('Please enter a valid email address.');
+      return;
+    }
+    const normalizedEmail = trimmedEmail.toLowerCase();
+    const duplicateByEmail = normalizedEmail
+      ? clients.find(
+          (c) => c.id !== editingClient?.id && (c.email || '').trim().toLowerCase() === normalizedEmail
+        )
+      : undefined;
+    if (duplicateByEmail) {
+      setFormError(
+        `A client with email "${trimmedEmail}" already exists (${duplicateByEmail.company || duplicateByEmail.name}).`
+      );
+      return;
+    }
+    if (!editingClient) {
+      const targetKey = `${trimmedCompany.toLowerCase()}::${trimmedName.toLowerCase()}`;
+      const duplicateByIdentity = clients.find(
+        (c) =>
+          `${(c.company || '').trim().toLowerCase()}::${c.name.trim().toLowerCase()}` ===
+          targetKey
+      );
+      if (duplicateByIdentity) {
+        setFormError(
+          `A client record for "${trimmedCompany || trimmedName}" already exists.`
+        );
+        return;
+      }
     }
     setSaving(true);
     try {
@@ -506,9 +541,20 @@ export const ClientsView: React.FC<{
       {enrichedClients.length === 0 ? (
         <EmptyState
           title="No clients match your filter"
-          description="Add a new client contact to start tracking invoices and payments."
-          actionLabel="Add Client"
-          onAction={() => openModal()}
+          description={
+            (search.trim() || showArchived) && clients.length > 0
+              ? 'No client records match your current search or archive filter.'
+              : 'Add a new client contact to start tracking invoices and payments.'
+          }
+          actionLabel={(search.trim() || showArchived) && clients.length > 0 ? 'Clear filters' : 'Add Client'}
+          onAction={() => {
+            if ((search.trim() || showArchived) && clients.length > 0) {
+              setSearch('');
+              setShowArchived(false);
+            } else {
+              openModal();
+            }
+          }}
           icon={<Users className="w-8 h-8" />}
         />
       ) : (

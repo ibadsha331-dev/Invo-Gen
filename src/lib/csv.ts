@@ -1,5 +1,5 @@
 import { CURRENCIES } from './currencies';
-import { addLocalDaysIso, toLocalIsoDate } from './finance';
+import { addLocalDaysIso, roundCurrency, toLocalIsoDate } from './finance';
 import type { CurrencyCode, DocumentType, InvoiceStatus, TaxMode } from '../types/models';
 
 export function escapeCsvCell(value: string | number | boolean | null | undefined): string {
@@ -126,13 +126,22 @@ function toIsoDateOrFallback(raw: string, fallback: string): string {
   const clean = raw.trim();
   if (!clean) return fallback;
   if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) return clean;
+  const ymdSlash = clean.match(/^(\d{4})[/\-](\d{1,2})[/\-](\d{1,2})$/);
+  if (ymdSlash) {
+    const year = Number(ymdSlash[1]);
+    const month = Number(ymdSlash[2]);
+    const day = Number(ymdSlash[3]);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+  }
   // Support DD/MM/YYYY or DD-MM-YYYY or MM/DD/YYYY or parseable Date strings
   const dmy = clean.match(/^(\d{1,2})[/\-](\d{1,2})[/\-](\d{4})$/);
   if (dmy) {
     const first = Number(dmy[1]);
     const second = Number(dmy[2]);
     const year = Number(dmy[3]);
-    // Heuristic: if first > 12 it is day-first; otherwise interpret as DD/MM/YYYY when <=12 unless month>12
+    // Heuristic: if second > 12 it is month/day; otherwise interpret as DD/MM/YYYY
     const day = second > 12 ? second : first;
     const month = second > 12 ? first : second;
     if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
@@ -211,7 +220,7 @@ export function parseClientsCsv(rawText: string): {
       rowNumber: i + 1,
       name,
       company: company === name && !rawName ? '' : company,
-      email: clampStr(getCol(record, ['email', 'emailaddress', 'mail']), 200),
+      email: clampStr(getCol(record, ['email', 'emailaddress', 'mail', 'workemail', 'clientemail']), 200),
       phone: clampStr(getCol(record, ['phone', 'phonenumber', 'mobile', 'telephone']), 40),
       billingAddress: clampStr(getCol(record, ['billingaddress', 'address', 'streetaddress']), 400),
       country: clampStr(getCol(record, ['country', 'region']), 80),
@@ -265,10 +274,27 @@ const VALID_INVOICE_STATUSES: InvoiceStatus[] = [
 ];
 
 function resolveStatus(raw: string, docType: DocumentType): InvoiceStatus {
-  const clean = raw.trim().toLowerCase();
+  const clean = raw.trim().toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
   const matched = VALID_INVOICE_STATUSES.find((s) => s.toLowerCase() === clean);
   if (matched) return matched;
-  if (docType === 'quote') return 'Draft';
+  if (clean === 'partiallypaid' || clean === 'partial' || clean === 'part paid' || clean === 'partial payment') {
+    return docType === 'quote' ? 'Sent' : 'Partially Paid';
+  }
+  if (clean === 'settled' || clean === 'complete' || clean === 'completed' || clean === 'paid in full') {
+    return docType === 'quote' ? 'Accepted' : 'Paid';
+  }
+  if (clean === 'unpaid' || clean === 'open' || clean === 'pending' || clean === 'awaiting payment' || clean === 'issued' || clean === 'due') {
+    return 'Sent';
+  }
+  if (clean === 'void' || clean === 'voided' || clean === 'canceled') {
+    return 'Cancelled';
+  }
+  if (clean === 'approved') {
+    return docType === 'quote' ? 'Accepted' : 'Sent';
+  }
+  if (clean === 'rejected') {
+    return docType === 'quote' ? 'Declined' : 'Cancelled';
+  }
   return 'Draft';
 }
 
@@ -314,19 +340,38 @@ export function parseInvoicesCsv(
     });
 
     const invoiceNumber = clampStr(
-      getCol(record, ['invoicenumber', 'invoice', 'invoiceno', 'quotenumber', 'quoteno', 'docnumber', 'number']),
+      getCol(record, [
+        'invoicenumber',
+        'invoice',
+        'invoiceno',
+        'invoiceid',
+        'quotenumber',
+        'quoteno',
+        'docnumber',
+        'number',
+        'id',
+      ]),
       40
     );
     const clientName = clampStr(
-      getCol(record, ['clientname', 'client', 'customer', 'customername', 'name', 'billedto']),
+      getCol(record, [
+        'clientname',
+        'client',
+        'customer',
+        'customername',
+        'name',
+        'billedto',
+        'billto',
+        'clientcompany',
+      ]),
       160
     );
     const clientCompany = clampStr(
-      getCol(record, ['clientcompany', 'company', 'companyname']),
+      getCol(record, ['clientcompany', 'company', 'companyname', 'organization', 'org']),
       160
     );
     const clientEmail = clampStr(
-      getCol(record, ['clientemail', 'email', 'customeremail']),
+      getCol(record, ['clientemail', 'email', 'customeremail', 'workemail']),
       200
     );
 
@@ -348,17 +393,36 @@ export function parseInvoicesCsv(
         (defaults.defaultDocType === 'quote' || /^qt[-\s]/i.test(invoiceNumber)));
     const documentType: DocumentType = inferredQuote ? 'quote' : 'invoice';
 
+    const currency = resolveCurrency(getCol(record, ['currency', 'curr']), defaults.currency);
     const rawDescription = clampStr(
-      getCol(record, ['itemdescription', 'description', 'item', 'service', 'lineitem', 'product']),
+      getCol(record, [
+        'itemdescription',
+        'description',
+        'item',
+        'itemname',
+        'service',
+        'services',
+        'lineitem',
+        'product',
+        'task',
+        'deliverable',
+      ]),
       400
     );
     const rawQty = parseNumericCell(getCol(record, ['quantity', 'qty', 'hours']), 1);
     const quantity = rawQty > 0 ? rawQty : 1;
 
-    const unitPriceRaw = getCol(record, ['unitprice', 'rate', 'price', 'amount', 'subtotal', 'total', 'grandtotal']);
-    const unitPrice = Math.max(0, parseNumericCell(unitPriceRaw, 0));
+    const explicitUnitPriceRaw = getCol(record, ['unitprice', 'rate', 'price', 'unitrate']);
+    const lineAmountRaw = getCol(record, ['linetotal', 'amount', 'subtotal', 'total', 'grandtotal', 'amountdue']);
+    let unitPrice = 0;
+    if (explicitUnitPriceRaw !== '') {
+      unitPrice = Math.max(0, parseNumericCell(explicitUnitPriceRaw, 0));
+    } else if (lineAmountRaw !== '') {
+      const parsedTotal = Math.max(0, parseNumericCell(lineAmountRaw, 0));
+      unitPrice = roundCurrency(parsedTotal / quantity, currency);
+    }
 
-    const itemTaxRaw = getCol(record, ['taxrate', 'tax', 'gst', 'vat', 'taxpercent']);
+    const itemTaxRaw = getCol(record, ['taxrate', 'tax', 'gst', 'vat', 'taxpercent', 'taxpct']);
     const parsedTaxRate = Math.min(100, Math.max(0, parseNumericCell(itemTaxRaw, 0)));
 
     const item: ParsedInvoiceItemImport = {
@@ -378,14 +442,13 @@ export function parseInvoicesCsv(
     }
 
     const issueDate = toIsoDateOrFallback(
-      getCol(record, ['issuedate', 'date', 'createddate', 'issued']),
+      getCol(record, ['issuedate', 'date', 'createddate', 'dateissued', 'issued', 'created']),
       todayIso
     );
     const dueDate = toIsoDateOrFallback(
-      getCol(record, ['duedate', 'validuntil', 'expirydate', 'due']),
+      getCol(record, ['duedate', 'validuntil', 'expirydate', 'due', 'paymentdue']),
       defaultDueIso
     );
-    const currency = resolveCurrency(getCol(record, ['currency', 'curr']), defaults.currency);
     const status = resolveStatus(getCol(record, ['status', 'state']), documentType);
     const rawTaxMode = getCol(record, ['taxmode']).toLowerCase();
     const taxMode: TaxMode = rawTaxMode === 'inclusive' ? 'inclusive' : 'exclusive';

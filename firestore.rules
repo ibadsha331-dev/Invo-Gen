@@ -60,6 +60,19 @@ service cloud.firestore {
       );
     }
 
+    function canCreateInvoiceItem(invoiceId) {
+      return (
+        exists(/databases/$(database)/documents/invoices/$(invoiceId))
+        && get(/databases/$(database)/documents/invoices/$(invoiceId)).data.ownerId == request.auth.uid
+        && get(/databases/$(database)/documents/invoices/$(invoiceId)).data.status != 'Cancelled'
+      ) || (
+        !exists(/databases/$(database)/documents/invoices/$(invoiceId))
+        && existsAfter(/databases/$(database)/documents/invoices/$(invoiceId))
+        && getAfter(/databases/$(database)/documents/invoices/$(invoiceId)).data.ownerId == request.auth.uid
+        && getAfter(/databases/$(database)/documents/invoices/$(invoiceId)).data.status != 'Cancelled'
+      );
+    }
+
     // --- Entity Validation Blueprints ---
     function isValidUser(data, userId) {
       return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
@@ -572,11 +585,7 @@ service cloud.firestore {
           && isValidInvoiceItem(incoming(), invoiceId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && ownsInvoiceOrCreatedInBatch(invoiceId)
-          && (
-            !exists(/databases/$(database)/documents/invoices/$(invoiceId))
-            || get(/databases/$(database)/documents/invoices/$(invoiceId)).data.status != 'Cancelled'
-          );
+          && canCreateInvoiceItem(invoiceId);
         allow update: if isVerified() && isValidId(invoiceId) && isValidId(itemId)
           && get(/databases/$(database)/documents/invoices/$(invoiceId)).data.ownerId == request.auth.uid
           && get(/databases/$(database)/documents/invoices/$(invoiceId)).data.status != 'Cancelled'

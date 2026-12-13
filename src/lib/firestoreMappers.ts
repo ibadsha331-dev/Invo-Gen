@@ -73,6 +73,7 @@ const VALID_TX_TYPES = new Set<TransactionType>([
 
 const VALID_ACTIVITY_ENTITIES = new Set<ActivityLog['entityType']>([
   'client',
+  'project',
   'invoice',
   'payment',
   'transaction',
@@ -787,7 +788,7 @@ export function mapInvoiceDoc(
     terms: data.terms ? String(data.terms) : '',
     signatureName: data.signatureName ? String(data.signatureName) : '',
     customFields: Array.isArray(data.customFields)
-      ? (data.customFields as InvoiceCustomField[])
+      ? sanitizeCustomFields(data.customFields as InvoiceCustomField[])
       : [],
     upiSnapshot: (data.upiSnapshot as UpiSnapshot | undefined) ?? undefined,
     businessSnapshot: (data.businessSnapshot as BusinessSnapshot) || {
@@ -870,3 +871,81 @@ export function mapActivityLogDoc(id: string, data: Record<string, unknown>): Ac
     createdAt: tsToIso(data.createdAt),
   };
 }
+
+export const MAX_PLAIN_BATCH_OPS = 450;
+// Firestore enforces a hard limit of 20 cross-document get/exists/getAfter/existsAfter calls per batch/transaction.
+export const MAX_INVOICE_CREATE_BATCH_OPS = 4;
+export const MAX_ITEM_MUTATION_BATCH_OPS = 4;
+export const MAX_PAYMENT_CREATE_BATCH_OPS = 2;
+
+const ALLOWED_BUSINESS_PROFILE_KEYS = new Set([
+  'ownerId',
+  'businessName',
+  'logoDataUrl',
+  'email',
+  'phone',
+  'address',
+  'website',
+  'country',
+  'taxNumber',
+  'createdAt',
+  'updatedAt',
+]);
+
+const ALLOWED_SETTINGS_KEYS = new Set([
+  'ownerId',
+  'invoicePrefix',
+  'nextInvoiceNumber',
+  'quotePrefix',
+  'nextQuoteNumber',
+  'defaultCurrency',
+  'defaultTaxEnabled',
+  'defaultTaxLabel',
+  'defaultTaxRate',
+  'taxMode',
+  'defaultPaymentTerms',
+  'defaultNotes',
+  'defaultPaymentInstructions',
+  'bankDetails',
+  'upiEnabled',
+  'upiId',
+  'upiPayeeName',
+  'upiQrMode',
+  'upiStaticQrDataUrl',
+  'upiInstructions',
+  'paymentLink',
+  'defaultTemplate',
+  'defaultAccentColor',
+  'defaultColorTheme',
+  'customThemes',
+  'theme',
+  'createdAt',
+  'updatedAt',
+]);
+
+export function needsBusinessProfileSchemaRepair(data: Record<string, unknown>, uid: string): boolean {
+  if (data.ownerId !== uid) return true;
+  if (typeof data.businessName !== 'string' || !data.businessName.trim()) return true;
+  if (!data.createdAt || !data.updatedAt) return true;
+  for (const key of Object.keys(data)) {
+    if (!ALLOWED_BUSINESS_PROFILE_KEYS.has(key)) return true;
+  }
+  return false;
+}
+
+export function needsSettingsSchemaRepair(data: Record<string, unknown>, uid: string): boolean {
+  if (data.ownerId !== uid) return true;
+  if (typeof data.invoicePrefix !== 'string' || !data.invoicePrefix.trim()) return true;
+  if (typeof data.nextInvoiceNumber !== 'number' || data.nextInvoiceNumber < 1) return true;
+  if (typeof data.defaultCurrency !== 'string' || !/^[A-Z]{3}$/.test(data.defaultCurrency)) {
+    return true;
+  }
+  if (typeof data.defaultTemplate !== 'string' || !data.defaultTemplate) return true;
+  if (data.theme !== 'dark' && data.theme !== 'light') return true;
+  if (!data.createdAt || !data.updatedAt) return true;
+  for (const key of Object.keys(data)) {
+    if (!ALLOWED_SETTINGS_KEYS.has(key)) return true;
+  }
+  return false;
+}
+

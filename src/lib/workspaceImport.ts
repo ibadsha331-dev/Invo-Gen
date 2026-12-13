@@ -11,6 +11,9 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import {
+  MAX_INVOICE_CREATE_BATCH_OPS,
+  MAX_ITEM_MUTATION_BATCH_OPS,
+  MAX_PAYMENT_CREATE_BATCH_OPS,
   upsertBusinessProfileFirestore,
   upsertSettingsFirestore,
 } from './firestoreDb';
@@ -92,11 +95,12 @@ async function fetchOwnedDocIds(colName: string, uid: string): Promise<Set<strin
 
 async function commitSetOps(
   items: Array<{ ref: DocumentReference; data: Record<string, unknown>; label: string }>,
-  stat: EntityImportStats
+  stat: EntityImportStats,
+  chunkSize = 400
 ): Promise<void> {
-  const CHUNK_SIZE = 400;
-  for (let i = 0; i < items.length; i += CHUNK_SIZE) {
-    const chunk = items.slice(i, i + CHUNK_SIZE);
+  const safeChunk = Math.max(1, Math.min(400, chunkSize));
+  for (let i = 0; i < items.length; i += safeChunk) {
+    const chunk = items.slice(i, i + safeChunk);
     const batch = writeBatch(db);
     for (const item of chunk) {
       batch.set(item.ref, item.data);
@@ -257,7 +261,7 @@ export async function importWorkspacePayloadToFirestore(
       });
     }
     if (ops.length > 0) {
-      await commitSetOps(ops, stat);
+      await commitSetOps(ops, stat, MAX_INVOICE_CREATE_BATCH_OPS);
     }
   }
 
@@ -290,7 +294,7 @@ export async function importWorkspacePayloadToFirestore(
       });
     });
     if (ops.length > 0) {
-      await commitSetOps(ops, stat);
+      await commitSetOps(ops, stat, MAX_ITEM_MUTATION_BATCH_OPS);
     }
   }
 
@@ -333,7 +337,7 @@ export async function importWorkspacePayloadToFirestore(
       });
     }
     if (ops.length > 0) {
-      await commitSetOps(ops, stat);
+      await commitSetOps(ops, stat, MAX_PAYMENT_CREATE_BATCH_OPS);
     }
   }
 
