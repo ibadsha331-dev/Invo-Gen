@@ -217,6 +217,7 @@ export async function importWorkspacePayloadToFirestore(
   const invoiceIdMap = new Map<string, string>();
   const extractedNestedItems: Array<Record<string, unknown>> = [...(payload.invoiceItems || [])];
   const invoices = payload.invoices || [];
+  const stagedCancelledInvoiceRefs: DocumentReference[] = [];
   if (invoices.length > 0) {
     const stat = report.entities.invoices;
     stat.total = invoices.length;
@@ -245,15 +246,21 @@ export async function importWorkspacePayloadToFirestore(
       }
       existingIds.add(invId);
       const mappedClientId = clientIdMap.get(String(raw.clientId || '')) || sanitizeDocId(raw.clientId, 'cli');
+      const docPayload = toInvoiceCreateDoc(uid, {
+        ...(raw as unknown as Invoice),
+        id: invId,
+        clientId: mappedClientId,
+        ownerId: uid,
+      });
+      const invRef = doc(db, 'invoices', invId);
+      if (docPayload.status === 'Cancelled') {
+        docPayload.status = 'Draft';
+        stagedCancelledInvoiceRefs.push(invRef);
+      }
       ops.push({
-        ref: doc(db, 'invoices', invId),
+        ref: invRef,
         data: {
-          ...toInvoiceCreateDoc(uid, {
-            ...(raw as unknown as Invoice),
-            id: invId,
-            clientId: mappedClientId,
-            ownerId: uid,
-          }),
+          ...docPayload,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         },
@@ -295,6 +302,21 @@ export async function importWorkspacePayloadToFirestore(
     });
     if (ops.length > 0) {
       await commitSetOps(ops, stat, MAX_ITEM_MUTATION_BATCH_OPS);
+    }
+  }
+
+  if (stagedCancelledInvoiceRefs.length > 0) {
+    for (let i = 0; i < stagedCancelledInvoiceRefs.length; i += 400) {
+      const chunk = stagedCancelledInvoiceRefs.slice(i, i + 400);
+      const batch = writeBatch(db);
+      for (const ref of chunk) {
+        batch.update(ref, { status: 'Cancelled', updatedAt: serverTimestamp() });
+      }
+      await batch.commit().catch((err) => {
+        report.entities.invoices.errors.push(
+          `Cancelled status restore: ${err instanceof Error ? err.message : String(err)}`
+        );
+      });
     }
   }
 

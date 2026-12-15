@@ -762,7 +762,7 @@ export const SettingsView: React.FC = () => {
                     id="s-biz-website"
                     value={bizWebsite}
                     onChange={(e) => setBizWebsite(e.target.value)}
-                    placeholder="www.beyondmotion.studio"
+                    placeholder="www.yourstudio.com"
                     className={inputCls}
                   />
                 </div>

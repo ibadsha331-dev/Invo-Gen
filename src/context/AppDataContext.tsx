@@ -51,6 +51,7 @@ import {
   upsertBusinessProfileFirestore,
   upsertSettingsFirestore,
 } from '../lib/firestoreDb';
+import { sanitizeDocId } from '../lib/firestoreMappers';
 import { generateId } from '../lib/ids';
 import { cleanColorThemeForStorage, normalizeTemplateId } from '../lib/invoiceColors';
 import {
@@ -359,6 +360,11 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const epoch = ++sandboxSessionEpochRef.current;
     sandboxActiveRef.current = true;
     setLoadingData(true);
+    if (auth.currentUser) {
+      await signOut(auth).catch(() => {});
+      setCloudUser(null);
+      setCloudDisplayNameOverride(null);
+    }
     await clearSandboxState().catch(() => {});
     if (!sandboxActiveRef.current || sandboxSessionEpochRef.current !== epoch) {
       setLoadingData(false);
@@ -888,6 +894,9 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // --- BUSINESS & SETTINGS ---
   const updateBusinessProfile = useCallback(
     async (patch: Partial<BusinessProfile>) => {
+      if (authMode === 'guest') {
+        throw new Error('Sign in or start Demo Mode to save changes.');
+      }
       if (authMode === 'cloud' && cloudUser) {
         const nextPatch = { ...patch };
         if (nextPatch.logoDataUrl !== undefined) {
@@ -912,6 +921,9 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const updateSettings = useCallback(
     async (patch: Partial<ApplicationSettings>) => {
+      if (authMode === 'guest') {
+        throw new Error('Sign in or start Demo Mode to save changes.');
+      }
       if (authMode === 'cloud' && cloudUser) {
         const nextPatch = { ...patch };
         if (nextPatch.upiStaticQrDataUrl !== undefined) {
@@ -959,8 +971,8 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // --- CLIENTS ---
   const saveClient = useCallback(
     async (input: Omit<Client, 'id' | 'ownerId'> & { id?: string }): Promise<Client> => {
-      const id = input.id || generateId('cli');
-      const isEdit = Boolean(input.id && dataset.clients.some((c) => c.id === input.id));
+      const id = sanitizeDocId(input.id || generateId('cli'), 'cli');
+      const isEdit = Boolean(input.id && dataset.clients.some((c) => c.id === id));
       const now = new Date().toISOString();
       const payload: Client = {
         id,
@@ -1158,11 +1170,19 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       input: Omit<Invoice, 'id' | 'ownerId'> & { id?: string },
       rawItems: Omit<InvoiceItem, 'ownerId' | 'invoiceId'>[]
     ): Promise<Invoice> => {
+      if (authMode === 'guest') {
+        throw new Error('Sign in or start Demo Mode to save changes.');
+      }
       const documentType = input.documentType === 'quote' ? 'quote' : 'invoice';
       const isQuote = documentType === 'quote';
       const docLabel = isQuote ? 'Quote' : 'Invoice';
-      const id = input.id || generateId(isQuote ? 'qt' : 'inv');
-      const existingInv = input.id ? dataset.invoices.find((i) => i.id === input.id) : undefined;
+      const id = sanitizeDocId(
+        input.id || generateId(isQuote ? 'qt' : 'inv'),
+        isQuote ? 'qt' : 'inv'
+      );
+      const existingInv = input.id
+        ? dataset.invoices.find((i) => i.id === input.id || i.id === id)
+        : undefined;
       const isEdit = Boolean(existingInv);
 
       if (existingInv?.status === 'Cancelled') {
@@ -1190,7 +1210,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const normalizedItems: InvoiceItem[] = normalizeItemsWithTotals(
         rawItems.map((it, idx) => ({
           ...it,
-          id: it.id || generateId('item'),
+          id: sanitizeDocId(it.id || generateId('item'), 'item'),
           ownerId: activeOwnerId,
           invoiceId: id,
           sortOrder: idx,
@@ -1435,6 +1455,15 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     async (invoiceId: string): Promise<Invoice | null> => {
       const src = dataset.invoices.find((i) => i.id === invoiceId);
       if (!src) return null;
+      const clientExists = dataset.clients.some((c) => c.id === src.clientId);
+      if (!clientExists) {
+        pushToast({
+          title: 'Client missing for this document',
+          description: 'Please edit the document and reassign an active client before duplicating.',
+          variant: 'error',
+        });
+        throw new Error('The client referenced by this document no longer exists.');
+      }
       const isQuote = isQuoteDocument(src);
       const usedNums = new Set(dataset.invoices.map((i) => i.invoiceNumber.trim().toLowerCase()));
       let seq = isQuote ? (dataset.settings.nextQuoteNumber ?? 1001) : dataset.settings.nextInvoiceNumber;
@@ -1466,13 +1495,22 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       );
       return copy;
     },
-    [dataset.invoices, dataset.settings, saveInvoice]
+    [dataset.clients, dataset.invoices, dataset.settings, saveInvoice, pushToast]
   );
 
   const convertQuoteToInvoice = useCallback(
     async (quoteId: string): Promise<Invoice | null> => {
       const quote = dataset.invoices.find((i) => i.id === quoteId);
       if (!quote || !isQuoteDocument(quote)) return null;
+      const clientExists = dataset.clients.some((c) => c.id === quote.clientId);
+      if (!clientExists) {
+        pushToast({
+          title: 'Client missing for this quote',
+          description: 'Please edit the quote and reassign an active client before converting.',
+          variant: 'error',
+        });
+        throw new Error('The client referenced by this quote no longer exists.');
+      }
 
       const usedNums = new Set(dataset.invoices.map((i) => i.invoiceNumber.trim().toLowerCase()));
       let seq = dataset.settings.nextInvoiceNumber;
@@ -1512,7 +1550,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
       return newInvoice;
     },
-    [dataset.invoices, dataset.settings, saveInvoice, updateInvoiceStatus, pushToast]
+    [dataset.clients, dataset.invoices, dataset.settings, saveInvoice, updateInvoiceStatus, pushToast]
   );
 
   const deleteDraftInvoice = useCallback(
@@ -1564,6 +1602,9 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     async (
       rows: ParsedInvoiceImportRow[]
     ): Promise<{ imported: number; skipped: number; clientsCreated: number }> => {
+      if (authMode === 'guest') {
+        throw new Error('Sign in or start Demo Mode to import documents.');
+      }
       const seenNumbers = new Set(
         dataset.invoices.map((i) => i.invoiceNumber.trim().toLowerCase())
       );
@@ -1601,7 +1642,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
         if (!matchedClient) {
           matchedClient = {
-            id: generateId('cli'),
+            id: sanitizeDocId(generateId('cli'), 'cli'),
             ownerId: activeOwnerId,
             name: row.clientName.trim(),
             company: row.clientCompany.trim(),
@@ -1620,10 +1661,10 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }
 
         const isQuote = row.documentType === 'quote';
-        const invId = generateId(isQuote ? 'qt' : 'inv');
+        const invId = sanitizeDocId(generateId(isQuote ? 'qt' : 'inv'), isQuote ? 'qt' : 'inv');
         const normalizedItems = normalizeItemsWithTotals(
           row.items.map((it, idx) => ({
-            id: generateId('item'),
+            id: sanitizeDocId(generateId('item'), `item_${idx}`),
             ownerId: activeOwnerId,
             invoiceId: invId,
             sortOrder: idx,
@@ -2361,8 +2402,13 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const saveTransaction = useCallback(
     async (input: Omit<Transaction, 'id' | 'ownerId'> & { id?: string }) => {
-      const id = input.id || generateId('tx');
-      const isEdit = Boolean(input.id && dataset.transactions.some((t) => t.id === input.id));
+      if (authMode === 'guest') {
+        throw new Error('Sign in or start Demo Mode to save changes.');
+      }
+      const id = sanitizeDocId(input.id || generateId('tx'), 'tx');
+      const isEdit = Boolean(
+        input.id && dataset.transactions.some((t) => t.id === input.id || t.id === id)
+      );
       const now = new Date().toISOString();
       const payload: Transaction = {
         ...input,

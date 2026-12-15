@@ -106,3 +106,60 @@ test('parseInvoicesCsv prefers explicit unit price columns over line totals when
   assert.equal(parsed.rows[0].items[0].quantity, 5);
   assert.equal(parsed.rows[0].items[0].unitPrice, 100);
 });
+
+test('parseInvoicesCsv rejects invalid calendar dates, reversed due dates, negative numbers, and unsupported currencies', () => {
+  const csv = [
+    'Invoice Number,Client Name,Issue Date,Due Date,Currency,Item Description,Quantity,Unit Price,Tax Rate',
+    'INV-BAD-DATE,Acme Co,2026-02-30,2026-03-10,USD,Design,1,500,10',
+    'INV-BAD-DUE,Acme Co,2026-05-20,2026-05-10,USD,Design,1,500,10',
+    'INV-BAD-QTY,Acme Co,2026-05-01,2026-05-15,USD,Design,0,500,10',
+    'INV-BAD-PRICE,Acme Co,2026-05-01,2026-05-15,USD,Design,1,N/A,10',
+    'INV-BAD-TAX,Acme Co,2026-05-01,2026-05-15,USD,Design,1,500,120',
+    'INV-BAD-CUR,Acme Co,2026-05-01,2026-05-15,ZZZ,Design,1,500,10',
+    'INV-OK,Acme Co,2026-05-01,2026-05-15,USD,Formatted Price,2,"$1,250.50",10',
+  ].join('\n');
+
+  const parsed = parseInvoicesCsv(csv, {
+    currency: 'INR',
+    taxRate: 18,
+    paymentTerms: 'Net 15',
+  });
+
+  assert.equal(parsed.rows.length, 1);
+  assert.equal(parsed.rows[0].invoiceNumber, 'INV-OK');
+  assert.equal(parsed.rows[0].items[0].unitPrice, 1250.5);
+  assert.equal(parsed.errors.length, 6);
+});
+
+test('parseInvoicesCsv detects conflicting metadata across grouped multi-item invoice rows', () => {
+  const csv = [
+    'Invoice Number,Client Name,Issue Date,Due Date,Currency,Item Description,Quantity,Unit Price',
+    'INV-DUP,Alpha Studio,2026-06-01,2026-06-15,USD,Item One,1,1000',
+    'INV-DUP,Beta Studio,2026-06-01,2026-06-15,USD,Item Two,1,500',
+    'INV-DUP,Alpha Studio,2026-06-01,2026-06-15,EUR,Item Three,1,500',
+  ].join('\n');
+
+  const parsed = parseInvoicesCsv(csv, {
+    currency: 'INR',
+    taxRate: 18,
+    paymentTerms: 'Net 15',
+  });
+
+  assert.equal(parsed.rows.length, 1);
+  assert.equal(parsed.rows[0].items.length, 1);
+  assert.equal(parsed.errors.length, 2);
+});
+
+test('parseClientsCsv flags malformed non-empty email addresses', () => {
+  const csv = [
+    'Name,Company,Email',
+    'Valid User,Valid Co,valid@example.com',
+    'Bad Email User,Bad Co,not-an-email',
+  ].join('\n');
+
+  const res = parseClientsCsv(csv);
+  assert.equal(res.rows.length, 1);
+  assert.equal(res.errors.length, 1);
+  assert.match(res.errors[0].message, /Invalid email address/);
+});
+

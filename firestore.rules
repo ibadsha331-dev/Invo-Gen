@@ -40,37 +40,20 @@ service cloud.firestore {
       return data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId);
     }
 
-    function ownsClientOrCreatedInBatch(clientId) {
-      return (
-        exists(/databases/$(database)/documents/clients/$(clientId))
-        && get(/databases/$(database)/documents/clients/$(clientId)).data.ownerId == request.auth.uid
-      ) || (
-        existsAfter(/databases/$(database)/documents/clients/$(clientId))
-        && getAfter(/databases/$(database)/documents/clients/$(clientId)).data.ownerId == request.auth.uid
-      );
+    function ownsClient(clientId) {
+      return exists(/databases/$(database)/documents/clients/$(clientId))
+        && get(/databases/$(database)/documents/clients/$(clientId)).data.ownerId == request.auth.uid;
     }
 
-    function ownsInvoiceOrCreatedInBatch(invoiceId) {
-      return (
-        exists(/databases/$(database)/documents/invoices/$(invoiceId))
-        && get(/databases/$(database)/documents/invoices/$(invoiceId)).data.ownerId == request.auth.uid
-      ) || (
-        existsAfter(/databases/$(database)/documents/invoices/$(invoiceId))
-        && getAfter(/databases/$(database)/documents/invoices/$(invoiceId)).data.ownerId == request.auth.uid
-      );
+    function ownsInvoice(invoiceId) {
+      return exists(/databases/$(database)/documents/invoices/$(invoiceId))
+        && get(/databases/$(database)/documents/invoices/$(invoiceId)).data.ownerId == request.auth.uid;
     }
 
     function canCreateInvoiceItem(invoiceId) {
-      return (
-        exists(/databases/$(database)/documents/invoices/$(invoiceId))
+      return exists(/databases/$(database)/documents/invoices/$(invoiceId))
         && get(/databases/$(database)/documents/invoices/$(invoiceId)).data.ownerId == request.auth.uid
-        && get(/databases/$(database)/documents/invoices/$(invoiceId)).data.status != 'Cancelled'
-      ) || (
-        !exists(/databases/$(database)/documents/invoices/$(invoiceId))
-        && existsAfter(/databases/$(database)/documents/invoices/$(invoiceId))
-        && getAfter(/databases/$(database)/documents/invoices/$(invoiceId)).data.ownerId == request.auth.uid
-        && getAfter(/databases/$(database)/documents/invoices/$(invoiceId)).data.status != 'Cancelled'
-      );
+        && get(/databases/$(database)/documents/invoices/$(invoiceId)).data.status != 'Cancelled';
     }
 
     // --- Entity Validation Blueprints ---
@@ -182,6 +165,7 @@ service cloud.firestore {
         && (
           fields.size() == 0
           || (fields[0] is map
+            && fields[0].keys().hasAll(['id', 'label', 'value'])
             && fields[0].keys().hasOnly(['id', 'label', 'value'])
             && fields[0].id is string && fields[0].id.size() >= 1 && fields[0].id.size() <= 128
             && fields[0].label is string && fields[0].label.size() <= 80
@@ -225,6 +209,7 @@ service cloud.firestore {
         && (
           listVal.size() == 0
           || (listVal[0] is map
+            && listVal[0].keys().hasAll(['id', 'theme'])
             && listVal[0].keys().hasOnly(['id', 'theme'])
             && isValidId(listVal[0].id)
             && isValidColorTheme(listVal[0].theme))
@@ -522,7 +507,7 @@ service cloud.firestore {
         && isValidProject(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && ownsClientOrCreatedInBatch(incoming().clientId);
+        && ownsClient(incoming().clientId);
       allow update: if isVerified() && isValidId(projectId)
         && existing().ownerId == request.auth.uid
         && isValidProject(incoming())
@@ -548,12 +533,13 @@ service cloud.firestore {
         && isValidInvoice(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && ownsClientOrCreatedInBatch(incoming().clientId);
+        && ownsClient(incoming().clientId);
       allow update: if isVerified() && isValidId(invoiceId)
         && existing().ownerId == request.auth.uid
         && existing().status != 'Cancelled'
         && isValidInvoice(incoming())
         && incoming().ownerId == existing().ownerId
+        && (incoming().clientId == existing().clientId || ownsClient(incoming().clientId))
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -621,11 +607,11 @@ service cloud.firestore {
         && isValidPayment(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && ownsClientOrCreatedInBatch(incoming().clientId)
+        && ownsClient(incoming().clientId)
         && (
           !('invoiceId' in incoming())
           || incoming().invoiceId == ''
-          || ownsInvoiceOrCreatedInBatch(incoming().invoiceId)
+          || ownsInvoice(incoming().invoiceId)
         );
       allow update: if isVerified() && isValidId(paymentId)
         && existing().ownerId == request.auth.uid

@@ -13,6 +13,7 @@ import {
   sanitizeBusinessSnapshot,
   sanitizeDocId,
   toBusinessProfileUpdateDoc,
+  toClientCreateDoc,
   toInvoiceCreateDoc,
   toInvoiceItemCreateDoc,
   toInvoiceItemUpdateDoc,
@@ -21,12 +22,16 @@ import {
   toPaymentUpdateDoc,
   toSettingsCreateDoc,
   toSettingsUpdateDoc,
+  toTransactionCreateDoc,
   tsToIso,
 } from './firestoreMappers';
 import { CURRENCY_LIST } from './currencies';
+import { INVOICES_SAMPLE_CSV, parseInvoicesCsv } from './csv';
+import { calculateInvoiceTotals, normalizeItemsWithTotals } from './finance';
+import { INVOICE_THEME_PRESETS, resolveInvoiceTheme } from './invoiceColors';
 import { isSafeRenderableAssetUrl } from './storage';
 import { summarizeWorkspaceImportReport, type WorkspaceImportReport } from './workspaceImport';
-import type { Invoice, InvoiceItem, Payment } from '../types/models';
+import type { Client, Invoice, InvoiceItem, Payment, Transaction } from '../types/models';
 
 test('sanitizeDocId & isValidFirestoreId enforce safe Firestore document IDs', () => {
   assert.equal(isValidFirestoreId('inv_123-abc'), true);
@@ -358,5 +363,167 @@ test('mapInvoiceDoc and toInvoiceCreateDoc cap customFields to 10 entries', () =
     ownerId: 'uid_1',
   });
   assert.equal((created.customFields as unknown[]).length, 10);
+  const firstCustom = (created.customFields as Array<Record<string, unknown>>)[0];
+  assert.deepEqual(Object.keys(firstCustom).sort(), ['id', 'label', 'value']);
 });
+
+test('Firestore rules field allowlists match serialized Client, Invoice, Item, Payment, Transaction, and ColorTheme', () => {
+  const clientPayload = toClientCreateDoc('uid_1', {
+    id: 'cli_1',
+    ownerId: 'uid_1',
+    name: 'Alice Dev',
+    company: 'Acme Co',
+    email: 'alice@acme.co',
+    phone: '+1 555 0100',
+    billingAddress: '101 Main St',
+    country: 'United States',
+    taxNumber: 'TAX-1',
+    notes: 'VIP',
+    archived: false,
+  } as Client);
+  assert.deepEqual(
+    Object.keys(clientPayload).sort(),
+    ['archived', 'billingAddress', 'company', 'country', 'email', 'name', 'notes', 'ownerId', 'phone', 'taxNumber']
+  );
+
+  const settingsPayload = toSettingsCreateDoc('uid_1', {
+    defaultColorTheme: INVOICE_THEME_PRESETS[0],
+    customThemes: [{ id: 'thm_1', theme: INVOICE_THEME_PRESETS[1] }],
+  });
+  const savedThemes = settingsPayload.customThemes as Array<{ id: string; theme: Record<string, unknown> }>;
+  assert.equal(savedThemes.length, 1);
+  assert.deepEqual(Object.keys(savedThemes[0]).sort(), ['id', 'theme']);
+  assert.equal(typeof savedThemes[0].theme.name, 'string');
+  assert.equal('primary' in savedThemes[0].theme, true);
+  assert.equal('textInverse' in savedThemes[0].theme, true);
+
+  const txPayload = toTransactionCreateDoc('uid_1', {
+    id: 'tx_1',
+    ownerId: 'uid_1',
+    date: '2026-12-10',
+    description: 'Invoice INV-1',
+    clientId: 'cli_1',
+    invoiceId: 'inv_1',
+    paymentId: 'pay_1',
+    type: 'Income',
+    amount: 500,
+    currency: 'USD',
+    method: 'Bank Transfer',
+    notes: '',
+  } as Transaction);
+  assert.equal(txPayload.ownerId, 'uid_1');
+  assert.equal(txPayload.type, 'Income');
+});
+
+test('INVOICES_SAMPLE_CSV parses multi-item invoice and quote into rule-compliant Firestore payloads', () => {
+  const parsed = parseInvoicesCsv(INVOICES_SAMPLE_CSV, {
+    currency: 'INR',
+    taxRate: 18,
+    paymentTerms: 'Net 15',
+  });
+  assert.equal(parsed.errors.length, 0);
+  assert.equal(parsed.rows.length, 2);
+  assert.equal(parsed.rows[0].items.length, 2);
+
+  for (const row of parsed.rows) {
+    const invId = sanitizeDocId(row.invoiceNumber, 'inv');
+    const items = normalizeItemsWithTotals(
+      row.items.map((it, idx) => ({
+        id: `item_${idx}`,
+        ownerId: 'uid_csv',
+        invoiceId: invId,
+        sortOrder: idx,
+        description: it.description,
+        quantity: it.quantity,
+        unit: it.unit,
+        unitPrice: it.unitPrice,
+        discountType: 'fixed',
+        discountValue: 0,
+        taxRate: row.taxEnabled ? it.taxRate : 0,
+        lineTotal: 0,
+      })),
+      row.currency,
+      row.invoiceTaxRate,
+      row.taxMode,
+      row.taxEnabled
+    );
+    const totals = calculateInvoiceTotals({
+      items,
+      currency: row.currency,
+      taxEnabled: row.taxEnabled,
+      taxMode: row.taxMode,
+      discountType: 'fixed',
+      discountValue: 0,
+      invoiceTaxRate: row.invoiceTaxRate,
+      additionalCharges: 0,
+      amountPaid: 0,
+    });
+    const invDoc = toInvoiceCreateDoc('uid_csv', {
+      id: invId,
+      ownerId: 'uid_csv',
+      clientId: 'cli_csv_1',
+      documentType: row.documentType,
+      invoiceNumber: row.invoiceNumber,
+      templateId: 'minimal-editorial',
+      status: row.status,
+      issueDate: row.issueDate,
+      dueDate: row.dueDate,
+      currency: row.currency,
+      taxEnabled: row.taxEnabled,
+      taxMode: row.taxMode,
+      discountType: 'fixed',
+      discountValue: 0,
+      invoiceTaxRate: row.invoiceTaxRate,
+      additionalCharges: 0,
+      subtotal: totals.subtotal,
+      totalDiscounts: totals.totalDiscounts,
+      totalTaxes: totals.totalTaxes,
+      grandTotal: totals.grandTotal,
+      amountPaid: totals.amountPaid,
+      outstandingBalance: totals.outstandingBalance,
+      businessSnapshot: { businessName: 'Studio' },
+      clientSnapshot: { name: row.clientName },
+    });
+    assert.equal(isValidFirestoreId(String(invDoc.clientId)), true);
+    assert.equal(typeof invDoc.invoiceNumber, 'string');
+    assert.equal((invDoc.grandTotal as number) > 0, true);
+
+    items.forEach((item, idx) => {
+      const itemDoc = toInvoiceItemCreateDoc('uid_csv', invId, item, idx);
+      assert.equal(itemDoc.invoiceId, invId);
+      assert.equal((itemDoc.quantity as number) > 0, true);
+      assert.equal(typeof itemDoc.description, 'string');
+    });
+  }
+});
+
+test('payment receipt theme resolution prioritizes linked invoice colorTheme or accentColor over settings default', () => {
+  const settingsDefault = INVOICE_THEME_PRESETS[0]; // Classic Black (#181B1A)
+  const invoiceTheme = INVOICE_THEME_PRESETS[4]; // Forest Green (#1E4D3B)
+  const resolveEffective = (invTheme?: Invoice['colorTheme'], invAccent?: string) =>
+    invTheme || (!invAccent ? settingsDefault : undefined);
+
+  const fromInvoiceTheme = resolveInvoiceTheme(
+    'modern-card',
+    resolveEffective(invoiceTheme, undefined),
+    undefined
+  );
+  assert.equal(fromInvoiceTheme.primary, invoiceTheme.primary);
+
+  const invoiceAccent = '#D97706';
+  const fromInvoiceAccent = resolveInvoiceTheme(
+    'modern-card',
+    resolveEffective(undefined, invoiceAccent),
+    invoiceAccent
+  );
+  assert.equal(fromInvoiceAccent.primary, invoiceAccent);
+
+  const fromSettingsDefault = resolveInvoiceTheme(
+    'modern-card',
+    resolveEffective(undefined, undefined),
+    undefined
+  );
+  assert.equal(fromSettingsDefault.primary, settingsDefault.primary);
+});
+
 

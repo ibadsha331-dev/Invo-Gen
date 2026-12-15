@@ -1572,7 +1572,9 @@ export async function generatePaymentReceiptPdf(params: {
   const resolvedLogoDataUrl = await resolveAssetToDataUrl(businessProfile.logoDataUrl);
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const receiptNumber = getPaymentReceiptNumber(payment);
-  const theme = resolveInvoiceTheme('modern-card', colorTheme || invoice?.colorTheme, invoice?.accentColor);
+  const effectiveColorTheme =
+    invoice?.colorTheme || (!invoice?.accentColor ? colorTheme : undefined);
+  const theme = resolveInvoiceTheme('modern-card', effectiveColorTheme, invoice?.accentColor);
   const primaryRgb = hexToRgb(theme.primary);
   const darkPrimaryRgb = hexToRgb(theme.darkPrimary);
   const lightBgRgb = hexToRgb(theme.lightBg);

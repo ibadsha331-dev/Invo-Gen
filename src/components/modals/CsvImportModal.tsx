@@ -325,7 +325,11 @@ export const CsvImportModal: React.FC<{
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-[12px] bg-[var(--c2)] border border-[var(--line)] text-xs">
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                    <CheckCircle2 className="w-4 h-4 text-[var(--ok)] shrink-0" />
+                    {readyCount > 0 ? (
+                      <CheckCircle2 className="w-4 h-4 text-[var(--ok)] shrink-0" />
+                    ) : (
+                      <AlertCircle className="w-4 h-4 text-[var(--warn)] shrink-0" />
+                    )}
                     <span className="font-medium text-[var(--ink)]">
                       <span className="font-inter-num">{readyCount}</span> ready to import
                     </span>
@@ -337,8 +341,8 @@ export const CsvImportModal: React.FC<{
                     )}
                     {activePreview.errors.length > 0 && (
                       <span className="text-[var(--warn)]">
-                        · <span className="font-inter-num">{activePreview.errors.length}</span> skipped error
-                        {activePreview.errors.length === 1 ? '' : 's'}
+                        · <span className="font-inter-num">{activePreview.errors.length}</span> invalid row
+                        {activePreview.errors.length === 1 ? '' : 's'} skipped
                       </span>
                     )}
                   </div>
@@ -357,7 +361,15 @@ export const CsvImportModal: React.FC<{
                 </div>
 
                 {activePreview.errors.length > 0 && (
-                  <div className="text-xs text-[var(--warn)] bg-[color-mix(in_srgb,var(--warn)_10%,transparent)] border border-[color-mix(in_srgb,var(--warn)_25%,transparent)] rounded-[12px] p-3 space-y-1 max-h-28 overflow-y-auto">
+                  <div
+                    role="alert"
+                    className="text-xs text-[var(--warn)] bg-[color-mix(in_srgb,var(--warn)_10%,transparent)] border border-[color-mix(in_srgb,var(--warn)_25%,transparent)] rounded-[12px] p-3 space-y-1 max-h-32 overflow-y-auto"
+                  >
+                    {readyCount === 0 && (
+                      <p className="font-semibold">
+                        No valid rows can be imported until the CSV errors below are corrected.
+                      </p>
+                    )}
                     {activePreview.errors.slice(0, 6).map((err, idx) => (
                       <p key={idx}>
                         Row {err.rowNumber}: {err.message}

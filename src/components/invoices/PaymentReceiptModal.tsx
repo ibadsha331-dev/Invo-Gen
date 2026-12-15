@@ -35,9 +35,11 @@ export const PaymentReceiptModal: React.FC<Props> = ({
   if (!payment) return null;
 
   const receiptNumber = getPaymentReceiptNumber(payment);
+  const effectiveColorTheme =
+    invoice?.colorTheme || (!invoice?.accentColor ? colorTheme : undefined);
   const theme = resolveInvoiceTheme(
     'modern-card',
-    colorTheme || invoice?.colorTheme,
+    effectiveColorTheme,
     invoice?.accentColor
   );
   const headerContrastText = getContrastTextHex(theme.darkPrimary);
@@ -70,7 +72,7 @@ export const PaymentReceiptModal: React.FC<Props> = ({
         businessProfile,
         invoice,
         client,
-        colorTheme,
+        colorTheme: effectiveColorTheme,
       });
     } catch (err) {
       pushToast({

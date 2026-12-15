@@ -122,44 +122,92 @@ function clampStr(value: string, maxLen: number): string {
   return value.trim().slice(0, maxLen);
 }
 
-function toIsoDateOrFallback(raw: string, fallback: string): string {
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function isValidCalendarYmd(year: number, month: number, day: number): boolean {
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return false;
+  if (year < 1900 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const d = new Date(year, month - 1, day);
+  return d.getFullYear() === year && d.getMonth() === month - 1 && d.getDate() === day;
+}
+
+function formatYmd(year: number, month: number, day: number): string {
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+function addDaysToIsoYmd(isoYmd: string, days: number): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoYmd);
+  if (!m) return addLocalDaysIso(days);
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + days);
+  return toLocalIsoDate(d);
+}
+
+function parseIsoDateStrict(
+  raw: string,
+  fallback: string,
+  fieldLabel: string
+): { ok: true; value: string } | { ok: false; error: string } {
   const clean = raw.trim();
-  if (!clean) return fallback;
-  if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) return clean;
-  const ymdSlash = clean.match(/^(\d{4})[/\-](\d{1,2})[/\-](\d{1,2})$/);
-  if (ymdSlash) {
-    const year = Number(ymdSlash[1]);
-    const month = Number(ymdSlash[2]);
-    const day = Number(ymdSlash[3]);
-    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
-      return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  if (!clean) return { ok: true, value: fallback };
+
+  const ymd = clean.match(/^(\d{4})[/\-](\d{1,2})[/\-](\d{1,2})$/);
+  if (ymd) {
+    const year = Number(ymd[1]);
+    const month = Number(ymd[2]);
+    const day = Number(ymd[3]);
+    if (!isValidCalendarYmd(year, month, day)) {
+      return { ok: false, error: `Invalid ${fieldLabel} "${clean}".` };
     }
+    return { ok: true, value: formatYmd(year, month, day) };
   }
-  // Support DD/MM/YYYY or DD-MM-YYYY or MM/DD/YYYY or parseable Date strings
+
+  // Support DD/MM/YYYY, DD-MM-YYYY, or MM/DD/YYYY
   const dmy = clean.match(/^(\d{1,2})[/\-](\d{1,2})[/\-](\d{4})$/);
   if (dmy) {
     const first = Number(dmy[1]);
     const second = Number(dmy[2]);
     const year = Number(dmy[3]);
-    // Heuristic: if second > 12 it is month/day; otherwise interpret as DD/MM/YYYY
     const day = second > 12 ? second : first;
     const month = second > 12 ? first : second;
-    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
-      return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    if (!isValidCalendarYmd(year, month, day)) {
+      return { ok: false, error: `Invalid ${fieldLabel} "${clean}".` };
+    }
+    return { ok: true, value: formatYmd(year, month, day) };
+  }
+
+  // Allow natural named-month dates (e.g. "Dec 15, 2026") only when month letters are present
+  if (/[a-zA-Z]{3,}/.test(clean)) {
+    const parsed = new Date(clean);
+    if (!Number.isNaN(parsed.getTime())) {
+      const y = parsed.getFullYear();
+      if (y >= 1900 && y <= 2100) {
+        return { ok: true, value: toLocalIsoDate(parsed) };
+      }
     }
   }
-  const parsed = new Date(clean);
-  if (!Number.isNaN(parsed.getTime())) {
-    return toLocalIsoDate(parsed);
-  }
-  return fallback;
+
+  return { ok: false, error: `Invalid ${fieldLabel} "${clean}". Expected YYYY-MM-DD.` };
 }
 
-function parseNumericCell(raw: string, fallback = 0): number {
-  if (!raw.trim()) return fallback;
-  const cleaned = raw.replace(/[^0-9.\-]/g, '');
-  const n = Number(cleaned);
-  return Number.isFinite(n) ? n : fallback;
+function parseNumericStrict(
+  raw: string,
+  fallback: number,
+  fieldLabel: string
+): { ok: true; value: number } | { ok: false; error: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: true, value: fallback };
+  // Strip whitespace, currency symbols, and grouping commas while preserving sign and decimals
+  const normalized = trimmed
+    .replace(/[\s,$₹€£¥]/g, '')
+    .replace(/^(?:INR|USD|EUR|GBP|AED|SAR|CAD|AUD|SGD|JPY|CHF|NZD)/i, '');
+  if (!/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(normalized)) {
+    return { ok: false, error: `Invalid numeric ${fieldLabel} "${trimmed}".` };
+  }
+  const n = Number(normalized);
+  if (!Number.isFinite(n)) {
+    return { ok: false, error: `Invalid numeric ${fieldLabel} "${trimmed}".` };
+  }
+  return { ok: true, value: n };
 }
 
 export interface ParsedClientImportRow {
@@ -213,6 +261,15 @@ export function parseClientsCsv(rawText: string): {
       continue;
     }
 
+    const email = clampStr(
+      getCol(record, ['email', 'emailaddress', 'mail', 'workemail', 'clientemail']),
+      200
+    );
+    if (email && !EMAIL_REGEX.test(email)) {
+      errors.push({ rowNumber: i + 1, message: `${name}: Invalid email address "${email}".` });
+      continue;
+    }
+
     const statusVal = getCol(record, ['status', 'archived']).toLowerCase();
     const archived = statusVal === 'archived' || statusVal === 'true' || statusVal === 'yes' || statusVal === '1';
 
@@ -220,7 +277,7 @@ export function parseClientsCsv(rawText: string): {
       rowNumber: i + 1,
       name,
       company: company === name && !rawName ? '' : company,
-      email: clampStr(getCol(record, ['email', 'emailaddress', 'mail', 'workemail', 'clientemail']), 200),
+      email,
       phone: clampStr(getCol(record, ['phone', 'phonenumber', 'mobile', 'telephone']), 40),
       billingAddress: clampStr(getCol(record, ['billingaddress', 'address', 'streetaddress']), 400),
       country: clampStr(getCol(record, ['country', 'region']), 80),
@@ -298,12 +355,16 @@ function resolveStatus(raw: string, docType: DocumentType): InvoiceStatus {
   return 'Draft';
 }
 
-function resolveCurrency(raw: string, fallback: CurrencyCode): CurrencyCode {
+function resolveCurrencyStrict(
+  raw: string,
+  fallback: CurrencyCode
+): { ok: true; value: CurrencyCode } | { ok: false; error: string } {
   const upper = raw.trim().toUpperCase() as CurrencyCode;
+  if (!upper) return { ok: true, value: fallback };
   if (Object.prototype.hasOwnProperty.call(CURRENCIES, upper)) {
-    return upper;
+    return { ok: true, value: upper };
   }
-  return fallback;
+  return { ok: false, error: `Unsupported currency "${upper}".` };
 }
 
 export function parseInvoicesCsv(
@@ -330,7 +391,6 @@ export function parseInvoicesCsv(
   const grouped = new Map<string, ParsedInvoiceImportRow>();
   const errors: CsvParseError[] = [];
   const todayIso = toLocalIsoDate();
-  const defaultDueIso = addLocalDaysIso(14);
 
   for (let i = 1; i < matrix.length; i++) {
     const rawCells = matrix[i];
@@ -383,6 +443,10 @@ export function parseInvoicesCsv(
       errors.push({ rowNumber: i + 1, message: `${invoiceNumber}: Missing Client Name or Company.` });
       continue;
     }
+    if (clientEmail && !EMAIL_REGEX.test(clientEmail)) {
+      errors.push({ rowNumber: i + 1, message: `${invoiceNumber}: Invalid client email "${clientEmail}".` });
+      continue;
+    }
 
     const rawDocType = getCol(record, ['documenttype', 'type', 'doctype']).toLowerCase();
     const inferredQuote =
@@ -393,7 +457,13 @@ export function parseInvoicesCsv(
         (defaults.defaultDocType === 'quote' || /^qt[-\s]/i.test(invoiceNumber)));
     const documentType: DocumentType = inferredQuote ? 'quote' : 'invoice';
 
-    const currency = resolveCurrency(getCol(record, ['currency', 'curr']), defaults.currency);
+    const currencyRes = resolveCurrencyStrict(getCol(record, ['currency', 'curr']), defaults.currency);
+    if (currencyRes.ok === false) {
+      errors.push({ rowNumber: i + 1, message: `${invoiceNumber}: ${currencyRes.error}` });
+      continue;
+    }
+    const currency = currencyRes.value;
+
     const rawDescription = clampStr(
       getCol(record, [
         'itemdescription',
@@ -409,21 +479,85 @@ export function parseInvoicesCsv(
       ]),
       400
     );
-    const rawQty = parseNumericCell(getCol(record, ['quantity', 'qty', 'hours']), 1);
-    const quantity = rawQty > 0 ? rawQty : 1;
+
+    const qtyRes = parseNumericStrict(getCol(record, ['quantity', 'qty', 'hours']), 1, 'quantity');
+    if (qtyRes.ok === false) {
+      errors.push({ rowNumber: i + 1, message: `${invoiceNumber}: ${qtyRes.error}` });
+      continue;
+    }
+    if (qtyRes.value <= 0) {
+      errors.push({ rowNumber: i + 1, message: `${invoiceNumber}: Quantity must be greater than 0.` });
+      continue;
+    }
+    const quantity = qtyRes.value;
 
     const explicitUnitPriceRaw = getCol(record, ['unitprice', 'rate', 'price', 'unitrate']);
     const lineAmountRaw = getCol(record, ['linetotal', 'amount', 'subtotal', 'total', 'grandtotal', 'amountdue']);
     let unitPrice = 0;
     if (explicitUnitPriceRaw !== '') {
-      unitPrice = Math.max(0, parseNumericCell(explicitUnitPriceRaw, 0));
+      const priceRes = parseNumericStrict(explicitUnitPriceRaw, 0, 'unit price');
+      if (priceRes.ok === false) {
+        errors.push({ rowNumber: i + 1, message: `${invoiceNumber}: ${priceRes.error}` });
+        continue;
+      }
+      if (priceRes.value < 0) {
+        errors.push({ rowNumber: i + 1, message: `${invoiceNumber}: Unit price cannot be negative.` });
+        continue;
+      }
+      unitPrice = priceRes.value;
     } else if (lineAmountRaw !== '') {
-      const parsedTotal = Math.max(0, parseNumericCell(lineAmountRaw, 0));
-      unitPrice = roundCurrency(parsedTotal / quantity, currency);
+      const amountRes = parseNumericStrict(lineAmountRaw, 0, 'line total');
+      if (amountRes.ok === false) {
+        errors.push({ rowNumber: i + 1, message: `${invoiceNumber}: ${amountRes.error}` });
+        continue;
+      }
+      if (amountRes.value < 0) {
+        errors.push({ rowNumber: i + 1, message: `${invoiceNumber}: Amount cannot be negative.` });
+        continue;
+      }
+      unitPrice = roundCurrency(amountRes.value / quantity, currency);
     }
 
     const itemTaxRaw = getCol(record, ['taxrate', 'tax', 'gst', 'vat', 'taxpercent', 'taxpct']);
-    const parsedTaxRate = Math.min(100, Math.max(0, parseNumericCell(itemTaxRaw, 0)));
+    const taxRes = parseNumericStrict(itemTaxRaw, 0, 'tax rate');
+    if (taxRes.ok === false) {
+      errors.push({ rowNumber: i + 1, message: `${invoiceNumber}: ${taxRes.error}` });
+      continue;
+    }
+    if (taxRes.value < 0 || taxRes.value > 100) {
+      errors.push({ rowNumber: i + 1, message: `${invoiceNumber}: Tax rate must be between 0% and 100%.` });
+      continue;
+    }
+    const parsedTaxRate = taxRes.value;
+
+    const rawIssueCol = getCol(record, ['issuedate', 'date', 'createddate', 'dateissued', 'issued', 'created']);
+    const issueRes = parseIsoDateStrict(rawIssueCol, todayIso, 'issue date');
+    if (issueRes.ok === false) {
+      errors.push({ rowNumber: i + 1, message: `${invoiceNumber}: ${issueRes.error}` });
+      continue;
+    }
+    const issueDate = issueRes.value;
+
+    const rawDueCol = getCol(record, ['duedate', 'validuntil', 'expirydate', 'due', 'paymentdue']);
+    const dueRes = parseIsoDateStrict(rawDueCol, addDaysToIsoYmd(issueDate, 14), 'due date');
+    if (dueRes.ok === false) {
+      errors.push({ rowNumber: i + 1, message: `${invoiceNumber}: ${dueRes.error}` });
+      continue;
+    }
+    const dueDate = dueRes.value;
+
+    if (dueDate < issueDate) {
+      errors.push({
+        rowNumber: i + 1,
+        message: `${invoiceNumber}: Due date (${dueDate}) cannot be earlier than issue date (${issueDate}).`,
+      });
+      continue;
+    }
+
+    const rawStatusCol = getCol(record, ['status', 'state']);
+    const status = resolveStatus(rawStatusCol, documentType);
+    const rawTaxMode = getCol(record, ['taxmode']).toLowerCase();
+    const taxMode: TaxMode = rawTaxMode === 'inclusive' ? 'inclusive' : 'exclusive';
 
     const item: ParsedInvoiceItemImport = {
       description: rawDescription || `Imported ${documentType === 'quote' ? 'quote' : 'invoice'} item`,
@@ -436,22 +570,40 @@ export function parseInvoicesCsv(
     const groupKey = invoiceNumber.toLowerCase();
     const existing = grouped.get(groupKey);
     if (existing) {
+      const existingClientKey = (existing.clientCompany || existing.clientName).trim().toLowerCase();
+      const rowClientKey = (clientCompany || clientName).trim().toLowerCase();
+      if (existingClientKey !== rowClientKey || (existing.clientEmail && clientEmail && existing.clientEmail.toLowerCase() !== clientEmail.toLowerCase())) {
+        errors.push({
+          rowNumber: i + 1,
+          message: `${invoiceNumber}: Conflicting client details across rows for the same invoice number.`,
+        });
+        continue;
+      }
+      if (existing.currency !== currency || existing.documentType !== documentType) {
+        errors.push({
+          rowNumber: i + 1,
+          message: `${invoiceNumber}: Conflicting currency or document type across rows for the same invoice number.`,
+        });
+        continue;
+      }
+      if ((rawIssueCol && existing.issueDate !== issueDate) || (rawDueCol && existing.dueDate !== dueDate)) {
+        errors.push({
+          rowNumber: i + 1,
+          message: `${invoiceNumber}: Conflicting issue or due dates across rows for the same invoice number.`,
+        });
+        continue;
+      }
+      if (rawStatusCol && existing.status !== status) {
+        errors.push({
+          rowNumber: i + 1,
+          message: `${invoiceNumber}: Conflicting status across rows for the same invoice number.`,
+        });
+        continue;
+      }
       existing.items.push(item);
       if (parsedTaxRate > 0) existing.taxEnabled = true;
       continue;
     }
-
-    const issueDate = toIsoDateOrFallback(
-      getCol(record, ['issuedate', 'date', 'createddate', 'dateissued', 'issued', 'created']),
-      todayIso
-    );
-    const dueDate = toIsoDateOrFallback(
-      getCol(record, ['duedate', 'validuntil', 'expirydate', 'due', 'paymentdue']),
-      defaultDueIso
-    );
-    const status = resolveStatus(getCol(record, ['status', 'state']), documentType);
-    const rawTaxMode = getCol(record, ['taxmode']).toLowerCase();
-    const taxMode: TaxMode = rawTaxMode === 'inclusive' ? 'inclusive' : 'exclusive';
 
     grouped.set(groupKey, {
       rowNumber: i + 1,

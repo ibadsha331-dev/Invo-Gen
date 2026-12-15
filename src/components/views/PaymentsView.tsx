@@ -197,7 +197,8 @@ export const PaymentsView: React.FC<{
         businessProfile,
         invoice: linkedInv,
         client: linkedCli,
-        colorTheme: settings.defaultColorTheme,
+        colorTheme:
+          linkedInv?.colorTheme || (!linkedInv?.accentColor ? settings.defaultColorTheme : undefined),
       });
     } catch (err) {
       pushToast({

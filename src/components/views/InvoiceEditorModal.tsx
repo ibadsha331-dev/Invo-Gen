@@ -367,6 +367,15 @@ export const InvoiceEditorModal: React.FC<Props> = ({
     };
   }, [open, currency, settings.defaultCurrency]);
 
+  useEffect(() => {
+    if (open && !editingInvoice && !ocrDraft && !clientId && initialClient?.id) {
+      setClientId(initialClient.id);
+      if (!clientAddressOverride && initialClient.billingAddress) {
+        setClientAddressOverride(initialClient.billingAddress);
+      }
+    }
+  }, [open, editingInvoice, ocrDraft, clientId, initialClient, clientAddressOverride]);
+
   const selectableClients = useMemo(() => {
     const active = clients.filter((c) => !c.archived || c.id === clientId);
     if (justCreatedClient && !active.some((c) => c.id === justCreatedClient.id)) {
@@ -789,8 +798,8 @@ export const InvoiceEditorModal: React.FC<Props> = ({
   const handlePersist = async (targetStatus: InvoiceStatus) => {
     if (saving) return;
     setError('');
-    if (!clientId) {
-      showValidationError('Please select or create a client.');
+    if (!clientId || !selectedClient) {
+      showValidationError('Please select or create an active client.');
       return;
     }
     if (!invoiceNumber.trim()) {
@@ -1076,6 +1085,11 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                     </option>
                   ))}
                 </select>
+                {editingInvoice && clientId && !selectedClient && (
+                  <p className="mt-1.5 text-[11px] text-[var(--warn)]">
+                    The original client record was deleted. Select or create a client before saving changes.
+                  </p>
+                )}
               </div>
 
               <div>
