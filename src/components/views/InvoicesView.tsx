@@ -13,6 +13,7 @@ import {
   Palette,
   Plus,
   Printer,
+  QrCode,
   Receipt,
   RotateCcw,
   ScanLine,
@@ -44,6 +45,7 @@ import { CsvImportModal } from '../modals/CsvImportModal';
 import { InlineSpinner, SubtleProgressBar } from '../ui/MotionPrimitives';
 import { ConfirmDialog, EmptyState, ModalPortal, StatusBadge } from '../ui/SharedUi';
 import { InvoiceEditorModal } from './InvoiceEditorModal';
+import type { WorkspaceNavTarget } from './DashboardView';
 import type {
   DocumentType,
   Invoice,
@@ -64,16 +66,20 @@ const PAYMENT_METHODS: PaymentMethod[] = [
 
 export const InvoicesView: React.FC<{
   initialInvoiceId?: string;
+  onClearInvoiceId?: () => void;
   initialOpenNew?: boolean;
   initialDocumentType?: DocumentType;
   prefillClientId?: string;
   onClearPrefills?: () => void;
+  onNavigate?: (target: WorkspaceNavTarget) => void;
 }> = ({
   initialInvoiceId,
+  onClearInvoiceId,
   initialOpenNew,
   initialDocumentType = 'invoice',
   prefillClientId,
   onClearPrefills,
+  onNavigate,
 }) => {
   const {
     businessProfile,
@@ -116,6 +122,10 @@ export const InvoicesView: React.FC<{
   const [editorOpen, setEditorOpen] = useState(
     Boolean(initialOpenNew || prefillClientId)
   );
+  const [editorSessionId, setEditorSessionId] = useState(0);
+  const [editorPrefillClientId, setEditorPrefillClientId] = useState<string | undefined>(
+    prefillClientId
+  );
   const [importOpen, setImportOpen] = useState(false);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [ocrDraft, setOcrDraft] = useState<OcrReviewedDraft | null>(null);
@@ -124,27 +134,36 @@ export const InvoicesView: React.FC<{
     initialInvoiceId || null
   );
   const [receiptPayment, setReceiptPayment] = useState<Payment | null>(null);
+  const consumedInitialInvoiceIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (initialOpenNew || prefillClientId) {
       setEditingInvoice(null);
       setOcrDraft(null);
       setEditorDocType(initialDocumentType);
+      setEditorPrefillClientId(prefillClientId);
       setDocFilter(initialDocumentType);
       setStatusFilter('ALL');
+      setEditorSessionId((prev) => prev + 1);
       setEditorOpen(true);
+      onClearPrefills?.();
     }
-  }, [initialOpenNew, initialDocumentType, prefillClientId]);
+  }, [initialOpenNew, initialDocumentType, prefillClientId, onClearPrefills]);
 
   useEffect(() => {
-    if (initialInvoiceId) {
-      setViewingInvoiceId(initialInvoiceId);
-      const target = invoices.find((i) => i.id === initialInvoiceId);
-      if (target) {
-        setDocFilter(isQuoteDocument(target) ? 'quote' : 'invoice');
-      }
+    if (!initialInvoiceId) {
+      consumedInitialInvoiceIdRef.current = null;
+      return;
     }
-  }, [initialInvoiceId, invoices]);
+    if (consumedInitialInvoiceIdRef.current === initialInvoiceId) return;
+    setViewingInvoiceId(initialInvoiceId);
+    const target = invoices.find((i) => i.id === initialInvoiceId);
+    if (target) {
+      setDocFilter(isQuoteDocument(target) ? 'quote' : 'invoice');
+      consumedInitialInvoiceIdRef.current = initialInvoiceId;
+      onClearInvoiceId?.();
+    }
+  }, [initialInvoiceId, invoices, onClearInvoiceId]);
 
   const [pdfBusyId, setPdfBusyId] = useState<string | null>(null);
   const [convertingId, setConvertingId] = useState<string | null>(null);
@@ -1434,13 +1453,28 @@ export const InvoicesView: React.FC<{
                       {viewerStatus !== 'Paid' &&
                         viewerStatus !== 'Draft' &&
                         !isViewerLocked && (
-                          <button
-                            type="button"
-                            onClick={() => openPaymentModal(viewingInvoice)}
-                            className="min-h-[38px] sm:min-h-0 px-3.5 py-1.5 text-xs font-medium rounded-full bg-[var(--ok)] text-white inline-flex items-center gap-1.5"
-                          >
-                            <CreditCard className="w-3.5 h-3.5" /> Record Payment
-                          </button>
+                          <>
+                            {onNavigate && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const targetId = viewingInvoice.id;
+                                  setViewingInvoiceId(null);
+                                  onNavigate({ page: 'payments', invoiceId: targetId });
+                                }}
+                                className="min-h-[38px] sm:min-h-0 px-3.5 py-1.5 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--pri)] hover:border-[var(--pri)] inline-flex items-center gap-1.5 transition-colors"
+                              >
+                                <QrCode className="w-3.5 h-3.5" /> UPI QR
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => openPaymentModal(viewingInvoice)}
+                              className="min-h-[38px] sm:min-h-0 px-3.5 py-1.5 text-xs font-medium rounded-full bg-[var(--ok)] text-white inline-flex items-center gap-1.5"
+                            >
+                              <CreditCard className="w-3.5 h-3.5" /> Record Payment
+                            </button>
+                          </>
                         )}
                     </>
                   )}
@@ -1488,12 +1522,7 @@ export const InvoicesView: React.FC<{
       {/* Invoice / Quote Editor Modal */}
       {editorOpen && (
         <InvoiceEditorModal
-          key={
-            editingInvoice?.id ||
-            (ocrDraft
-              ? `ocr-${ocrDraft.documentType}-${ocrDraft.invoiceNumber || 'draft'}-${ocrDraft.items.length}`
-              : `new-${editorDocType}-${prefillClientId || 'default'}`)
-          }
+          key={`editor-${editorSessionId}-${editingInvoice?.id || 'new'}`}
           open={editorOpen}
           editingInvoice={editingInvoice}
           initialDocumentType={
@@ -1505,12 +1534,13 @@ export const InvoicesView: React.FC<{
                 ? ocrDraft.documentType
                 : editorDocType
           }
-          prefillClientId={prefillClientId}
+          prefillClientId={editorPrefillClientId}
           ocrDraft={editingInvoice ? null : ocrDraft}
           onClose={() => {
             setEditorOpen(false);
             setEditingInvoice(null);
             setOcrDraft(null);
+            setEditorPrefillClientId(undefined);
             onClearPrefills?.();
           }}
         />
@@ -1543,12 +1573,28 @@ export const InvoicesView: React.FC<{
                   <X className="w-4 h-4" />
                 </button>
               </div>
-              <p className="text-xs text-[var(--mute)] font-inter-num">
-                Outstanding balance:{' '}
-                <span className="font-medium text-[var(--ink)]">
-                  {formatMoney(payingInvoice.outstandingBalance, payingInvoice.currency)}
-                </span>
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-[var(--mute)] font-inter-num">
+                  Outstanding balance:{' '}
+                  <span className="font-medium text-[var(--ink)]">
+                    {formatMoney(payingInvoice.outstandingBalance, payingInvoice.currency)}
+                  </span>
+                </p>
+                {onNavigate && (
+                  <button
+                    type="button"
+                    disabled={payBusy}
+                    onClick={() => {
+                      const targetId = payingInvoice.id;
+                      setPayingInvoice(null);
+                      onNavigate({ page: 'payments', invoiceId: targetId });
+                    }}
+                    className="text-xs font-medium text-[var(--pri)] hover:underline inline-flex items-center gap-1"
+                  >
+                    <QrCode className="w-3.5 h-3.5" /> Generate UPI QR
+                  </button>
+                )}
+              </div>
               {payError && (
                 <p
                   role="alert"

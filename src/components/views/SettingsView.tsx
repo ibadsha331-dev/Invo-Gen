@@ -381,8 +381,14 @@ export const SettingsView: React.FC = () => {
     setImportingBackup(true);
     try {
       const text = await file.text();
-      const parsed = JSON.parse(text) as RawBackupPayload;
-      const report = await importWorkspacePayloadToFirestore(cloudUser.uid, parsed);
+      const parsed: unknown = JSON.parse(text);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('Backup file must contain a valid JSON object.');
+      }
+      const report = await importWorkspacePayloadToFirestore(
+        cloudUser.uid,
+        parsed as RawBackupPayload
+      );
       const summary = summarizeWorkspaceImportReport(report);
       await refreshWorkspaceData();
       pushToast({

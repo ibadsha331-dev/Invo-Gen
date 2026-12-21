@@ -23,6 +23,7 @@ import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import { computeInvoiceStatus, roundCurrency, toLocalIsoDate } from './finance';
 import {
   isValidFirestoreId,
+  MAX_ATOMIC_INVOICE_ITEMS,
   MAX_INVOICE_CREATE_BATCH_OPS,
   MAX_ITEM_MUTATION_BATCH_OPS,
   MAX_PAYMENT_CREATE_BATCH_OPS,
@@ -36,6 +37,7 @@ import {
   mapPaymentDoc,
   mapSettingsDoc,
   mapTransactionDoc,
+  mapUpiPaymentRequestDoc,
   needsBusinessProfileSchemaRepair,
   needsSettingsSchemaRepair,
   sanitizeColorTheme,
@@ -59,7 +61,11 @@ import {
   toSettingsUpdateDoc,
   toTransactionCreateDoc,
   toTransactionUpdateDoc,
+  toUpiPaymentRequestCreateDoc,
   toUserCreateDoc,
+  buildSafeInvoiceRuleDiagnostics,
+  validateInvoiceItemPayloadForRules,
+  validateInvoicePayloadForRules,
 } from './firestoreMappers';
 import { INVOICE_THEME_PRESETS, normalizeTemplateId } from './invoiceColors';
 import type { WorkspaceDataset } from './seedData';
@@ -76,9 +82,11 @@ import type {
   NotificationItem,
   Payment,
   Transaction,
+  UpiPaymentRequest,
 } from '../types/models';
 
 export {
+  MAX_ATOMIC_INVOICE_ITEMS,
   MAX_INVOICE_CREATE_BATCH_OPS,
   MAX_ITEM_MUTATION_BATCH_OPS,
   MAX_PAYMENT_CREATE_BATCH_OPS,
@@ -96,7 +104,8 @@ async function commitBatchOps(
   ops: BatchOp[],
   opType: OperationType,
   path: string,
-  chunkSize = MAX_PLAIN_BATCH_OPS
+  chunkSize = MAX_PLAIN_BATCH_OPS,
+  meta?: { phase?: string; diagnostics?: Record<string, unknown> }
 ): Promise<void> {
   const safeChunkSize = Math.max(1, Math.min(MAX_PLAIN_BATCH_OPS, chunkSize));
   for (let i = 0; i < ops.length; i += safeChunkSize) {
@@ -114,7 +123,7 @@ async function commitBatchOps(
     try {
       await batch.commit();
     } catch (error) {
-      handleFirestoreError(error, opType, path);
+      handleFirestoreError(error, opType, path, meta);
     }
   }
 }
@@ -199,11 +208,16 @@ function isRecentLocalInvoiceMutation(invoiceId: string): boolean {
   return Boolean(ts && Date.now() - ts < 4000);
 }
 
-function assertActiveCloudUid(uid: string): void {
+function assertActiveCloudSession(): User {
   if (!auth.currentUser) {
     throw new Error('Your session has expired. Please sign in again.');
   }
-  if (auth.currentUser.uid !== uid) {
+  return auth.currentUser;
+}
+
+function assertActiveCloudUid(uid: string): void {
+  const currentUser = assertActiveCloudSession();
+  if (currentUser.uid !== uid) {
     throw new Error('Account session mismatch. Please refresh and try again.');
   }
 }
@@ -214,7 +228,9 @@ async function assertOwnedClientExists(uid: string, rawClientId: string): Promis
   try {
     clientSnap = await getDoc(doc(db, 'clients', safeClientId));
   } catch (error) {
-    handleFirestoreError(error, OperationType.GET, `clients/${safeClientId}`);
+    handleFirestoreError(error, OperationType.GET, `clients/${safeClientId}`, {
+      phase: 'client-ownership-check',
+    });
   }
   if (!clientSnap.exists()) {
     throw new Error(
@@ -405,33 +421,48 @@ export async function ensureFirestoreUserBootstrap(
 }
 
 export async function fetchWorkspaceDataset(uid: string): Promise<Partial<WorkspaceDataset>> {
-  const [bizSnap, setSnap, clientsSnap, invoicesSnap, paymentsSnap, txSnap, notifSnap, actSnap] =
-    await Promise.all([
-      getDoc(doc(db, 'business_profiles', uid)).catch((e) =>
-        handleFirestoreError(e, OperationType.GET, `business_profiles/${uid}`)
-      ),
-      getDoc(doc(db, 'application_settings', uid)).catch((e) =>
-        handleFirestoreError(e, OperationType.GET, `application_settings/${uid}`)
-      ),
-      getDocs(query(collection(db, 'clients'), where('ownerId', '==', uid), limit(500))).catch((e) =>
-        handleFirestoreError(e, OperationType.LIST, 'clients')
-      ),
-      getDocs(query(collection(db, 'invoices'), where('ownerId', '==', uid), limit(500))).catch((e) =>
-        handleFirestoreError(e, OperationType.LIST, 'invoices')
-      ),
-      getDocs(query(collection(db, 'payments'), where('ownerId', '==', uid), limit(500))).catch((e) =>
-        handleFirestoreError(e, OperationType.LIST, 'payments')
-      ),
-      getDocs(query(collection(db, 'transactions'), where('ownerId', '==', uid), limit(500))).catch((e) =>
-        handleFirestoreError(e, OperationType.LIST, 'transactions')
-      ),
-      getDocs(query(collection(db, 'notifications'), where('ownerId', '==', uid), limit(200))).catch((e) =>
-        handleFirestoreError(e, OperationType.LIST, 'notifications')
-      ),
-      getDocs(query(collection(db, 'activity_logs'), where('ownerId', '==', uid), limit(100))).catch((e) =>
-        handleFirestoreError(e, OperationType.LIST, 'activity_logs')
-      ),
-    ]);
+  const [
+    bizSnap,
+    setSnap,
+    clientsSnap,
+    invoicesSnap,
+    paymentsSnap,
+    txSnap,
+    notifSnap,
+    actSnap,
+    upiReqSnap,
+  ] = await Promise.all([
+    getDoc(doc(db, 'business_profiles', uid)).catch((e) =>
+      handleFirestoreError(e, OperationType.GET, `business_profiles/${uid}`)
+    ),
+    getDoc(doc(db, 'application_settings', uid)).catch((e) =>
+      handleFirestoreError(e, OperationType.GET, `application_settings/${uid}`)
+    ),
+    getDocs(query(collection(db, 'clients'), where('ownerId', '==', uid), limit(500))).catch((e) =>
+      handleFirestoreError(e, OperationType.LIST, 'clients')
+    ),
+    getDocs(query(collection(db, 'invoices'), where('ownerId', '==', uid), limit(500))).catch((e) =>
+      handleFirestoreError(e, OperationType.LIST, 'invoices')
+    ),
+    getDocs(query(collection(db, 'payments'), where('ownerId', '==', uid), limit(500))).catch((e) =>
+      handleFirestoreError(e, OperationType.LIST, 'payments')
+    ),
+    getDocs(query(collection(db, 'transactions'), where('ownerId', '==', uid), limit(500))).catch((e) =>
+      handleFirestoreError(e, OperationType.LIST, 'transactions')
+    ),
+    getDocs(query(collection(db, 'notifications'), where('ownerId', '==', uid), limit(200))).catch((e) =>
+      handleFirestoreError(e, OperationType.LIST, 'notifications')
+    ),
+    getDocs(query(collection(db, 'activity_logs'), where('ownerId', '==', uid), limit(100))).catch((e) =>
+      handleFirestoreError(e, OperationType.LIST, 'activity_logs')
+    ),
+    getDocs(
+      query(collection(db, 'upi_payment_requests'), where('userId', '==', uid), limit(200))
+    ).catch((e) => {
+      console.warn('UPI payment requests fetch skipped:', e instanceof Error ? e.message : String(e));
+      return null;
+    }),
+  ]);
 
   const itemsByInvoice = new Map<string, InvoiceItem[]>();
   if (invoicesSnap.docs.length > 0) {
@@ -496,6 +527,13 @@ export async function fetchWorkspaceDataset(uid: string): Promise<Partial<Worksp
     payments: sortByCreatedDesc(
       paymentsSnap.docs.map((d) => mapPaymentDoc(d.id, d.data() as Record<string, unknown>))
     ),
+    upiPaymentRequests: upiReqSnap
+      ? sortByCreatedDesc(
+          upiReqSnap.docs.map((d) =>
+            mapUpiPaymentRequestDoc(d.id, d.data() as Record<string, unknown>)
+          )
+        )
+      : [],
     transactions: sortByCreatedDesc(
       txSnap.docs.map((d) => mapTransactionDoc(d.id, d.data() as Record<string, unknown>))
     ),
@@ -514,6 +552,7 @@ export interface WorkspaceSnapshotPatch {
   clients?: Client[];
   invoices?: Invoice[];
   payments?: Payment[];
+  upiPaymentRequests?: UpiPaymentRequest[];
   transactions?: Transaction[];
   notifications?: NotificationItem[];
   activityLogs?: ActivityLog[];
@@ -552,6 +591,7 @@ export function subscribeWorkspaceRealtime(
   let initTx = true;
   let initNotifs = true;
   let initActs = true;
+  let initUpiReqs = true;
 
   const unsubscribers: Unsubscribe[] = [
     onSnapshot(
@@ -735,6 +775,27 @@ export function subscribeWorkspaceRealtime(
       },
       reportErr('activity_logs')
     ),
+    onSnapshot(
+      query(collection(db, 'upi_payment_requests'), where('userId', '==', uid), limit(200)),
+      (snap) => {
+        if (initUpiReqs) {
+          initUpiReqs = false;
+          return;
+        }
+        if (snap.metadata.hasPendingWrites) return;
+        callbacks.onPatch({
+          upiPaymentRequests: sortByCreatedDesc(
+            snap.docs.map((d) =>
+              mapUpiPaymentRequestDoc(d.id, d.data() as Record<string, unknown>)
+            )
+          ),
+        });
+      },
+      (err) => {
+        if (disposed || !auth.currentUser || auth.currentUser.uid !== uid) return;
+        console.warn('UPI payment requests listener warning:', err);
+      }
+    ),
   ];
 
   return () => {
@@ -894,6 +955,7 @@ export async function importClientsBatchFirestore(uid: string, clients: Client[]
 }
 
 export async function archiveClientFirestore(clientId: string, archived: boolean): Promise<void> {
+  assertActiveCloudSession();
   const safeId = sanitizeDocId(clientId, 'cli');
   try {
     await updateDoc(doc(db, 'clients', safeId), {
@@ -906,6 +968,7 @@ export async function archiveClientFirestore(clientId: string, archived: boolean
 }
 
 export async function deleteClientFirestore(clientId: string): Promise<void> {
+  assertActiveCloudSession();
   const safeId = sanitizeDocId(clientId, 'cli');
   try {
     await deleteDoc(doc(db, 'clients', safeId));
@@ -1073,72 +1136,152 @@ export async function saveInvoiceAtomicFirestore(
         1
       );
     } else {
-      // Create: commit parent invoice FIRST so subcollection item rules verify committed parent via get().
-      // Stage non-Draft creates with items as 'Draft' first (supports Cancelled or final status promotion + cleanup).
       const createData = toInvoiceCreateDoc(uid, normalizedInvoice);
       const finalStatus = sanitizeInvoiceStatus(createData.status, 'Draft');
-      const needsPromotion = itemOps.length > 0 && finalStatus !== 'Draft';
+      const invoiceIssues = validateInvoicePayloadForRules(createData, uid);
+      const itemIssues: string[] = [];
+      for (const op of itemOps) {
+        if (op.type === 'set') {
+          const itemPayload = { ...op.data };
+          delete itemPayload.createdAt;
+          delete itemPayload.updatedAt;
+          const errs = validateInvoiceItemPayloadForRules(itemPayload, uid, invId);
+          errs.forEach((e) => itemIssues.push(`${op.ref.id}: ${e}`));
+        }
+      }
+      const allPreflightIssues = [...invoiceIssues, ...itemIssues];
+      if (allPreflightIssues.length > 0) {
+        console.error(
+          'Invoice preflight rule validation failed:',
+          JSON.stringify(
+            buildSafeInvoiceRuleDiagnostics(uid, invId, createData, itemOps.length, allPreflightIssues)
+          )
+        );
+        throw new Error(`Invalid invoice details: ${allPreflightIssues[0]}`);
+      }
 
-      await commitBatchOps(
-        [
+      const diagnostics = buildSafeInvoiceRuleDiagnostics(
+        uid,
+        invId,
+        createData,
+        itemOps.length,
+        allPreflightIssues
+      );
+
+      const runStagedCreate = async (): Promise<void> => {
+        const needsPromotion = itemOps.length > 0 && finalStatus !== 'Draft';
+
+        await commitBatchOps(
+          [
+            {
+              type: 'set',
+              ref: invRef,
+              data: {
+                ...createData,
+                status: needsPromotion ? 'Draft' : finalStatus,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              },
+            },
+          ],
+          OperationType.CREATE,
+          `invoices/${invId}`,
+          1,
+          { phase: 'invoice-parent', diagnostics }
+        );
+
+        try {
+          if (itemOps.length > 0) {
+            await commitBatchOps(
+              itemOps,
+              OperationType.CREATE,
+              `invoices/${invId}/items`,
+              MAX_ITEM_MUTATION_BATCH_OPS,
+              { phase: 'invoice-items', diagnostics }
+            );
+          }
+          if (needsPromotion) {
+            try {
+              await updateDoc(invRef, {
+                status: finalStatus,
+                updatedAt: serverTimestamp(),
+              });
+            } catch (promoteErr) {
+              handleFirestoreError(promoteErr, OperationType.UPDATE, `invoices/${invId}`, {
+                phase: 'invoice-status-promote',
+                diagnostics,
+              });
+            }
+          }
+        } catch (subErr) {
+          // Best-effort cleanup of uncommitted items + staged Draft invoice so failed creates leave zero orphans.
+          try {
+            const createdItemsSnap = await getDocs(
+              query(collection(db, 'invoices', invId, 'items'), limit(500))
+            );
+            if (!createdItemsSnap.empty) {
+              const cleanupItemOps: BatchOp[] = createdItemsSnap.docs.map((d) => ({
+                type: 'delete',
+                ref: d.ref,
+              }));
+              await commitBatchOps(
+                cleanupItemOps,
+                OperationType.DELETE,
+                `invoices/${invId}/items`,
+                MAX_ITEM_MUTATION_BATCH_OPS
+              );
+            }
+            await deleteDoc(invRef);
+          } catch {
+            // Best-effort rollback only
+          }
+          throw subErr;
+        }
+      };
+
+      const canCommitAtomically =
+        itemOps.length <= MAX_ATOMIC_INVOICE_ITEMS && finalStatus !== 'Cancelled';
+
+      if (canCommitAtomically) {
+        // Atomic single-batch write: parent invoice + all line items succeed or fail together.
+        // Rules verify parent via ownsClient() and items via existsAfter/getAfter in canCreateInvoiceItem().
+        const atomicOps: BatchOp[] = [
           {
             type: 'set',
             ref: invRef,
             data: {
               ...createData,
-              status: needsPromotion ? 'Draft' : finalStatus,
+              status: finalStatus,
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
             },
           },
-        ],
-        OperationType.CREATE,
-        `invoices/${invId}`,
-        1
-      );
-
-      try {
-        if (itemOps.length > 0) {
-          await commitBatchOps(
-            itemOps,
-            OperationType.CREATE,
-            `invoices/${invId}/items`,
-            MAX_ITEM_MUTATION_BATCH_OPS
-          );
-        }
-        if (needsPromotion) {
-          try {
-            await updateDoc(invRef, {
-              status: finalStatus,
-              updatedAt: serverTimestamp(),
-            });
-          } catch (promoteErr) {
-            handleFirestoreError(promoteErr, OperationType.UPDATE, `invoices/${invId}`);
-          }
-        }
-      } catch (subErr) {
-        // Best-effort cleanup of uncommitted items + staged Draft invoice so failed creates leave zero orphans.
+          ...itemOps,
+        ];
         try {
-          const createdItemsSnap = await getDocs(
-            query(collection(db, 'invoices', invId, 'items'), limit(500))
+          await commitBatchOps(
+            atomicOps,
+            OperationType.CREATE,
+            `invoices/${invId}`,
+            atomicOps.length,
+            { phase: 'atomic-create', diagnostics }
           );
-          if (!createdItemsSnap.empty) {
-            const cleanupItemOps: BatchOp[] = createdItemsSnap.docs.map((d) => ({
-              type: 'delete',
-              ref: d.ref,
-            }));
-            await commitBatchOps(
-              cleanupItemOps,
-              OperationType.DELETE,
-              `invoices/${invId}/items`,
-              MAX_ITEM_MUTATION_BATCH_OPS
-            );
+        } catch (atomicErr) {
+          const msg = atomicErr instanceof Error ? atomicErr.message.toLowerCase() : '';
+          const isPermissionDenied =
+            msg.includes('permission-denied') || msg.includes('insufficient');
+          if (itemOps.length > 0 && isPermissionDenied) {
+            // Fall back to rollback-protected staged create so a same-batch existsAfter/getAfter quirk
+            // still succeeds cleanly, OR if denied, pinpoints parent vs items vs status-promote phase.
+            await runStagedCreate();
+          } else {
+            throw atomicErr;
           }
-          await deleteDoc(invRef);
-        } catch {
-          // Best-effort rollback only
         }
-        throw subErr;
+      } else {
+        // Larger invoices (> MAX_ATOMIC_INVOICE_ITEMS) or Cancelled imports stage as Draft first
+        // so subsequent chunks stay within Firestore's 20 cross-doc rule call budget and rollback can delete Draft.
+        await runStagedCreate();
       }
     }
 
@@ -1159,6 +1302,7 @@ export async function updateInvoiceStatusFirestore(
   invoiceId: string,
   status: InvoiceStatus
 ): Promise<void> {
+  assertActiveCloudSession();
   const safeId = sanitizeDocId(invoiceId, 'inv');
   markLocalInvoiceMutation(safeId);
   try {
@@ -1175,6 +1319,7 @@ export async function updateInvoiceAppearanceFirestore(
   invoiceId: string,
   patch: { templateId?: InvoiceTemplateId; accentColor?: string; colorTheme?: InvoiceColorTheme }
 ): Promise<void> {
+  assertActiveCloudSession();
   const safeId = sanitizeDocId(invoiceId, 'inv');
   markLocalInvoiceMutation(safeId);
   const dbPatch: Record<string, unknown> = {
@@ -1201,6 +1346,7 @@ export async function updateInvoiceAppearanceFirestore(
 }
 
 export async function deleteDraftInvoiceAtomicFirestore(invoiceId: string): Promise<void> {
+  assertActiveCloudSession();
   const safeId = sanitizeDocId(invoiceId, 'inv');
   try {
     const itemsSnap = await getDocs(
@@ -1307,11 +1453,12 @@ export async function importInvoicesBatchFirestore(
       };
     });
     if (invoiceOps.length > 0) {
+      assertActiveCloudUid(uid);
       await commitTrackedBatchOps(
         invoiceOps,
         committedInvoiceRefs,
         OperationType.CREATE,
-        'invoices',
+        invIds.length === 1 ? `invoices/${invIds[0]}` : 'invoices',
         MAX_INVOICE_CREATE_BATCH_OPS
       );
     }
@@ -1419,6 +1566,7 @@ export async function recordPaymentAtomicFirestore(
   payment: Payment,
   transaction: Transaction
 ): Promise<InvoiceBalanceUpdateResult | undefined> {
+  assertActiveCloudUid(uid);
   const payId = sanitizeDocId(payment.id, 'pay');
   const txId = sanitizeDocId(transaction.id, 'tx');
   const payRef = doc(db, 'payments', payId);
@@ -1553,7 +1701,7 @@ export async function editPaymentAtomicFirestore(params: {
 
         const newOutstanding = roundCurrency(Math.max(0, grandTotal - newPaid), currency);
         const newStatus = computeInvoiceStatus({
-          currentStatus: currentStatus === 'Draft' ? 'Sent' : 'Sent',
+          currentStatus: 'Sent',
           grandTotal,
           amountPaid: newPaid,
           dueDate: String(invData.dueDate || ''),
@@ -1765,32 +1913,136 @@ export async function appendActivityLogFirestore(
   }
 }
 
+export async function createUpiPaymentRequestFirestore(
+  uid: string,
+  req: Omit<
+    UpiPaymentRequest,
+    'createdAt' | 'updatedAt' | 'paymentStatus' | 'transactionReference' | 'linkedPaymentId'
+  >
+): Promise<UpiPaymentRequest> {
+  assertActiveCloudUid(uid);
+  const paymentId = sanitizeDocId(req.paymentId, 'upiqr');
+  const payload = toUpiPaymentRequestCreateDoc(uid, { ...req, paymentId });
+  try {
+    await setDoc(doc(db, 'upi_payment_requests', paymentId), {
+      ...payload,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `upi_payment_requests/${paymentId}`);
+  }
+  const now = new Date().toISOString();
+  return {
+    paymentId,
+    userId: uid,
+    invoiceId: String(payload.invoiceId || ''),
+    invoiceNumber: String(payload.invoiceNumber || ''),
+    customerName: String(payload.customerName || ''),
+    upiId: String(payload.upiId || ''),
+    payeeName: String(payload.payeeName || ''),
+    amount: Number(payload.amount || 0),
+    currency: 'INR',
+    paymentDescription: String(payload.paymentDescription || ''),
+    paymentStatus: 'Awaiting payment',
+    transactionReference: '',
+    linkedPaymentId: '',
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+export async function markUpiPaymentRequestPaidFirestore(
+  uid: string,
+  paymentId: string,
+  transactionReference: string,
+  linkedPaymentId: string
+): Promise<void> {
+  assertActiveCloudUid(uid);
+  const safeId = sanitizeDocId(paymentId, 'upiqr');
+  const safeRef = transactionReference.trim().slice(0, 120);
+  const safeLinkedId = sanitizeDocId(linkedPaymentId, 'pay');
+  if (safeRef.length < 4) {
+    throw new Error('Please enter a valid UPI transaction reference (at least 4 characters).');
+  }
+  try {
+    await updateDoc(doc(db, 'upi_payment_requests', safeId), {
+      paymentStatus: 'Paid',
+      transactionReference: safeRef,
+      linkedPaymentId: safeLinkedId,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `upi_payment_requests/${safeId}`);
+  }
+}
+
+export async function cancelUpiPaymentRequestFirestore(
+  uid: string,
+  paymentId: string
+): Promise<void> {
+  assertActiveCloudUid(uid);
+  const safeId = sanitizeDocId(paymentId, 'upiqr');
+  try {
+    await updateDoc(doc(db, 'upi_payment_requests', safeId), {
+      paymentStatus: 'Cancelled',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `upi_payment_requests/${safeId}`);
+  }
+}
+
+export async function deleteUpiPaymentRequestFirestore(
+  uid: string,
+  paymentId: string
+): Promise<void> {
+  assertActiveCloudUid(uid);
+  const safeId = sanitizeDocId(paymentId, 'upiqr');
+  try {
+    await deleteDoc(doc(db, 'upi_payment_requests', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `upi_payment_requests/${safeId}`);
+  }
+}
+
 async function purgeAllUserFirestoreData(uid: string): Promise<void> {
   recentlyMutatedInvoiceIds.clear();
 
   while (true) {
-    const [clientsSnap, projectsSnap, invoicesSnap, paymentsSnap, txSnap, notifSnap, actSnap] =
-      await Promise.all([
-        getDocs(query(collection(db, 'clients'), where('ownerId', '==', uid), limit(500))).catch((e) =>
-          handleFirestoreError(e, OperationType.LIST, 'clients')
-        ),
-        getDocs(query(collection(db, 'projects'), where('ownerId', '==', uid), limit(500))).catch(() => null),
-        getDocs(query(collection(db, 'invoices'), where('ownerId', '==', uid), limit(500))).catch((e) =>
-          handleFirestoreError(e, OperationType.LIST, 'invoices')
-        ),
-        getDocs(query(collection(db, 'payments'), where('ownerId', '==', uid), limit(500))).catch((e) =>
-          handleFirestoreError(e, OperationType.LIST, 'payments')
-        ),
-        getDocs(query(collection(db, 'transactions'), where('ownerId', '==', uid), limit(500))).catch((e) =>
-          handleFirestoreError(e, OperationType.LIST, 'transactions')
-        ),
-        getDocs(query(collection(db, 'notifications'), where('ownerId', '==', uid), limit(500))).catch((e) =>
-          handleFirestoreError(e, OperationType.LIST, 'notifications')
-        ),
-        getDocs(query(collection(db, 'activity_logs'), where('ownerId', '==', uid), limit(500))).catch((e) =>
-          handleFirestoreError(e, OperationType.LIST, 'activity_logs')
-        ),
-      ]);
+    const [
+      clientsSnap,
+      projectsSnap,
+      invoicesSnap,
+      paymentsSnap,
+      txSnap,
+      notifSnap,
+      actSnap,
+      upiReqSnap,
+    ] = await Promise.all([
+      getDocs(query(collection(db, 'clients'), where('ownerId', '==', uid), limit(500))).catch((e) =>
+        handleFirestoreError(e, OperationType.LIST, 'clients')
+      ),
+      getDocs(query(collection(db, 'projects'), where('ownerId', '==', uid), limit(500))).catch(() => null),
+      getDocs(query(collection(db, 'invoices'), where('ownerId', '==', uid), limit(500))).catch((e) =>
+        handleFirestoreError(e, OperationType.LIST, 'invoices')
+      ),
+      getDocs(query(collection(db, 'payments'), where('ownerId', '==', uid), limit(500))).catch((e) =>
+        handleFirestoreError(e, OperationType.LIST, 'payments')
+      ),
+      getDocs(query(collection(db, 'transactions'), where('ownerId', '==', uid), limit(500))).catch((e) =>
+        handleFirestoreError(e, OperationType.LIST, 'transactions')
+      ),
+      getDocs(query(collection(db, 'notifications'), where('ownerId', '==', uid), limit(500))).catch((e) =>
+        handleFirestoreError(e, OperationType.LIST, 'notifications')
+      ),
+      getDocs(query(collection(db, 'activity_logs'), where('ownerId', '==', uid), limit(500))).catch((e) =>
+        handleFirestoreError(e, OperationType.LIST, 'activity_logs')
+      ),
+      getDocs(
+        query(collection(db, 'upi_payment_requests'), where('userId', '==', uid), limit(500))
+      ).catch(() => null),
+    ]);
 
     // Delete non-Cancelled subcollection items first; defer Cancelled invoice items into final atomic batch
     const cancelledItemRefs: DocumentReference[] = [];
@@ -1819,6 +2071,7 @@ async function purgeAllUserFirestoreData(uid: string): Promise<void> {
     clientsSnap.docs.forEach((d) => primaryOps.push({ type: 'delete', ref: d.ref }));
     projectsSnap?.docs.forEach((d) => primaryOps.push({ type: 'delete', ref: d.ref }));
     paymentsSnap.docs.forEach((d) => primaryOps.push({ type: 'delete', ref: d.ref }));
+    upiReqSnap?.docs.forEach((d) => primaryOps.push({ type: 'delete', ref: d.ref }));
     txSnap.docs.forEach((d) => primaryOps.push({ type: 'delete', ref: d.ref }));
     notifSnap.docs.forEach((d) => primaryOps.push({ type: 'delete', ref: d.ref }));
     actSnap.docs.forEach((d) => primaryOps.push({ type: 'delete', ref: d.ref }));
@@ -1845,6 +2098,7 @@ async function purgeAllUserFirestoreData(uid: string): Promise<void> {
       (projectsSnap?.size ?? 0) === 500 ||
       invoicesSnap.size === 500 ||
       paymentsSnap.size === 500 ||
+      (upiReqSnap?.size ?? 0) === 500 ||
       txSnap.size === 500 ||
       notifSnap.size === 500 ||
       actSnap.size === 500;

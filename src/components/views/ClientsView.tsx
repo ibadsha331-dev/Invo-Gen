@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ArrowLeft,
@@ -14,6 +14,7 @@ import {
   Trash2,
   Upload,
   Users,
+  X,
 } from 'lucide-react';
 import { useAppData } from '../../context/AppDataContext';
 import { computeClientFinancialSummary } from '../../lib/analytics';
@@ -88,6 +89,10 @@ export const ClientsView: React.FC<{
   const [formError, setFormError] = useState('');
   const [saving, setSaving] = useState(false);
 
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
+  const formSnapshotRef = useRef<string | null>(null);
+  const consumedOpenNewRef = useRef(false);
+
   const openModal = (client?: Client) => {
     setFormError('');
     if (client) {
@@ -100,6 +105,16 @@ export const ClientsView: React.FC<{
       setCountry(client.country || '');
       setTaxNumber(client.taxNumber || '');
       setNotes(client.notes || '');
+      formSnapshotRef.current = JSON.stringify({
+        name: client.name,
+        company: client.company || '',
+        email: client.email || '',
+        phone: client.phone || '',
+        billingAddress: client.billingAddress || '',
+        country: client.country || '',
+        taxNumber: client.taxNumber || '',
+        notes: client.notes || '',
+      });
     } else {
       setEditingClient(null);
       setName('');
@@ -110,16 +125,67 @@ export const ClientsView: React.FC<{
       setCountry('');
       setTaxNumber('');
       setNotes('');
+      formSnapshotRef.current = JSON.stringify({
+        name: '',
+        company: '',
+        email: '',
+        phone: '',
+        billingAddress: '',
+        country: '',
+        taxNumber: '',
+        notes: '',
+      });
     }
     setModalOpen(true);
   };
 
   useEffect(() => {
-    if (initialOpenNew) {
-      openModal();
-      onClearOpenNew?.();
+    if (!initialOpenNew) {
+      consumedOpenNewRef.current = false;
+      return;
     }
-  }, [initialOpenNew]);
+    if (consumedOpenNewRef.current) return;
+    consumedOpenNewRef.current = true;
+    openModal();
+    onClearOpenNew?.();
+  }, [initialOpenNew, onClearOpenNew]);
+
+  const currentClientFormSig = JSON.stringify({
+    name,
+    company,
+    email,
+    phone,
+    billingAddress,
+    country,
+    taxNumber,
+    notes,
+  });
+  const isClientFormDirty =
+    modalOpen &&
+    formSnapshotRef.current !== null &&
+    currentClientFormSig !== formSnapshotRef.current;
+
+  const requestCloseClientModal = () => {
+    if (saving) return;
+    if (isClientFormDirty) {
+      setConfirmDiscardOpen(true);
+    } else {
+      setModalOpen(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!modalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (confirmDiscardOpen) return;
+        e.stopPropagation();
+        requestCloseClientModal();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -683,9 +749,20 @@ export const ClientsView: React.FC<{
               onSubmit={handleSave}
               className="my-auto w-full max-w-lg bg-[var(--card)] border border-[var(--line)] rounded-[20px] p-5 sm:p-6 shadow-[var(--sh)] space-y-4 max-h-[90vh] overflow-y-auto text-[var(--ink)]"
             >
-              <h2 id="client-modal-title" className="font-display text-lg font-semibold">
-                {editingClient ? 'Edit Client' : 'Add Client'}
-              </h2>
+              <div className="flex items-center justify-between gap-3">
+                <h2 id="client-modal-title" className="font-display text-lg font-semibold">
+                  {editingClient ? 'Edit Client' : 'Add Client'}
+                </h2>
+                <button
+                  type="button"
+                  disabled={saving}
+                  aria-label="Close client modal"
+                  onClick={requestCloseClientModal}
+                  className="w-8 h-8 grid place-items-center rounded-full text-[var(--mute)] hover:text-[var(--ink)] hover:bg-[var(--c2)] transition-colors shrink-0 disabled:opacity-50"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
               {formError && (
                 <p className="text-xs text-[var(--bad)] bg-[color-mix(in_srgb,var(--bad)_10%,transparent)] border border-[color-mix(in_srgb,var(--bad)_25%,transparent)] rounded-[12px] p-3">
                   {formError}
@@ -789,7 +866,8 @@ export const ClientsView: React.FC<{
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setModalOpen(false)}
+                  disabled={saving}
+                  onClick={requestCloseClientModal}
                   className="min-h-[42px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] hover:border-[var(--pri)]"
                 >
                   Cancel
@@ -843,6 +921,19 @@ export const ClientsView: React.FC<{
         open={importOpen}
         mode="clients"
         onClose={() => setImportOpen(false)}
+      />
+      <ConfirmDialog
+        open={confirmDiscardOpen}
+        title="Discard unsaved client details?"
+        description="You have unsaved changes in this client form. Closing now will discard them."
+        confirmLabel="Discard"
+        cancelLabel="Keep Editing"
+        destructive
+        onCancel={() => setConfirmDiscardOpen(false)}
+        onConfirm={() => {
+          setConfirmDiscardOpen(false);
+          setModalOpen(false);
+        }}
       />
     </div>
   );

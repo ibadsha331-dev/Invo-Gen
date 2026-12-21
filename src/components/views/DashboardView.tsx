@@ -33,7 +33,7 @@ export type WorkspaceNavTarget =
   | { page: 'dashboard' }
   | { page: 'invoices'; action?: 'new' | 'new-quote'; invoiceId?: string }
   | { page: 'clients'; action?: 'new'; clientId?: string }
-  | { page: 'payments'; action?: 'new' }
+  | { page: 'payments'; action?: 'new'; invoiceId?: string }
   | { page: 'transactions' }
   | { page: 'reports' }
   | { page: 'settings' };

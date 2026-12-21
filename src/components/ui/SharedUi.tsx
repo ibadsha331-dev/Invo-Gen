@@ -75,11 +75,23 @@ export const ConfirmDialog: React.FC<{
   onConfirm,
   onCancel,
 }) => {
+  React.useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        if (!busy) onCancel();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [open, busy, onCancel]);
+
   if (!open) return null;
   return (
     <ModalPortal>
       <div
-        className="fixed inset-0 z-50 overflow-y-auto bg-black/55 backdrop-blur-xs p-4 flex items-center justify-center"
+        className="fixed inset-0 z-[70] overflow-y-auto bg-black/55 backdrop-blur-xs p-4 flex items-center justify-center"
         role="dialog"
         aria-modal="true"
         aria-labelledby="confirm-dialog-title"

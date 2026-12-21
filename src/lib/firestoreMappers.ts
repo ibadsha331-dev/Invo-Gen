@@ -1,5 +1,6 @@
 import { toLocalIsoDate } from './finance';
 import { INVOICE_THEME_PRESETS, normalizeTemplateId } from './invoiceColors';
+import { sanitizeUpiQrConfig } from './upi';
 import type {
   ActivityLog,
   ApplicationSettings,
@@ -22,6 +23,9 @@ import type {
   TaxMode,
   Transaction,
   TransactionType,
+  UpiPaymentRequest,
+  UpiPaymentStatus,
+  UpiQrCardConfig,
   UpiQrMode,
   UpiSnapshot,
 } from '../types/models';
@@ -270,13 +274,18 @@ export function sanitizeUpiSnapshot(
   snap: UpiSnapshot | null | undefined
 ): UpiSnapshot | undefined {
   if (!snap || typeof snap !== 'object') return undefined;
+  const enabled = Boolean(snap.enabled);
+  const upiId = str(snap.upiId, 120).trim();
+  const qr = sanitizeAssetUrlField(snap.staticQrDataUrl, 200_000);
+  if (!enabled && !upiId && !qr) {
+    return undefined;
+  }
   const out: UpiSnapshot = {
-    enabled: Boolean(snap.enabled),
-    upiId: str(snap.upiId, 120).trim(),
+    enabled,
+    upiId,
     payeeName: str(snap.payeeName, 120).trim(),
     qrMode: snap.qrMode === 'static' ? 'static' : 'dynamic',
   };
-  const qr = sanitizeAssetUrlField(snap.staticQrDataUrl, 200_000);
   if (qr) out.staticQrDataUrl = qr;
   const instructions = str(snap.instructions, 300).trim();
   if (instructions) out.instructions = instructions;
@@ -366,6 +375,9 @@ export function toSettingsCreateDoc(
     theme: settings.theme === 'dark' ? 'dark' : 'light',
   };
   if (colorTheme) out.defaultColorTheme = colorTheme;
+  if (settings.upiQrDesign) {
+    out.upiQrDesign = sanitizeUpiQrConfig(settings.upiQrDesign);
+  }
   return out;
 }
 
@@ -408,6 +420,9 @@ export function toSettingsUpdateDoc(
     out.upiStaticQrDataUrl = sanitizeAssetUrlField(patch.upiStaticQrDataUrl, 200_000);
   }
   if (patch.upiInstructions !== undefined) out.upiInstructions = str(patch.upiInstructions, 300);
+  if (patch.upiQrDesign !== undefined) {
+    out.upiQrDesign = sanitizeUpiQrConfig(patch.upiQrDesign);
+  }
   if (patch.paymentLink !== undefined) out.paymentLink = str(patch.paymentLink, 300);
   if (patch.defaultTemplate !== undefined) {
     out.defaultTemplate = normalizeTemplateId(patch.defaultTemplate);
@@ -589,6 +604,30 @@ export function toPaymentUpdateDoc(
   return out;
 }
 
+export function toUpiPaymentRequestCreateDoc(
+  uid: string,
+  req: Omit<UpiPaymentRequest, 'createdAt' | 'updatedAt' | 'paymentStatus' | 'transactionReference' | 'linkedPaymentId'>
+): Record<string, unknown> {
+  const paymentId = sanitizeDocId(req.paymentId, 'upiqr');
+  const invoiceId = req.invoiceId && isValidFirestoreId(req.invoiceId) ? req.invoiceId : '';
+  const roundedAmount = Math.round(Math.max(0.01, Math.min(99_999_999.99, num(req.amount, 0.01))) * 100) / 100;
+  return {
+    paymentId,
+    userId: uid,
+    invoiceId,
+    invoiceNumber: str(req.invoiceNumber, 40).trim(),
+    customerName: str(req.customerName, 160).trim(),
+    upiId: str(req.upiId, 120).trim(),
+    payeeName: reqStr(req.payeeName, 120, 'Business'),
+    amount: roundedAmount,
+    currency: 'INR',
+    paymentDescription: str(req.paymentDescription, 120).trim(),
+    paymentStatus: 'Awaiting payment' as UpiPaymentStatus,
+    transactionReference: '',
+    linkedPaymentId: '',
+  };
+}
+
 export function toTransactionCreateDoc(uid: string, tx: Transaction): Record<string, unknown> {
   const txType: TransactionType = VALID_TX_TYPES.has(tx.type) ? tx.type : 'Income';
   const out: Record<string, unknown> = {
@@ -695,6 +734,10 @@ export function mapSettingsDoc(uid: string, data: Record<string, unknown>): Appl
     upiQrMode: (data.upiQrMode === 'static' ? 'static' : 'dynamic') as UpiQrMode,
     upiStaticQrDataUrl: data.upiStaticQrDataUrl ? String(data.upiStaticQrDataUrl) : '',
     upiInstructions: data.upiInstructions ? String(data.upiInstructions) : '',
+    upiQrDesign:
+      data.upiQrDesign && typeof data.upiQrDesign === 'object'
+        ? sanitizeUpiQrConfig(data.upiQrDesign as Partial<UpiQrCardConfig>)
+        : undefined,
     paymentLink: String(data.paymentLink || ''),
     defaultTemplate: normalizeTemplateId(data.defaultTemplate ? String(data.defaultTemplate) : undefined),
     defaultAccentColor: data.defaultAccentColor ? String(data.defaultAccentColor) : '',
@@ -821,6 +864,32 @@ export function mapPaymentDoc(id: string, data: Record<string, unknown>): Paymen
   };
 }
 
+export function mapUpiPaymentRequestDoc(
+  id: string,
+  data: Record<string, unknown>
+): UpiPaymentRequest {
+  const rawStatus = String(data.paymentStatus || 'Awaiting payment');
+  const paymentStatus: UpiPaymentStatus =
+    rawStatus === 'Paid' || rawStatus === 'Cancelled' ? rawStatus : 'Awaiting payment';
+  return {
+    paymentId: String(data.paymentId || id),
+    userId: String(data.userId || ''),
+    invoiceId: data.invoiceId ? String(data.invoiceId) : '',
+    invoiceNumber: data.invoiceNumber ? String(data.invoiceNumber) : '',
+    customerName: data.customerName ? String(data.customerName) : '',
+    upiId: String(data.upiId || ''),
+    payeeName: String(data.payeeName || ''),
+    amount: num(data.amount, 0),
+    currency: 'INR',
+    paymentDescription: data.paymentDescription ? String(data.paymentDescription) : '',
+    paymentStatus,
+    transactionReference: data.transactionReference ? String(data.transactionReference) : '',
+    linkedPaymentId: data.linkedPaymentId ? String(data.linkedPaymentId) : '',
+    createdAt: tsToIso(data.createdAt),
+    updatedAt: tsToIso(data.updatedAt),
+  };
+}
+
 export function mapTransactionDoc(id: string, data: Record<string, unknown>): Transaction {
   return {
     id,
@@ -874,6 +943,7 @@ export function mapActivityLogDoc(id: string, data: Record<string, unknown>): Ac
 
 export const MAX_PLAIN_BATCH_OPS = 450;
 // Firestore enforces a hard limit of 20 cross-document get/exists/getAfter/existsAfter calls per batch/transaction.
+export const MAX_ATOMIC_INVOICE_ITEMS = 6;
 export const MAX_INVOICE_CREATE_BATCH_OPS = 4;
 export const MAX_ITEM_MUTATION_BATCH_OPS = 4;
 export const MAX_PAYMENT_CREATE_BATCH_OPS = 2;
@@ -913,6 +983,7 @@ const ALLOWED_SETTINGS_KEYS = new Set([
   'upiQrMode',
   'upiStaticQrDataUrl',
   'upiInstructions',
+  'upiQrDesign',
   'paymentLink',
   'defaultTemplate',
   'defaultAccentColor',
@@ -948,4 +1019,426 @@ export function needsSettingsSchemaRepair(data: Record<string, unknown>, uid: st
   }
   return false;
 }
+
+const INVOICE_REQUIRED_KEYS = [
+  'ownerId',
+  'clientId',
+  'invoiceNumber',
+  'templateId',
+  'status',
+  'issueDate',
+  'dueDate',
+  'currency',
+  'grandTotal',
+  'amountPaid',
+  'outstandingBalance',
+  'createdAt',
+  'updatedAt',
+] as const;
+
+const INVOICE_ALLOWED_KEYS = new Set([
+  'ownerId',
+  'clientId',
+  'projectId',
+  'documentType',
+  'invoiceNumber',
+  'templateId',
+  'accentColor',
+  'colorTheme',
+  'status',
+  'issueDate',
+  'dueDate',
+  'currency',
+  'paymentTerms',
+  'referenceNumber',
+  'taxEnabled',
+  'taxLabel',
+  'taxMode',
+  'discountType',
+  'discountValue',
+  'invoiceTaxRate',
+  'additionalCharges',
+  'subtotal',
+  'totalDiscounts',
+  'totalTaxes',
+  'grandTotal',
+  'amountPaid',
+  'outstandingBalance',
+  'paymentInstructions',
+  'notes',
+  'terms',
+  'signatureName',
+  'customFields',
+  'upiSnapshot',
+  'businessSnapshot',
+  'clientSnapshot',
+  'createdAt',
+  'updatedAt',
+]);
+
+const COLOR_THEME_REQUIRED_KEYS = [
+  'name',
+  'primary',
+  'darkPrimary',
+  'secondary',
+  'lightBg',
+  'surface',
+  'tableHeader',
+  'totalHighlight',
+  'border',
+  'textPrimary',
+  'textInverse',
+] as const;
+
+const COLOR_THEME_ALLOWED_KEYS = new Set(['presetId', ...COLOR_THEME_REQUIRED_KEYS]);
+
+const RULE_TEMPLATES = new Set([
+  'bold-statement',
+  'minimal-editorial',
+  'modern-card',
+  'editorial-split',
+  'gradient-studio',
+  'framed-qr',
+  'creative-agency',
+]);
+
+const INVOICE_ITEM_REQUIRED_KEYS = [
+  'ownerId',
+  'invoiceId',
+  'sortOrder',
+  'description',
+  'quantity',
+  'unitPrice',
+  'lineTotal',
+  'createdAt',
+  'updatedAt',
+] as const;
+
+const INVOICE_ITEM_ALLOWED_KEYS = new Set([
+  'ownerId',
+  'invoiceId',
+  'sortOrder',
+  'description',
+  'quantity',
+  'unit',
+  'unitPrice',
+  'discountType',
+  'discountValue',
+  'taxRate',
+  'lineTotal',
+  'createdAt',
+  'updatedAt',
+]);
+
+function isPlainRecord(val: unknown): val is Record<string, unknown> {
+  return typeof val === 'object' && val !== null && !Array.isArray(val);
+}
+
+function isFiniteNonNeg(val: unknown): boolean {
+  return typeof val === 'number' && Number.isFinite(val) && val >= 0;
+}
+
+export function validateInvoicePayloadForRules(
+  data: Record<string, unknown>,
+  expectedUid: string,
+  options?: { includeTimestamps?: boolean }
+): string[] {
+  const issues: string[] = [];
+  const checkTimestamps = options?.includeTimestamps ?? false;
+  const required = checkTimestamps
+    ? INVOICE_REQUIRED_KEYS
+    : INVOICE_REQUIRED_KEYS.filter((k) => k !== 'createdAt' && k !== 'updatedAt');
+
+  for (const key of required) {
+    if (!(key in data)) issues.push(`missing required key "${key}"`);
+  }
+  for (const key of Object.keys(data)) {
+    if (!INVOICE_ALLOWED_KEYS.has(key)) issues.push(`unexpected key "${key}"`);
+  }
+  if (typeof data.ownerId !== 'string' || data.ownerId !== expectedUid || !isValidFirestoreId(data.ownerId)) {
+    issues.push('ownerId does not match authenticated user or invalid ID');
+  }
+  if (typeof data.clientId !== 'string' || !isValidFirestoreId(data.clientId)) {
+    issues.push('clientId is invalid');
+  }
+  if ('projectId' in data && (typeof data.projectId !== 'string' || data.projectId.length > 128)) {
+    issues.push('projectId invalid');
+  }
+  if ('documentType' in data && data.documentType !== 'invoice' && data.documentType !== 'quote') {
+    issues.push('documentType invalid');
+  }
+  if (
+    typeof data.invoiceNumber !== 'string' ||
+    data.invoiceNumber.length < 1 ||
+    data.invoiceNumber.length > 40
+  ) {
+    issues.push('invoiceNumber must be 1-40 characters');
+  }
+  if (typeof data.templateId !== 'string' || !RULE_TEMPLATES.has(data.templateId)) {
+    issues.push(`templateId "${String(data.templateId)}" invalid`);
+  }
+  if ('accentColor' in data && (typeof data.accentColor !== 'string' || data.accentColor.length > 16)) {
+    issues.push('accentColor exceeds 16 chars');
+  }
+  if ('colorTheme' in data) {
+    const t = data.colorTheme;
+    if (!isPlainRecord(t)) {
+      issues.push('colorTheme must be a map');
+    } else {
+      for (const k of COLOR_THEME_REQUIRED_KEYS) {
+        if (!(k in t)) issues.push(`colorTheme missing "${k}"`);
+      }
+      for (const k of Object.keys(t)) {
+        if (!COLOR_THEME_ALLOWED_KEYS.has(k)) issues.push(`colorTheme extra key "${k}"`);
+      }
+      if ('presetId' in t && (typeof t.presetId !== 'string' || t.presetId.length > 48)) {
+        issues.push('colorTheme.presetId invalid');
+      }
+      if (typeof t.name !== 'string' || t.name.length < 1 || t.name.length > 60) {
+        issues.push('colorTheme.name must be 1-60 chars');
+      }
+      for (const k of COLOR_THEME_REQUIRED_KEYS.slice(1)) {
+        if (typeof t[k] !== 'string' || (t[k] as string).length > 16) {
+          issues.push(`colorTheme.${k} invalid`);
+        }
+      }
+    }
+  }
+  if (typeof data.status !== 'string' || !VALID_INVOICE_STATUSES.has(data.status as InvoiceStatus)) {
+    issues.push(`status "${String(data.status)}" invalid`);
+  }
+  if (typeof data.issueDate !== 'string' || data.issueDate.length > 20) {
+    issues.push('issueDate invalid');
+  }
+  if (typeof data.dueDate !== 'string' || data.dueDate.length > 20) {
+    issues.push('dueDate invalid');
+  }
+  if (typeof data.currency !== 'string' || !/^[A-Z]{3}$/.test(data.currency)) {
+    issues.push('currency must be 3 uppercase letters');
+  }
+  if ('paymentTerms' in data && (typeof data.paymentTerms !== 'string' || data.paymentTerms.length > 160)) {
+    issues.push('paymentTerms exceeds 160 chars');
+  }
+  if ('referenceNumber' in data && (typeof data.referenceNumber !== 'string' || data.referenceNumber.length > 80)) {
+    issues.push('referenceNumber exceeds 80 chars');
+  }
+  if ('taxEnabled' in data && typeof data.taxEnabled !== 'boolean') {
+    issues.push('taxEnabled must be boolean');
+  }
+  if ('taxLabel' in data && (typeof data.taxLabel !== 'string' || data.taxLabel.length > 40)) {
+    issues.push('taxLabel exceeds 40 chars');
+  }
+  if ('taxMode' in data && data.taxMode !== 'exclusive' && data.taxMode !== 'inclusive') {
+    issues.push('taxMode invalid');
+  }
+  if ('discountType' in data && data.discountType !== 'percentage' && data.discountType !== 'fixed') {
+    issues.push('discountType invalid');
+  }
+  for (const numKey of [
+    'discountValue',
+    'additionalCharges',
+    'subtotal',
+    'totalDiscounts',
+    'totalTaxes',
+    'grandTotal',
+    'amountPaid',
+    'outstandingBalance',
+  ] as const) {
+    if (numKey in data && !isFiniteNonNeg(data[numKey])) {
+      issues.push(`${numKey} must be a non-negative finite number`);
+    }
+  }
+  if (
+    'invoiceTaxRate' in data &&
+    (typeof data.invoiceTaxRate !== 'number' ||
+      !Number.isFinite(data.invoiceTaxRate) ||
+      data.invoiceTaxRate < 0 ||
+      data.invoiceTaxRate > 100)
+  ) {
+    issues.push('invoiceTaxRate must be 0-100');
+  }
+  if ('paymentInstructions' in data && (typeof data.paymentInstructions !== 'string' || data.paymentInstructions.length > 1000)) {
+    issues.push('paymentInstructions exceeds 1000 chars');
+  }
+  if ('notes' in data && (typeof data.notes !== 'string' || data.notes.length > 2000)) {
+    issues.push('notes exceeds 2000 chars');
+  }
+  if ('terms' in data && (typeof data.terms !== 'string' || data.terms.length > 2000)) {
+    issues.push('terms exceeds 2000 chars');
+  }
+  if ('signatureName' in data && (typeof data.signatureName !== 'string' || data.signatureName.length > 120)) {
+    issues.push('signatureName exceeds 120 chars');
+  }
+  if ('customFields' in data) {
+    const fields = data.customFields;
+    if (!Array.isArray(fields) || fields.length > 10) {
+      issues.push('customFields must be a list of <= 10 items');
+    } else {
+      for (let i = 0; i < fields.length; i += 1) {
+        const fi = fields[i];
+        if (!isPlainRecord(fi)) {
+          issues.push(`customFields[${i}] must be a map`);
+          continue;
+        }
+        const fKeys = Object.keys(fi);
+        if (!['id', 'label', 'value'].every((k) => k in fi) || fKeys.length !== 3) {
+          issues.push(`customFields[${i}] must have exactly id, label, value`);
+        }
+        if (typeof fi.id !== 'string' || fi.id.length < 1 || fi.id.length > 128) {
+          issues.push(`customFields[${i}].id invalid`);
+        }
+        if (typeof fi.label !== 'string' || fi.label.length > 80) {
+          issues.push(`customFields[${i}].label exceeds 80 chars`);
+        }
+        if (typeof fi.value !== 'string' || fi.value.length > 240) {
+          issues.push(`customFields[${i}].value exceeds 240 chars`);
+        }
+      }
+    }
+  }
+  if ('upiSnapshot' in data) {
+    const u = data.upiSnapshot;
+    const allowedUpiKeys = new Set([
+      'enabled',
+      'upiId',
+      'payeeName',
+      'qrMode',
+      'staticQrDataUrl',
+      'instructions',
+    ]);
+    if (!isPlainRecord(u) || Object.keys(u).length > 8) {
+      issues.push('upiSnapshot must be a map of <= 8 keys');
+    } else {
+      for (const k of Object.keys(u)) {
+        if (!allowedUpiKeys.has(k)) issues.push(`upiSnapshot unexpected key "${k}"`);
+      }
+      if ('enabled' in u && typeof u.enabled !== 'boolean') {
+        issues.push('upiSnapshot.enabled must be boolean');
+      }
+      if ('upiId' in u && (typeof u.upiId !== 'string' || u.upiId.length > 120)) {
+        issues.push('upiSnapshot.upiId invalid');
+      }
+      if ('payeeName' in u && (typeof u.payeeName !== 'string' || u.payeeName.length > 120)) {
+        issues.push('upiSnapshot.payeeName invalid');
+      }
+      if ('qrMode' in u && u.qrMode !== 'dynamic' && u.qrMode !== 'static') {
+        issues.push('upiSnapshot.qrMode invalid');
+      }
+      if (
+        'staticQrDataUrl' in u &&
+        (typeof u.staticQrDataUrl !== 'string' || u.staticQrDataUrl.length > 200_000)
+      ) {
+        issues.push('upiSnapshot.staticQrDataUrl invalid');
+      }
+      if (
+        'instructions' in u &&
+        (typeof u.instructions !== 'string' || u.instructions.length > 300)
+      ) {
+        issues.push('upiSnapshot.instructions invalid');
+      }
+    }
+  }
+  if ('businessSnapshot' in data && (!isPlainRecord(data.businessSnapshot) || Object.keys(data.businessSnapshot).length > 12)) {
+    issues.push('businessSnapshot must be a map of <= 12 keys');
+  }
+  if ('clientSnapshot' in data && (!isPlainRecord(data.clientSnapshot) || Object.keys(data.clientSnapshot).length > 12)) {
+    issues.push('clientSnapshot must be a map of <= 12 keys');
+  }
+  return issues;
+}
+
+export function validateInvoiceItemPayloadForRules(
+  data: Record<string, unknown>,
+  expectedUid: string,
+  expectedInvoiceId: string,
+  options?: { includeTimestamps?: boolean }
+): string[] {
+  const issues: string[] = [];
+  const checkTimestamps = options?.includeTimestamps ?? false;
+  const required = checkTimestamps
+    ? INVOICE_ITEM_REQUIRED_KEYS
+    : INVOICE_ITEM_REQUIRED_KEYS.filter((k) => k !== 'createdAt' && k !== 'updatedAt');
+
+  for (const key of required) {
+    if (!(key in data)) issues.push(`missing required key "${key}"`);
+  }
+  for (const key of Object.keys(data)) {
+    if (!INVOICE_ITEM_ALLOWED_KEYS.has(key)) issues.push(`unexpected key "${key}"`);
+  }
+  if (typeof data.ownerId !== 'string' || data.ownerId !== expectedUid || !isValidFirestoreId(data.ownerId)) {
+    issues.push('ownerId mismatch');
+  }
+  if (typeof data.invoiceId !== 'string' || data.invoiceId !== expectedInvoiceId) {
+    issues.push('invoiceId mismatch');
+  }
+  if (!isFiniteNonNeg(data.sortOrder)) issues.push('sortOrder invalid');
+  if (typeof data.description !== 'string' || data.description.length < 1 || data.description.length > 400) {
+    issues.push('description must be 1-400 chars');
+  }
+  if (typeof data.quantity !== 'number' || !Number.isFinite(data.quantity) || data.quantity <= 0) {
+    issues.push('quantity must be > 0');
+  }
+  if ('unit' in data && (typeof data.unit !== 'string' || data.unit.length > 40)) {
+    issues.push('unit exceeds 40 chars');
+  }
+  if (!isFiniteNonNeg(data.unitPrice)) issues.push('unitPrice invalid');
+  if ('discountType' in data && data.discountType !== 'percentage' && data.discountType !== 'fixed') {
+    issues.push('discountType invalid');
+  }
+  if ('discountValue' in data && !isFiniteNonNeg(data.discountValue)) {
+    issues.push('discountValue invalid');
+  }
+  if (
+    'taxRate' in data &&
+    (typeof data.taxRate !== 'number' || !Number.isFinite(data.taxRate) || data.taxRate < 0 || data.taxRate > 100)
+  ) {
+    issues.push('taxRate must be 0-100');
+  }
+  if (!isFiniteNonNeg(data.lineTotal)) issues.push('lineTotal invalid');
+  return issues;
+}
+
+export function buildSafeInvoiceRuleDiagnostics(
+  uid: string,
+  invoiceId: string,
+  createData: Record<string, unknown>,
+  itemCount: number,
+  preflightIssues: string[]
+): Record<string, unknown> {
+  const approxBytes = (() => {
+    try {
+      return JSON.stringify(createData).length;
+    } catch {
+      return -1;
+    }
+  })();
+  const upiRec = isPlainRecord(createData.upiSnapshot) ? createData.upiSnapshot : null;
+  const bizRec = isPlainRecord(createData.businessSnapshot) ? createData.businessSnapshot : null;
+  const cliRec = isPlainRecord(createData.clientSnapshot) ? createData.clientSnapshot : null;
+  return {
+    invoiceId,
+    idMatchesRule: isValidFirestoreId(invoiceId),
+    ownerMatchesUid: createData.ownerId === uid,
+    clientIdValid: typeof createData.clientId === 'string' && isValidFirestoreId(createData.clientId),
+    documentType: createData.documentType,
+    templateId: createData.templateId,
+    status: createData.status,
+    currency: createData.currency,
+    itemCount,
+    keyCount: Object.keys(createData).length,
+    hasColorTheme: 'colorTheme' in createData,
+    hasUpiSnapshot: 'upiSnapshot' in createData,
+    upiSnapshotEnabled: upiRec ? Boolean(upiRec.enabled) : false,
+    upiSnapshotKeyCount: upiRec ? Object.keys(upiRec).length : 0,
+    hasStaticQrDataUrl: Boolean(upiRec && upiRec.staticQrDataUrl),
+    businessSnapshotKeyCount: bizRec ? Object.keys(bizRec).length : 0,
+    hasLogoDataUrl: Boolean(bizRec && bizRec.logoDataUrl),
+    clientSnapshotKeyCount: cliRec ? Object.keys(cliRec).length : 0,
+    hasProjectId: 'projectId' in createData,
+    customFieldCount: Array.isArray(createData.customFields) ? createData.customFields.length : 0,
+    approxBytes,
+    preflightIssues,
+  };
+}
+
 

@@ -15,7 +15,7 @@ import { CURRENCIES, CURRENCY_LIST, formatMoney } from '../../lib/currencies';
 import { addLocalDaysIso, toLocalIsoDate } from '../../lib/finance';
 import { generateId } from '../../lib/ids';
 import { InlineSpinner } from '../ui/MotionPrimitives';
-import { ModalPortal } from '../ui/SharedUi';
+import { ConfirmDialog, ModalPortal } from '../ui/SharedUi';
 import type { CurrencyCode, DiscountType, DocumentType } from '../../types/models';
 
 export interface OcrLineItemDraft {
@@ -185,6 +185,17 @@ export const DocumentScannerModal: React.FC<{
     setCameraReady(false);
   }, []);
 
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
+
+  const requestClose = useCallback(() => {
+    if (scanning) return;
+    if (stage === 'review' && draft) {
+      setConfirmDiscardOpen(true);
+    } else {
+      onClose();
+    }
+  }, [scanning, stage, draft, onClose]);
+
   useEffect(() => {
     if (!open) {
       stopCamera();
@@ -193,9 +204,19 @@ export const DocumentScannerModal: React.FC<{
       setDraft(null);
       setError('');
       setCameraError('');
+      setConfirmDiscardOpen(false);
       return;
     }
-  }, [open, stopCamera]);
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !scanning) {
+        if (confirmDiscardOpen) return;
+        e.stopPropagation();
+        requestClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open, scanning, confirmDiscardOpen, requestClose, stopCamera]);
 
   useEffect(() => {
     if (!open || stage !== 'capture' || sourceMode !== 'camera' || previewDataUrl) {
@@ -281,9 +302,16 @@ export const DocumentScannerModal: React.FC<{
     reader.onload = async () => {
       const raw = typeof reader.result === 'string' ? reader.result : '';
       if (!raw) return;
-      const compressed = await compressImageDataUrl(raw);
-      setPreviewDataUrl(compressed.dataUrl);
-      setPreviewMime(compressed.mimeType);
+      try {
+        const compressed = await compressImageDataUrl(raw);
+        setPreviewDataUrl(compressed.dataUrl);
+        setPreviewMime(compressed.mimeType);
+      } catch {
+        setError('Could not process the selected image. Please try another file.');
+      }
+    };
+    reader.onerror = () => {
+      setError('Could not read the selected image file. Please try again.');
     };
     reader.readAsDataURL(file);
   };
@@ -302,9 +330,14 @@ export const DocumentScannerModal: React.FC<{
           mimeType: previewMime,
         }),
       });
-      const json = (await resp.json()) as RawOcrResponse;
-      if (!resp.ok || !json.extraction) {
-        throw new Error(json.error || `OCR failed (HTTP ${resp.status})`);
+      let json: RawOcrResponse | null = null;
+      try {
+        json = (await resp.json()) as RawOcrResponse;
+      } catch {
+        json = null;
+      }
+      if (!resp.ok || !json?.extraction) {
+        throw new Error(json?.error || `OCR failed (HTTP ${resp.status})`);
       }
 
       const ext = json.extraction;
@@ -441,7 +474,7 @@ export const DocumentScannerModal: React.FC<{
             <button
               type="button"
               aria-label="Close document scanner"
-              onClick={onClose}
+              onClick={requestClose}
               className="w-9 h-9 rounded-full border border-[var(--line)] bg-[var(--c2)] grid place-items-center text-[var(--mute)] hover:text-[var(--ink)]"
             >
               <X className="w-4 h-4" />
@@ -591,7 +624,11 @@ export const DocumentScannerModal: React.FC<{
                     type="file"
                     accept="image/jpeg,image/png,image/webp"
                     capture="environment"
-                    onChange={(e) => void handleFilePicked(e.target.files?.[0])}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      void handleFilePicked(file);
+                    }}
                     className="hidden"
                   />
                 </label>
@@ -908,6 +945,19 @@ export const DocumentScannerModal: React.FC<{
           )}
         </div>
       </div>
+      <ConfirmDialog
+        open={confirmDiscardOpen}
+        title="Discard scanned draft?"
+        description="You have extracted document details waiting for review. Closing now will discard them."
+        confirmLabel="Discard"
+        cancelLabel="Keep Reviewing"
+        destructive
+        onCancel={() => setConfirmDiscardOpen(false)}
+        onConfirm={() => {
+          setConfirmDiscardOpen(false);
+          onClose();
+        }}
+      />
     </ModalPortal>
   );
 };

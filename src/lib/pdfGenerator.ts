@@ -58,8 +58,16 @@ function tryAddImage(
   maxH: number
 ): boolean {
   if (!dataUrl || !dataUrl.startsWith('data:image/')) return false;
+  const mimeMatch = /^data:(image\/[a-zA-Z0-9+.-]+);/i.exec(dataUrl);
+  const mime = mimeMatch?.[1].toLowerCase() ?? '';
+  let format: 'PNG' | 'JPEG' | null = null;
+  if (mime === 'image/png') {
+    format = 'PNG';
+  } else if (mime === 'image/jpeg' || mime === 'image/jpg') {
+    format = 'JPEG';
+  }
+  if (!format) return false;
   try {
-    const format = dataUrl.includes('image/png') ? 'PNG' : 'JPEG';
     doc.addImage(dataUrl, format, x, y, maxW, maxH, undefined, 'FAST');
     return true;
   } catch {

@@ -220,6 +220,57 @@ export interface Payment {
   updatedAt?: string;
 }
 
+export type UpiPaymentStatus = 'Awaiting payment' | 'Paid' | 'Cancelled';
+
+export type UpiQrPresetId =
+  | 'minimal-white'
+  | 'premium-dark'
+  | 'modern-business'
+  | 'brand-custom';
+
+export type UpiQrLogoPosition = 'top-center' | 'top-left' | 'above-qr';
+
+export interface UpiQrCardConfig {
+  presetId: UpiQrPresetId;
+  cardBgColor: string;
+  accentColor: string;
+  textColor: string;
+  qrFgColor: string;
+  qrBgColor: string;
+  borderRadius: number;
+  logoPosition: UpiQrLogoPosition;
+  qrSize: number;
+  showBusinessLogo: boolean;
+  showBusinessName: boolean;
+  showUpiId: boolean;
+  showInvoiceNumber: boolean;
+  showDescription: boolean;
+  showInstructions: boolean;
+  showUpiLogo: boolean;
+  showAppLogos: boolean;
+  instructionsHeading: string;
+  instructionsText: string;
+  footerText: string;
+}
+
+export interface UpiPaymentRequest {
+  paymentId: string;
+  userId: string;
+  invoiceId: string;
+  invoiceNumber: string;
+  customerName: string;
+  upiId: string;
+  payeeName: string;
+  amount: number;
+  currency: 'INR';
+  paymentDescription: string;
+  paymentStatus: UpiPaymentStatus;
+  transactionReference: string;
+  linkedPaymentId: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface Transaction {
   id: string;
   ownerId: string;
@@ -281,6 +332,7 @@ export interface ApplicationSettings {
   upiQrMode?: UpiQrMode;
   upiStaticQrDataUrl?: string;
   upiInstructions?: string;
+  upiQrDesign?: UpiQrCardConfig;
   paymentLink: string;
   defaultTemplate: InvoiceTemplateId;
   defaultAccentColor?: string;

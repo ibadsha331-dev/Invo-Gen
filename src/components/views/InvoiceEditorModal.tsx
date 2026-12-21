@@ -55,7 +55,7 @@ import { type OcrReviewedDraft } from '../invoices/DocumentScannerModal';
 import { InvoiceTemplateRenderer, TEMPLATE_CATALOG } from '../invoices/InvoiceTemplateRenderer';
 import { TemplateGalleryCards } from '../invoices/TemplateGalleryCards';
 import { InlineSpinner } from '../ui/MotionPrimitives';
-import { ModalPortal } from '../ui/SharedUi';
+import { ConfirmDialog, ModalPortal } from '../ui/SharedUi';
 import type {
   Client,
   CurrencyCode,
@@ -429,15 +429,8 @@ export const InvoiceEditorModal: React.FC<Props> = ({
       base?.instructions !== undefined ? base.instructions : settings.upiInstructions || ''
     ).trim();
 
-    if (!includeUpiQr) {
-      return {
-        enabled: false,
-        upiId,
-        payeeName,
-        qrMode,
-        staticQrDataUrl,
-        ...(instructions ? { instructions } : {}),
-      };
+    if (!includeUpiQr || (!upiId && !staticQrDataUrl)) {
+      return undefined;
     }
 
     return {
@@ -445,7 +438,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
       upiId,
       payeeName,
       qrMode,
-      staticQrDataUrl,
+      ...(staticQrDataUrl ? { staticQrDataUrl } : {}),
       ...(instructions ? { instructions } : {}),
     };
   }, [editingInvoice, settings, bizName, businessProfile.businessName, includeUpiQr]);
@@ -652,7 +645,9 @@ export const InvoiceEditorModal: React.FC<Props> = ({
 
   const handleSelectClient = (nextId: string) => {
     setClientId(nextId);
-    const found = clients.find((c) => c.id === nextId);
+    const found =
+      clients.find((c) => c.id === nextId) ||
+      (justCreatedClient?.id === nextId ? justCreatedClient : undefined);
     setClientAddressOverride(found?.billingAddress || '');
   };
 
@@ -871,6 +866,96 @@ export const InvoiceEditorModal: React.FC<Props> = ({
     }
   };
 
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
+  const currentDraftSignature = useMemo(
+    () =>
+      JSON.stringify({
+        documentType,
+        invoiceNumber,
+        clientId,
+        issueDate,
+        dueDate,
+        currency,
+        paymentTerms,
+        referenceNumber,
+        taxEnabled,
+        taxLabel,
+        taxMode,
+        invoiceTaxRate,
+        discountType,
+        discountValue,
+        additionalCharges,
+        paymentInstructions,
+        notes,
+        terms,
+        signatureName,
+        includeUpiQr,
+        templateId,
+        customFields: customFields.map((c) => ({ l: c.label, v: c.value })),
+        items: items.map((it) => ({
+          d: it.description,
+          q: it.quantity,
+          u: it.unit,
+          p: it.unitPrice,
+          dt: it.discountType,
+          dv: it.discountValue,
+          t: it.taxRate,
+        })),
+      }),
+    [
+      documentType,
+      invoiceNumber,
+      clientId,
+      issueDate,
+      dueDate,
+      currency,
+      paymentTerms,
+      referenceNumber,
+      taxEnabled,
+      taxLabel,
+      taxMode,
+      invoiceTaxRate,
+      discountType,
+      discountValue,
+      additionalCharges,
+      paymentInstructions,
+      notes,
+      terms,
+      signatureName,
+      includeUpiQr,
+      templateId,
+      customFields,
+      items,
+    ]
+  );
+  const initialDraftSignatureRef = useRef<string | null>(null);
+  if (initialDraftSignatureRef.current === null) {
+    initialDraftSignatureRef.current = currentDraftSignature;
+  }
+  const isDirty = currentDraftSignature !== initialDraftSignatureRef.current;
+
+  const requestClose = () => {
+    if (saving || creatingClient) return;
+    if (isDirty) {
+      setConfirmDiscardOpen(true);
+    } else {
+      onClose();
+    }
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (confirmDiscardOpen) return;
+        e.stopPropagation();
+        requestClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
   const inputCls =
     'w-full px-3.5 py-2 text-sm rounded-[12px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] placeholder-[var(--mute)] focus:outline-none focus:border-[var(--pri)] transition-colors';
   const labelCls = 'block text-xs font-medium text-[var(--mute)] mb-1.5';
@@ -890,7 +975,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
           <button
             type="button"
             aria-label="Close document editor"
-            onClick={onClose}
+            onClick={requestClose}
             className="w-10 h-10 sm:w-8 sm:h-8 grid place-items-center rounded-full text-[var(--mute)] hover:text-[var(--ink)] hover:bg-[var(--c2)] transition-colors shrink-0"
           >
             <X className="w-5 h-5" />
@@ -2093,6 +2178,19 @@ export const InvoiceEditorModal: React.FC<Props> = ({
         </div>
       </div>
     </div>
+    <ConfirmDialog
+      open={confirmDiscardOpen}
+      title="Discard unsaved changes?"
+      description={`You have unsaved edits in this ${isQuote ? 'quote' : 'invoice'}. Closing now will discard them.`}
+      confirmLabel="Discard"
+      cancelLabel="Keep Editing"
+      destructive
+      onCancel={() => setConfirmDiscardOpen(false)}
+      onConfirm={() => {
+        setConfirmDiscardOpen(false);
+        onClose();
+      }}
+    />
     </ModalPortal>
   );
 };

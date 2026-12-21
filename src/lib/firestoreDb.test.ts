@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
 import {
   isValidFirestoreId,
+  MAX_ATOMIC_INVOICE_ITEMS,
   MAX_INVOICE_CREATE_BATCH_OPS,
   MAX_ITEM_MUTATION_BATCH_OPS,
   MAX_PAYMENT_CREATE_BATCH_OPS,
@@ -24,6 +26,8 @@ import {
   toSettingsUpdateDoc,
   toTransactionCreateDoc,
   tsToIso,
+  validateInvoiceItemPayloadForRules,
+  validateInvoicePayloadForRules,
 } from './firestoreMappers';
 import { CURRENCY_LIST } from './currencies';
 import { INVOICES_SAMPLE_CSV, parseInvoicesCsv } from './csv';
@@ -314,6 +318,7 @@ test('settings mappers preserve quote sequence fields and clamp invalid numbers 
 });
 
 test('Firestore batch budget constants remain safely below the 20 cross-document rule-call cap', () => {
+  assert.equal(2 + 2 * MAX_ATOMIC_INVOICE_ITEMS <= 20, true);
   assert.equal(MAX_INVOICE_CREATE_BATCH_OPS <= 4, true);
   assert.equal(MAX_ITEM_MUTATION_BATCH_OPS <= 4, true);
   assert.equal(MAX_PAYMENT_CREATE_BATCH_OPS <= 2, true);
@@ -525,5 +530,294 @@ test('payment receipt theme resolution prioritizes linked invoice colorTheme or 
   );
   assert.equal(fromSettingsDefault.primary, settingsDefault.primary);
 });
+
+test('serialized Invoice, Item, Client, and ColorTheme payloads match live firestore.rules allowlists and enforce authoritative uid', () => {
+  const rulesText = fs.readFileSync('firestore.rules', 'utf8');
+
+  const extractList = (fnSig: string, method: 'hasAll' | 'hasOnly'): string[] => {
+    const start = rulesText.indexOf(`function ${fnSig}`);
+    assert.ok(start >= 0, `Rule helper ${fnSig} not found`);
+    const end = rulesText.indexOf('\n    }', start);
+    const block = rulesText.slice(start, end);
+    const re = new RegExp(`${method}\\(\\[([\\s\\S]*?)\\]\\)`);
+    const match = block.match(re);
+    assert.ok(match, `${method} list not found in ${fnSig}`);
+    return [...match[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+  };
+
+  const assertRuleKeys = (label: string, payload: Record<string, unknown>, fnSig: string) => {
+    const hasAll = extractList(fnSig, 'hasAll');
+    const hasOnly = extractList(fnSig, 'hasOnly');
+    const keys = Object.keys(payload);
+    const missing = hasAll.filter((k) => !keys.includes(k));
+    const extra = keys.filter((k) => !hasOnly.includes(k));
+    assert.deepEqual(missing, [], `${label} missing required rule keys: ${missing.join(', ')}`);
+    assert.deepEqual(extra, [], `${label} has disallowed extra rule keys: ${extra.join(', ')}`);
+  };
+
+  const authUid = 'user_auth_uid_123';
+  const ts = { _serverTimestamp: true };
+
+  // Confirm spoofed/demo ownerId is always overwritten with authoritative authUid
+  const invoiceDoc: Record<string, unknown> = {
+    ...toInvoiceCreateDoc(authUid, {
+      id: 'inv_rule_1',
+      ownerId: 'sandbox_user',
+      clientId: 'cli_rule_1',
+      projectId: 'proj_rule_1',
+      documentType: 'invoice',
+      invoiceNumber: 'INV-3001',
+      templateId: 'minimal-editorial',
+      accentColor: INVOICE_THEME_PRESETS[2].primary,
+      colorTheme: INVOICE_THEME_PRESETS[2],
+      status: 'Sent',
+      issueDate: '2026-12-20',
+      dueDate: '2027-01-04',
+      currency: 'INR',
+      paymentTerms: 'Net 15',
+      referenceNumber: 'PO-42',
+      taxEnabled: true,
+      taxLabel: 'GST',
+      taxMode: 'exclusive',
+      discountType: 'percentage',
+      discountValue: 5,
+      invoiceTaxRate: 18,
+      additionalCharges: 100,
+      subtotal: 10000,
+      totalDiscounts: 500,
+      totalTaxes: 1710,
+      grandTotal: 11310,
+      amountPaid: 0,
+      outstandingBalance: 11310,
+      paymentInstructions: 'Bank transfer or UPI',
+      notes: 'Thank you',
+      terms: 'Net 15 days',
+      signatureName: 'Studio Owner',
+      customFields: [{ id: 'cf_1', label: 'GSTIN', value: '27AAAPL1234C1ZV' }],
+      upiSnapshot: {
+        enabled: true,
+        upiId: 'studio@okaxis',
+        payeeName: 'Studio',
+        qrMode: 'dynamic',
+        staticQrDataUrl: '',
+        instructions: 'Scan to pay',
+      },
+      businessSnapshot: {
+        businessName: 'Studio',
+        logoDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+        email: 'billing@studio.example',
+        phone: '+919999999999',
+        address: 'Mumbai',
+        website: 'https://studio.example',
+        country: 'India',
+        taxNumber: '27AAAPL1234C1ZV',
+      },
+      clientSnapshot: {
+        name: 'Client Name',
+        company: 'Client Co',
+        email: 'ap@client.example',
+        phone: '+918888888888',
+        billingAddress: 'Delhi',
+        country: 'India',
+        taxNumber: '07AAAPL1234C1Z2',
+      },
+    } as Invoice & { projectId?: string }),
+    createdAt: ts,
+    updatedAt: ts,
+  };
+
+  assert.equal(invoiceDoc.ownerId, authUid);
+  assertRuleKeys('Invoice', invoiceDoc, 'isValidInvoice(');
+  assertRuleKeys('ColorTheme', invoiceDoc.colorTheme as Record<string, unknown>, 'isValidColorTheme(');
+  assert.ok(Object.keys(invoiceDoc.upiSnapshot as object).length <= 8);
+  assert.ok(Object.keys(invoiceDoc.businessSnapshot as object).length <= 12);
+  assert.ok(Object.keys(invoiceDoc.clientSnapshot as object).length <= 12);
+
+  const itemDoc: Record<string, unknown> = {
+    ...toInvoiceItemCreateDoc(
+      authUid,
+      'inv_rule_1',
+      {
+        id: 'item_rule_1',
+        ownerId: 'other_user_uid',
+        invoiceId: 'wrong_inv',
+        sortOrder: 0,
+        description: 'Design Sprint',
+        quantity: 2,
+        unit: 'hrs',
+        unitPrice: 5000,
+        discountType: 'fixed',
+        discountValue: 0,
+        taxRate: 18,
+        lineTotal: 10000,
+      },
+      0
+    ),
+    createdAt: ts,
+    updatedAt: ts,
+  };
+  assert.equal(itemDoc.ownerId, authUid);
+  assert.equal(itemDoc.invoiceId, 'inv_rule_1');
+  assertRuleKeys('InvoiceItem', itemDoc, 'isValidInvoiceItem(');
+
+  const clientDoc: Record<string, unknown> = {
+    ...toClientCreateDoc(authUid, {
+      id: 'cli_rule_1',
+      ownerId: 'sandbox_user',
+      name: 'Client A',
+      archived: false,
+    } as Client),
+    createdAt: ts,
+    updatedAt: ts,
+  };
+  assert.equal(clientDoc.ownerId, authUid);
+  assertRuleKeys('Client', clientDoc, 'isValidClient(');
+
+  // Confirm canCreateInvoiceItem uses post-commit existsAfter/getAfter for atomic batch creation
+  assert.ok(rulesText.includes('existsAfter(/databases/$(database)/documents/invoices/$(invoiceId))'));
+  assert.ok(rulesText.includes('getAfter(/databases/$(database)/documents/invoices/$(invoiceId))'));
+});
+
+test('validateInvoicePayloadForRules and validateInvoiceItemPayloadForRules mirror firestore.rules constraints', () => {
+  const uid = 'uid_valid_123';
+  const validInv = toInvoiceCreateDoc(uid, {
+    id: 'inv_check_1',
+    ownerId: 'sandbox_user',
+    clientId: 'cli_check_1',
+    documentType: 'invoice',
+    invoiceNumber: 'INV-4001',
+    templateId: 'minimal-editorial',
+    accentColor: INVOICE_THEME_PRESETS[0].primary,
+    colorTheme: INVOICE_THEME_PRESETS[0],
+    status: 'Sent',
+    issueDate: '2026-12-20',
+    dueDate: '2027-01-04',
+    currency: 'INR',
+    taxEnabled: true,
+    taxLabel: 'GST',
+    taxMode: 'exclusive',
+    discountType: 'percentage',
+    discountValue: 0,
+    invoiceTaxRate: 18,
+    additionalCharges: 0,
+    subtotal: 1000,
+    totalDiscounts: 0,
+    totalTaxes: 180,
+    grandTotal: 1180,
+    amountPaid: 0,
+    outstandingBalance: 1180,
+    businessSnapshot: { businessName: 'Studio' },
+    clientSnapshot: { name: 'Client' },
+  });
+  assert.deepEqual(validateInvoicePayloadForRules(validInv, uid), []);
+  assert.ok(validateInvoicePayloadForRules({ ...validInv, ownerId: 'other_uid' }, uid).length > 0);
+  assert.ok(validateInvoicePayloadForRules({ ...validInv, extraField: true }, uid).length > 0);
+  assert.ok(validateInvoicePayloadForRules({ ...validInv, currency: 'rupees' }, uid).length > 0);
+
+  const validItem = toInvoiceItemCreateDoc(
+    uid,
+    'inv_check_1',
+    {
+      id: 'item_check_1',
+      ownerId: 'sandbox_user',
+      invoiceId: 'wrong',
+      sortOrder: 0,
+      description: 'Consulting',
+      quantity: 1,
+      unit: 'hrs',
+      unitPrice: 1000,
+      discountType: 'fixed',
+      discountValue: 0,
+      taxRate: 18,
+      lineTotal: 1180,
+    },
+    0
+  );
+  assert.deepEqual(validateInvoiceItemPayloadForRules(validItem, uid, 'inv_check_1'), []);
+  assert.ok(validateInvoiceItemPayloadForRules(validItem, uid, 'other_inv').length > 0);
+  assert.ok(validateInvoiceItemPayloadForRules({ ...validItem, quantity: 0 }, uid, 'inv_check_1').length > 0);
+});
+
+test('toInvoiceCreateDoc omits disabled empty upiSnapshot and validates upiSnapshot/customFields entries', () => {
+  const uid = 'uid_upi_check';
+  const base: Invoice = {
+    id: 'inv_upi_omit',
+    ownerId: uid,
+    clientId: 'cli_upi_1',
+    documentType: 'invoice',
+    invoiceNumber: 'INV-5001',
+    templateId: 'minimal-editorial',
+    accentColor: INVOICE_THEME_PRESETS[0].primary,
+    colorTheme: INVOICE_THEME_PRESETS[0],
+    status: 'Draft',
+    issueDate: '2026-12-20',
+    dueDate: '2027-01-04',
+    currency: 'INR',
+    taxEnabled: false,
+    taxLabel: '',
+    taxMode: 'exclusive',
+    discountType: 'percentage',
+    discountValue: 0,
+    invoiceTaxRate: 0,
+    additionalCharges: 0,
+    subtotal: 500,
+    totalDiscounts: 0,
+    totalTaxes: 0,
+    grandTotal: 500,
+    amountPaid: 0,
+    outstandingBalance: 500,
+    businessSnapshot: { businessName: 'Studio' },
+    clientSnapshot: { name: 'Client' },
+    upiSnapshot: {
+      enabled: false,
+      upiId: '',
+      payeeName: 'Studio',
+      qrMode: 'dynamic',
+    },
+  };
+
+  const omitted = toInvoiceCreateDoc(uid, base);
+  assert.equal('upiSnapshot' in omitted, false);
+  assert.deepEqual(validateInvoicePayloadForRules(omitted, uid), []);
+
+  const withValidUpi = toInvoiceCreateDoc(uid, {
+    ...base,
+    upiSnapshot: {
+      enabled: true,
+      upiId: 'studio@okaxis',
+      payeeName: 'Studio',
+      qrMode: 'dynamic',
+      instructions: 'Pay via any UPI app',
+    },
+  });
+  assert.equal('upiSnapshot' in withValidUpi, true);
+  assert.deepEqual(validateInvoicePayloadForRules(withValidUpi, uid), []);
+
+  assert.ok(
+    validateInvoicePayloadForRules(
+      { ...withValidUpi, upiSnapshot: { enabled: 'yes', qrMode: 'dynamic' } },
+      uid
+    ).length > 0
+  );
+  assert.ok(
+    validateInvoicePayloadForRules(
+      { ...withValidUpi, upiSnapshot: { enabled: true, extraKey: 'bad' } },
+      uid
+    ).length > 0
+  );
+  assert.ok(
+    validateInvoicePayloadForRules(
+      {
+        ...omitted,
+        customFields: [
+          { id: 'cf_0', label: 'PO', value: '123' },
+          { id: 'cf_1', label: 'Ref', value: '456', bad: true },
+        ],
+      },
+      uid
+    ).length > 0
+  );
+});
+
 
 

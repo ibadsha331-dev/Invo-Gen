@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeftRight, Download, Edit3, Plus, Search, Trash2, X } from 'lucide-react';
 import { useAppData } from '../../context/AppDataContext';
 import { CURRENCY_LIST, formatMoney } from '../../lib/currencies';
@@ -54,33 +54,98 @@ export const TransactionsView: React.FC = () => {
   const [formError, setFormError] = useState('');
   const [saving, setSaving] = useState(false);
 
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
+  const formSnapshotRef = useRef<string | null>(null);
+
   const openNewModal = () => {
+    const nextDate = toLocalIsoDate();
+    const nextMethod: PaymentMethod = settings.defaultCurrency === 'INR' ? 'UPI' : 'Bank Transfer';
     setEditingTx(null);
     setFormError('');
-    setDate(toLocalIsoDate());
+    setDate(nextDate);
     setDescription('');
     setType('Manual Entry');
     setAmount('');
     setCurrency(settings.defaultCurrency);
-    setMethod(settings.defaultCurrency === 'INR' ? 'UPI' : 'Bank Transfer');
+    setMethod(nextMethod);
     setClientId('');
     setNotes('');
+    formSnapshotRef.current = JSON.stringify({
+      date: nextDate,
+      description: '',
+      type: 'Manual Entry',
+      amount: '',
+      currency: settings.defaultCurrency,
+      method: nextMethod,
+      clientId: '',
+      notes: '',
+    });
     setModalOpen(true);
   };
 
   const openEditModal = (tx: Transaction) => {
+    const nextDate = tx.date || toLocalIsoDate();
+    const nextAmount = String(Math.abs(tx.amount));
     setEditingTx(tx);
     setFormError('');
-    setDate(tx.date || toLocalIsoDate());
+    setDate(nextDate);
     setDescription(tx.description || '');
     setType(tx.type);
-    setAmount(String(Math.abs(tx.amount)));
+    setAmount(nextAmount);
     setCurrency(tx.currency);
     setMethod(tx.method);
     setClientId(tx.clientId || '');
     setNotes(tx.notes || '');
+    formSnapshotRef.current = JSON.stringify({
+      date: nextDate,
+      description: tx.description || '',
+      type: tx.type,
+      amount: nextAmount,
+      currency: tx.currency,
+      method: tx.method,
+      clientId: tx.clientId || '',
+      notes: tx.notes || '',
+    });
     setModalOpen(true);
   };
+
+  const currentTxSig = JSON.stringify({
+    date,
+    description,
+    type,
+    amount,
+    currency,
+    method,
+    clientId,
+    notes,
+  });
+  const isTxFormDirty =
+    modalOpen &&
+    formSnapshotRef.current !== null &&
+    currentTxSig !== formSnapshotRef.current;
+
+  const requestCloseTxModal = () => {
+    if (saving) return;
+    if (isTxFormDirty) {
+      setConfirmDiscardOpen(true);
+    } else {
+      setModalOpen(false);
+      setEditingTx(null);
+    }
+  };
+
+  useEffect(() => {
+    if (!modalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (confirmDiscardOpen) return;
+        e.stopPropagation();
+        requestCloseTxModal();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
 
   const typeCounts = useMemo(() => {
     const counts: Record<string, number> = { ALL: transactions.length };
@@ -496,10 +561,7 @@ export const TransactionsView: React.FC = () => {
                   type="button"
                   disabled={saving}
                   aria-label="Close transaction modal"
-                  onClick={() => {
-                    setModalOpen(false);
-                    setEditingTx(null);
-                  }}
+                  onClick={requestCloseTxModal}
                   className="w-8 h-8 grid place-items-center rounded-full text-[var(--mute)] hover:text-[var(--ink)] hover:bg-[var(--c2)] transition-colors shrink-0 disabled:opacity-50"
                 >
                   <X className="w-4 h-4" />
@@ -640,7 +702,7 @@ export const TransactionsView: React.FC = () => {
                 <button
                   type="button"
                   disabled={saving}
-                  onClick={() => setModalOpen(false)}
+                  onClick={requestCloseTxModal}
                   className="min-h-[42px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)]"
                 >
                   Cancel
@@ -684,6 +746,20 @@ export const TransactionsView: React.FC = () => {
           } finally {
             setDeleting(false);
           }
+        }}
+      />
+      <ConfirmDialog
+        open={confirmDiscardOpen}
+        title="Discard unsaved ledger entry?"
+        description="You have unsaved changes in this ledger entry. Closing now will discard them."
+        confirmLabel="Discard"
+        cancelLabel="Keep Editing"
+        destructive
+        onCancel={() => setConfirmDiscardOpen(false)}
+        onConfirm={() => {
+          setConfirmDiscardOpen(false);
+          setModalOpen(false);
+          setEditingTx(null);
         }}
       />
     </div>

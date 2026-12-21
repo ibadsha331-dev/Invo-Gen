@@ -51,9 +51,9 @@ service cloud.firestore {
     }
 
     function canCreateInvoiceItem(invoiceId) {
-      return exists(/databases/$(database)/documents/invoices/$(invoiceId))
-        && get(/databases/$(database)/documents/invoices/$(invoiceId)).data.ownerId == request.auth.uid
-        && get(/databases/$(database)/documents/invoices/$(invoiceId)).data.status != 'Cancelled';
+      return existsAfter(/databases/$(database)/documents/invoices/$(invoiceId))
+        && getAfter(/databases/$(database)/documents/invoices/$(invoiceId)).data.ownerId == request.auth.uid
+        && getAfter(/databases/$(database)/documents/invoices/$(invoiceId)).data.status != 'Cancelled';
     }
 
     // --- Entity Validation Blueprints ---
@@ -216,6 +216,20 @@ service cloud.firestore {
         );
     }
 
+    function isValidUpiSnapshot(s) {
+      return s is map
+        && s.size() <= 8
+        && s.keys().hasOnly([
+          'enabled', 'upiId', 'payeeName', 'qrMode', 'staticQrDataUrl', 'instructions'
+        ])
+        && (!('enabled' in s) || s.enabled is bool)
+        && (!('upiId' in s) || (s.upiId is string && s.upiId.size() <= 120))
+        && (!('payeeName' in s) || (s.payeeName is string && s.payeeName.size() <= 120))
+        && (!('qrMode' in s) || s.qrMode in ['dynamic', 'static'])
+        && (!('staticQrDataUrl' in s) || (s.staticQrDataUrl is string && s.staticQrDataUrl.size() <= 200000))
+        && (!('instructions' in s) || (s.instructions is string && s.instructions.size() <= 300));
+    }
+
     function isValidInvoice(data) {
       return data.keys().hasAll([
           'ownerId', 'clientId', 'invoiceNumber', 'templateId', 'status',
@@ -264,7 +278,7 @@ service cloud.firestore {
         && (!('terms' in data) || (data.terms is string && data.terms.size() <= 2000))
         && (!('signatureName' in data) || (data.signatureName is string && data.signatureName.size() <= 120))
         && (!('customFields' in data) || isValidCustomFields(data.customFields))
-        && (!('upiSnapshot' in data) || (data.upiSnapshot is map && data.upiSnapshot.size() <= 8))
+        && (!('upiSnapshot' in data) || isValidUpiSnapshot(data.upiSnapshot))
         && (!('businessSnapshot' in data) || (data.businessSnapshot is map && data.businessSnapshot.size() <= 12))
         && (!('clientSnapshot' in data) || (data.clientSnapshot is map && data.clientSnapshot.size() <= 12))
         && data.createdAt is timestamp
@@ -326,6 +340,42 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidUpiPaymentRequest(data, paymentId) {
+      return data.keys().hasAll([
+          'paymentId', 'userId', 'invoiceId', 'invoiceNumber', 'customerName',
+          'upiId', 'payeeName', 'amount', 'currency', 'paymentDescription',
+          'paymentStatus', 'transactionReference', 'linkedPaymentId',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'paymentId', 'userId', 'invoiceId', 'invoiceNumber', 'customerName',
+          'upiId', 'payeeName', 'amount', 'currency', 'paymentDescription',
+          'paymentStatus', 'transactionReference', 'linkedPaymentId',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.paymentId) && data.paymentId == paymentId
+        && isValidId(data.userId) && data.userId == request.auth.uid
+        && (data.invoiceId == '' || isValidId(data.invoiceId))
+        && data.invoiceNumber is string && data.invoiceNumber.size() <= 40
+        && data.customerName is string && data.customerName.size() <= 160
+        && data.upiId is string && data.upiId.size() >= 5 && data.upiId.size() <= 120
+        && data.upiId.matches('^[a-zA-Z0-9.\\-_]{2,256}@[a-zA-Z]{2,64}$')
+        && data.payeeName is string && data.payeeName.size() >= 1 && data.payeeName.size() <= 120
+        && data.amount is number && data.amount > 0 && data.amount <= 99999999.99
+        && data.currency == 'INR'
+        && data.paymentDescription is string && data.paymentDescription.size() <= 120
+        && data.paymentStatus in ['Awaiting payment', 'Paid', 'Cancelled']
+        && data.transactionReference is string && data.transactionReference.size() <= 120
+        && (data.linkedPaymentId == '' || isValidId(data.linkedPaymentId))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function ownsPayment(paymentId) {
+      return exists(/databases/$(database)/documents/payments/$(paymentId))
+        && get(/databases/$(database)/documents/payments/$(paymentId)).data.ownerId == request.auth.uid;
+    }
+
     function isValidTransaction(data) {
       return data.keys().hasAll([
           'ownerId', 'date', 'description', 'type',
@@ -376,6 +426,44 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidUpiQrDesign(d) {
+      return d is map
+        && d.keys().hasAll([
+          'presetId', 'cardBgColor', 'accentColor', 'textColor',
+          'qrFgColor', 'qrBgColor', 'borderRadius', 'logoPosition', 'qrSize',
+          'showBusinessLogo', 'showBusinessName', 'showUpiId', 'showInvoiceNumber',
+          'showDescription', 'showInstructions', 'showUpiLogo', 'showAppLogos',
+          'instructionsHeading', 'instructionsText', 'footerText'
+        ])
+        && d.keys().hasOnly([
+          'presetId', 'cardBgColor', 'accentColor', 'textColor',
+          'qrFgColor', 'qrBgColor', 'borderRadius', 'logoPosition', 'qrSize',
+          'showBusinessLogo', 'showBusinessName', 'showUpiId', 'showInvoiceNumber',
+          'showDescription', 'showInstructions', 'showUpiLogo', 'showAppLogos',
+          'instructionsHeading', 'instructionsText', 'footerText'
+        ])
+        && d.presetId in ['minimal-white', 'premium-dark', 'modern-business', 'brand-custom']
+        && isValidHexStr(d.cardBgColor)
+        && isValidHexStr(d.accentColor)
+        && isValidHexStr(d.textColor)
+        && isValidHexStr(d.qrFgColor)
+        && isValidHexStr(d.qrBgColor)
+        && d.borderRadius is number && d.borderRadius >= 8 && d.borderRadius <= 36
+        && d.logoPosition in ['top-center', 'top-left', 'above-qr']
+        && d.qrSize is number && d.qrSize >= 180 && d.qrSize <= 280
+        && d.showBusinessLogo is bool
+        && d.showBusinessName is bool
+        && d.showUpiId is bool
+        && d.showInvoiceNumber is bool
+        && d.showDescription is bool
+        && d.showInstructions is bool
+        && d.showUpiLogo is bool
+        && d.showAppLogos is bool
+        && d.instructionsHeading is string && d.instructionsHeading.size() <= 80
+        && d.instructionsText is string && d.instructionsText.size() <= 600
+        && d.footerText is string && d.footerText.size() <= 160;
+    }
+
     function isValidSettings(data, userId) {
       return data.keys().hasAll([
           'ownerId', 'invoicePrefix', 'nextInvoiceNumber',
@@ -386,7 +474,7 @@ service cloud.firestore {
           'defaultTaxEnabled', 'defaultTaxLabel', 'defaultTaxRate', 'taxMode',
           'defaultPaymentTerms', 'defaultNotes', 'defaultPaymentInstructions',
           'bankDetails', 'upiEnabled', 'upiId', 'upiPayeeName', 'upiQrMode',
-          'upiStaticQrDataUrl', 'upiInstructions', 'paymentLink', 'defaultTemplate',
+          'upiStaticQrDataUrl', 'upiInstructions', 'upiQrDesign', 'paymentLink', 'defaultTemplate',
           'defaultAccentColor', 'defaultColorTheme', 'customThemes', 'theme', 'createdAt', 'updatedAt'
         ])
         && isValidOwner(data) && data.ownerId == userId
@@ -409,6 +497,7 @@ service cloud.firestore {
         && (!('upiQrMode' in data) || data.upiQrMode in ['dynamic', 'static'])
         && (!('upiStaticQrDataUrl' in data) || (data.upiStaticQrDataUrl is string && data.upiStaticQrDataUrl.size() <= 200000))
         && (!('upiInstructions' in data) || (data.upiInstructions is string && data.upiInstructions.size() <= 300))
+        && (!('upiQrDesign' in data) || isValidUpiQrDesign(data.upiQrDesign))
         && (!('paymentLink' in data) || (data.paymentLink is string && data.paymentLink.size() <= 300))
         && isValidInvoiceTemplate(data.defaultTemplate)
         && (!('defaultAccentColor' in data) || (data.defaultAccentColor is string && data.defaultAccentColor.size() <= 16))
@@ -474,7 +563,7 @@ service cloud.firestore {
           'defaultTaxEnabled', 'defaultTaxLabel', 'defaultTaxRate', 'taxMode',
           'defaultPaymentTerms', 'defaultNotes', 'defaultPaymentInstructions',
           'bankDetails', 'upiEnabled', 'upiId', 'upiPayeeName', 'upiQrMode',
-          'upiStaticQrDataUrl', 'upiInstructions', 'paymentLink', 'defaultTemplate',
+          'upiStaticQrDataUrl', 'upiInstructions', 'upiQrDesign', 'paymentLink', 'defaultTemplate',
           'defaultAccentColor', 'defaultColorTheme', 'customThemes', 'theme', 'updatedAt'
         ]);
       allow delete: if isVerified() && isValidId(userId) && request.auth.uid == userId;
@@ -628,6 +717,44 @@ service cloud.firestore {
           'receiptNumber', 'amount', 'paymentDate', 'method', 'referenceNumber', 'notes', 'updatedAt'
         ]);
       allow delete: if isVerified() && isValidId(paymentId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /upi_payment_requests/{paymentId} {
+      allow get: if isSignedIn() && isValidId(paymentId) && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+      allow create: if isVerified() && isValidId(paymentId)
+        && isValidUpiPaymentRequest(incoming(), paymentId)
+        && incoming().paymentStatus == 'Awaiting payment'
+        && incoming().transactionReference == ''
+        && incoming().linkedPaymentId == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (incoming().invoiceId == '' || ownsInvoice(incoming().invoiceId));
+      allow update: if isVerified() && isValidId(paymentId)
+        && existing().userId == request.auth.uid
+        && existing().paymentStatus == 'Awaiting payment'
+        && isValidUpiPaymentRequest(incoming(), paymentId)
+        && incoming().userId == existing().userId
+        && incoming().paymentId == existing().paymentId
+        && incoming().invoiceId == existing().invoiceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            incoming().paymentStatus == 'Cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'updatedAt'])
+          )
+          || (
+            incoming().paymentStatus == 'Paid'
+            && incoming().transactionReference.size() >= 4
+            && incoming().linkedPaymentId != ''
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'paymentStatus', 'transactionReference', 'linkedPaymentId', 'updatedAt'
+            ])
+            && ownsPayment(incoming().linkedPaymentId)
+          )
+        );
+      allow delete: if isVerified() && isValidId(paymentId) && existing().userId == request.auth.uid;
     }
 
     match /transactions/{transactionId} {

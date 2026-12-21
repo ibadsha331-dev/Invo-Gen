@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   BarChart3,
@@ -112,6 +112,7 @@ export const WorkspaceShell: React.FC = () => {
         e.preventDefault();
         searchInputRef.current?.focus();
       } else if (e.key === 'Escape') {
+        if (document.querySelector('[role="dialog"]')) return;
         setNotifOpen(false);
         setMobileNavOpen(false);
       }
@@ -131,6 +132,7 @@ export const WorkspaceShell: React.FC = () => {
   const [selectedClientId, setSelectedClientId] = useState<string | undefined>();
   const [openNewClient, setOpenNewClient] = useState(false);
   const [openNewPayment, setOpenNewPayment] = useState(false);
+  const [selectedPaymentInvoiceId, setSelectedPaymentInvoiceId] = useState<string | undefined>();
 
   // Utility menus
   const [globalSearch, setGlobalSearch] = useState('');
@@ -154,7 +156,7 @@ export const WorkspaceShell: React.FC = () => {
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 
-  const navigate = (target: WorkspaceNavTarget) => {
+  const navigate = useCallback((target: WorkspaceNavTarget) => {
     setActivePage(target.page);
     if (authMode === 'cloud') {
       pushBrowserPath(WORKSPACE_PAGE_PATHS[target.page]);
@@ -171,7 +173,45 @@ export const WorkspaceShell: React.FC = () => {
     setSelectedClientId(target.page === 'clients' ? target.clientId : undefined);
     setOpenNewClient(target.page === 'clients' && target.action === 'new');
     setOpenNewPayment(target.page === 'payments' && target.action === 'new');
-  };
+    setSelectedPaymentInvoiceId(target.page === 'payments' ? target.invoiceId : undefined);
+  }, [authMode]);
+
+  const handleClearInvoicePrefills = useCallback(() => {
+    setOpenNewInvoice(false);
+    setOpenNewDocType('invoice');
+    setPrefillClientId(undefined);
+  }, []);
+
+  const handleClearSelectedInvoiceId = useCallback(() => {
+    setSelectedInvoiceId(undefined);
+  }, []);
+
+  const handleClearOpenNewClient = useCallback(() => {
+    setOpenNewClient(false);
+  }, []);
+
+  const handleQuickCreateInvoiceForClient = useCallback((cid: string) => {
+    setPrefillClientId(cid);
+    setOpenNewDocType('invoice');
+    setActivePage('invoices');
+    if (authMode === 'cloud') {
+      pushBrowserPath(WORKSPACE_PAGE_PATHS.invoices);
+    }
+    setOpenNewInvoice(true);
+  }, [authMode]);
+
+  const handleClearOpenNewPayment = useCallback(() => {
+    setOpenNewPayment(false);
+  }, []);
+
+  const handleClearUpiInvoiceId = useCallback(() => {
+    setSelectedPaymentInvoiceId(undefined);
+  }, []);
+
+  const handleDashboardCurrencyChange = useCallback((code: CurrencyCode) => {
+    hasCustomDashCurrency.current = true;
+    setDashboardCurrency(code);
+  }, []);
 
   const searchResults = useMemo(() => {
     const q = globalSearch.trim().toLowerCase();
@@ -571,46 +611,35 @@ export const WorkspaceShell: React.FC = () => {
                 <DashboardView
                   onNavigate={navigate}
                   selectedCurrency={dashboardCurrency}
-                  onCurrencyChange={(code) => {
-                    hasCustomDashCurrency.current = true;
-                    setDashboardCurrency(code);
-                  }}
+                  onCurrencyChange={handleDashboardCurrencyChange}
                 />
               )}
               {activePage === 'invoices' && (
                 <InvoicesView
                   initialInvoiceId={selectedInvoiceId}
+                  onClearInvoiceId={handleClearSelectedInvoiceId}
                   initialOpenNew={openNewInvoice}
                   initialDocumentType={openNewDocType}
                   prefillClientId={prefillClientId}
-                  onClearPrefills={() => {
-                    setOpenNewInvoice(false);
-                    setOpenNewDocType('invoice');
-                    setPrefillClientId(undefined);
-                  }}
+                  onClearPrefills={handleClearInvoicePrefills}
+                  onNavigate={navigate}
                 />
               )}
               {activePage === 'clients' && (
                 <ClientsView
                   initialClientId={selectedClientId}
                   initialOpenNew={openNewClient}
-                  onClearOpenNew={() => setOpenNewClient(false)}
+                  onClearOpenNew={handleClearOpenNewClient}
                   onNavigate={navigate}
-                  onQuickCreateInvoiceForClient={(cid) => {
-                    setPrefillClientId(cid);
-                    setOpenNewDocType('invoice');
-                    setActivePage('invoices');
-                    if (authMode === 'cloud') {
-                      pushBrowserPath(WORKSPACE_PAGE_PATHS.invoices);
-                    }
-                    setOpenNewInvoice(true);
-                  }}
+                  onQuickCreateInvoiceForClient={handleQuickCreateInvoiceForClient}
                 />
               )}
               {activePage === 'payments' && (
                 <PaymentsView
                   initialOpenRecord={openNewPayment}
-                  onClearOpenRecord={() => setOpenNewPayment(false)}
+                  onClearOpenRecord={handleClearOpenNewPayment}
+                  initialUpiInvoiceId={selectedPaymentInvoiceId}
+                  onClearUpiInvoiceId={handleClearUpiInvoiceId}
                   onNavigate={navigate}
                 />
               )}

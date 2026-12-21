@@ -173,6 +173,34 @@ export async function deleteWorkspaceAsset(_value: string | undefined, _uid?: st
   // Assets are stored directly inside owner-scoped Firestore documents; nothing external to purge.
 }
 
+async function webpDataUrlToPng(dataUrl: string): Promise<string> {
+  if (typeof document === 'undefined' || !dataUrl.startsWith('data:image/webp')) {
+    return dataUrl;
+  }
+  const cached = dataUrlCache.get(`png:${dataUrl}`);
+  if (cached) return cached;
+  try {
+    const img = await loadHtmlImage(dataUrl);
+    const width = img.naturalWidth || img.width;
+    const height = img.naturalHeight || img.height;
+    if (!width || !height) return dataUrl;
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return dataUrl;
+    ctx.drawImage(img, 0, 0, width, height);
+    const png = canvas.toDataURL('image/png');
+    if (png.startsWith('data:image/png')) {
+      dataUrlCache.set(`png:${dataUrl}`, png);
+      return png;
+    }
+  } catch {
+    // Fall back to original data URL if canvas conversion fails
+  }
+  return dataUrl;
+}
+
 /**
  * Resolves a stored asset (`data:image/...`, `https://...`, or `/...`)
  * to a `data:image/...` URL suitable for jsPDF rendering.
@@ -180,7 +208,9 @@ export async function deleteWorkspaceAsset(_value: string | undefined, _uid?: st
 export async function resolveAssetToDataUrl(value?: string | null): Promise<string | undefined> {
   if (!value) return undefined;
   const trimmed = value.trim();
-  if (trimmed.startsWith('data:image/')) return trimmed;
+  if (trimmed.startsWith('data:image/')) {
+    return trimmed.startsWith('data:image/webp') ? webpDataUrlToPng(trimmed) : trimmed;
+  }
 
   const cached = dataUrlCache.get(trimmed);
   if (cached) return cached;
@@ -191,7 +221,10 @@ export async function resolveAssetToDataUrl(value?: string | null): Promise<stri
       if (!res.ok) return undefined;
       const blob = await res.blob();
       if (!blob.type.startsWith('image/')) return undefined;
-      const encoded = await blobToDataUrl(blob);
+      let encoded = await blobToDataUrl(blob);
+      if (encoded.startsWith('data:image/webp')) {
+        encoded = await webpDataUrlToPng(encoded);
+      }
       dataUrlCache.set(trimmed, encoded);
       return encoded;
     } catch {

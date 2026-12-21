@@ -97,7 +97,8 @@ async function commitSetOps(
   items: Array<{ ref: DocumentReference; data: Record<string, unknown>; label: string }>,
   stat: EntityImportStats,
   chunkSize = 400
-): Promise<void> {
+): Promise<Set<string>> {
+  const failedIds = new Set<string>();
   const safeChunk = Math.max(1, Math.min(400, chunkSize));
   for (let i = 0; i < items.length; i += safeChunk) {
     const chunk = items.slice(i, i + safeChunk);
@@ -110,11 +111,15 @@ async function commitSetOps(
       stat.imported += chunk.length;
     } catch (err) {
       stat.failed += chunk.length;
+      for (const item of chunk) {
+        failedIds.add(item.ref.id);
+      }
       stat.errors.push(
         `${chunk[0]?.label || 'Batch'}: ${err instanceof Error ? err.message : String(err)}`
       );
     }
   }
+  return failedIds;
 }
 
 /**
@@ -126,6 +131,9 @@ export async function importWorkspacePayloadToFirestore(
   uid: string,
   payload: RawBackupPayload
 ): Promise<WorkspaceImportReport> {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new Error('Backup file must contain a valid JSON object.');
+  }
   const startedAt = new Date().toISOString();
 
   const report: WorkspaceImportReport = {
@@ -215,8 +223,12 @@ export async function importWorkspacePayloadToFirestore(
   }
 
   const invoiceIdMap = new Map<string, string>();
-  const extractedNestedItems: Array<Record<string, unknown>> = [...(payload.invoiceItems || [])];
-  const invoices = payload.invoices || [];
+  const skippedInvoiceIds = new Set<string>();
+  let failedInvoiceIds = new Set<string>();
+  const extractedNestedItems: Array<Record<string, unknown>> = [
+    ...(Array.isArray(payload.invoiceItems) ? payload.invoiceItems : []),
+  ];
+  const invoices = Array.isArray(payload.invoices) ? payload.invoices : [];
   const stagedCancelledInvoiceRefs: DocumentReference[] = [];
   if (invoices.length > 0) {
     const stat = report.entities.invoices;
@@ -234,17 +246,19 @@ export async function importWorkspacePayloadToFirestore(
       const invId = sanitizeDocId(rawId, 'inv');
       invoiceIdMap.set(rawId, invId);
 
+      if (existingIds.has(invId)) {
+        skippedInvoiceIds.add(invId);
+        stat.skipped++;
+        continue;
+      }
+      existingIds.add(invId);
+
       if (Array.isArray(raw.items)) {
         for (const item of raw.items as Array<Record<string, unknown>>) {
           extractedNestedItems.push({ ...item, invoiceId: invId });
         }
       }
 
-      if (existingIds.has(invId)) {
-        stat.skipped++;
-        continue;
-      }
-      existingIds.add(invId);
       const mappedClientId = clientIdMap.get(String(raw.clientId || '')) || sanitizeDocId(raw.clientId, 'cli');
       const docPayload = toInvoiceCreateDoc(uid, {
         ...(raw as unknown as Invoice),
@@ -268,7 +282,7 @@ export async function importWorkspacePayloadToFirestore(
       });
     }
     if (ops.length > 0) {
-      await commitSetOps(ops, stat, MAX_INVOICE_CREATE_BATCH_OPS);
+      failedInvoiceIds = await commitSetOps(ops, stat, MAX_INVOICE_CREATE_BATCH_OPS);
     }
   }
 
@@ -283,6 +297,15 @@ export async function importWorkspacePayloadToFirestore(
       if (!invId) {
         stat.failed++;
         stat.errors.push(`Item ${itemId} missing parent invoiceId.`);
+        return;
+      }
+      if (skippedInvoiceIds.has(invId)) {
+        stat.skipped++;
+        return;
+      }
+      if (failedInvoiceIds.has(invId)) {
+        stat.failed++;
+        stat.errors.push(`Item ${itemId} skipped because parent invoice ${invId} failed to import.`);
         return;
       }
       ops.push({
@@ -305,9 +328,12 @@ export async function importWorkspacePayloadToFirestore(
     }
   }
 
-  if (stagedCancelledInvoiceRefs.length > 0) {
-    for (let i = 0; i < stagedCancelledInvoiceRefs.length; i += 400) {
-      const chunk = stagedCancelledInvoiceRefs.slice(i, i + 400);
+  const cancelledRefsToRestore = stagedCancelledInvoiceRefs.filter(
+    (ref) => !failedInvoiceIds.has(ref.id)
+  );
+  if (cancelledRefsToRestore.length > 0) {
+    for (let i = 0; i < cancelledRefsToRestore.length; i += 400) {
+      const chunk = cancelledRefsToRestore.slice(i, i + 400);
       const batch = writeBatch(db);
       for (const ref of chunk) {
         batch.update(ref, { status: 'Cancelled', updatedAt: serverTimestamp() });

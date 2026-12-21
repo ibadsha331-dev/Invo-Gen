@@ -7,6 +7,7 @@ import type {
   NotificationItem,
   Payment,
   Transaction,
+  UpiPaymentRequest,
 } from '../types/models';
 import { INVOICE_THEME_PRESETS, TEMPLATE_DEFAULT_THEMES } from './invoiceColors';
 
@@ -16,6 +17,7 @@ export interface WorkspaceDataset {
   clients: Client[];
   invoices: Invoice[];
   payments: Payment[];
+  upiPaymentRequests?: UpiPaymentRequest[];
   transactions: Transaction[];
   notifications: NotificationItem[];
   activityLogs: ActivityLog[];
@@ -77,6 +79,7 @@ export function createEmptyCloudWorkspace(
     clients: [],
     invoices: [],
     payments: [],
+    upiPaymentRequests: [],
     transactions: [],
     notifications: [],
     activityLogs: [],
@@ -1353,6 +1356,7 @@ export function createSeedWorkspace(ownerId = 'sandbox_user'): WorkspaceDataset 
     clients,
     invoices,
     payments,
+    upiPaymentRequests: [],
     transactions,
     notifications,
     activityLogs,

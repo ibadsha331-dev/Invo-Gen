@@ -73,7 +73,9 @@ async function startServer() {
     }
 
     try {
-      const upstream = await fetch(`https://open.er-api.com/v6/latest/${encodeURIComponent(rawBase)}`);
+      const upstream = await fetch(`https://open.er-api.com/v6/latest/${encodeURIComponent(rawBase)}`, {
+        signal: AbortSignal.timeout(8000),
+      });
       if (!upstream.ok) {
         return res.status(502).json({
           error: `Live exchange rate provider returned HTTP ${upstream.status}.`,
@@ -131,8 +133,14 @@ async function startServer() {
         cached: false,
       });
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Unable to reach live exchange rate service.';
-      return res.status(502).json({ error: message });
+      const isTimeout =
+        err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+      const message = isTimeout
+        ? 'Live exchange rate service timed out.'
+        : err instanceof Error
+          ? err.message
+          : 'Unable to reach live exchange rate service.';
+      return res.status(isTimeout ? 504 : 502).json({ error: message });
     }
   });
 

@@ -168,6 +168,29 @@
       },
       "required": ["ownerId", "clientId", "amount", "currency", "paymentDate", "method", "createdAt", "updatedAt"]
     },
+    "UpiPaymentRequest": {
+      "title": "UpiPaymentRequest",
+      "description": "Dynamic UPI QR payment request awaiting manual payment verification before recording",
+      "type": "object",
+      "properties": {
+        "paymentId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "invoiceId": { "type": "string", "maxLength": 128 },
+        "invoiceNumber": { "type": "string", "maxLength": 40 },
+        "customerName": { "type": "string", "maxLength": 160 },
+        "upiId": { "type": "string", "minLength": 5, "maxLength": 120, "pattern": "^[a-zA-Z0-9.\\-_]{2,256}@[a-zA-Z]{2,64}$" },
+        "payeeName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "amount": { "type": "number" },
+        "currency": { "type": "string", "enum": ["INR"] },
+        "paymentDescription": { "type": "string", "maxLength": 120 },
+        "paymentStatus": { "type": "string", "enum": ["Awaiting payment", "Paid", "Cancelled"] },
+        "transactionReference": { "type": "string", "maxLength": 120 },
+        "linkedPaymentId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["paymentId", "userId", "invoiceId", "invoiceNumber", "customerName", "upiId", "payeeName", "amount", "currency", "paymentDescription", "paymentStatus", "transactionReference", "linkedPaymentId", "createdAt", "updatedAt"]
+    },
     "Transaction": {
       "title": "Transaction",
       "description": "Financial ledger entry for income, refunds, adjustments, and manual entries",
@@ -245,6 +268,7 @@
         "upiQrMode": { "type": "string", "enum": ["dynamic", "static"] },
         "upiStaticQrDataUrl": { "type": "string", "maxLength": 200000 },
         "upiInstructions": { "type": "string", "maxLength": 300 },
+        "upiQrDesign": { "type": "object" },
         "paymentLink": { "type": "string", "maxLength": 300 },
         "defaultTemplate": { "type": "string", "enum": ["bold-statement", "minimal-editorial", "modern-card", "editorial-split", "gradient-studio", "framed-qr", "creative-agency"] },
         "defaultAccentColor": { "type": "string", "maxLength": 16 },
@@ -285,6 +309,10 @@
     "/payments/{paymentId}": {
       "schema": { "$ref": "#/entities/Payment" },
       "description": "Payment records scoped by ownerId and linked to invoiceId"
+    },
+    "/upi_payment_requests/{paymentId}": {
+      "schema": { "$ref": "#/entities/UpiPaymentRequest" },
+      "description": "Dynamic UPI QR payment requests scoped by userId"
     },
     "/transactions/{transactionId}": {
       "schema": { "$ref": "#/entities/Transaction" },

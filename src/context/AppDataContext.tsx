@@ -27,11 +27,14 @@ import { auth, extractReadableError, googleProvider, testConnection } from '../l
 import {
   appendActivityLogFirestore,
   archiveClientFirestore,
+  cancelUpiPaymentRequestFirestore,
+  createUpiPaymentRequestFirestore,
   deleteClientFirestore,
   deleteDraftInvoiceAtomicFirestore,
   deleteMyAccountFirestore,
   deletePaymentAtomicFirestore,
   deleteTransactionFirestore,
+  deleteUpiPaymentRequestFirestore,
   editPaymentAtomicFirestore,
   ensureFirestoreUserBootstrap,
   fetchWorkspaceDataset,
@@ -39,6 +42,7 @@ import {
   importInvoicesBatchFirestore,
   markAllNotificationsReadFirestore,
   markNotificationReadFirestore,
+  markUpiPaymentRequestPaidFirestore,
   recordPaymentAtomicFirestore,
   resetCloudWorkspaceFirestore,
   saveClientFirestore,
@@ -81,6 +85,7 @@ import type {
   NotificationItem,
   Payment,
   Transaction,
+  UpiPaymentRequest,
 } from '../types/models';
 
 export interface ToastMessage {
@@ -110,6 +115,7 @@ interface AppDataContextValue {
   clients: Client[];
   invoices: Invoice[];
   payments: Payment[];
+  upiPaymentRequests: UpiPaymentRequest[];
   transactions: Transaction[];
   notifications: NotificationItem[];
   activityLogs: ActivityLog[];
@@ -167,6 +173,24 @@ interface AppDataContextValue {
     patch: Partial<Pick<Payment, 'amount' | 'paymentDate' | 'method' | 'referenceNumber' | 'notes'>>
   ) => Promise<void>;
   deletePayment: (paymentId: string) => Promise<void>;
+  createUpiPaymentRequest: (
+    input: Omit<
+      UpiPaymentRequest,
+      | 'paymentId'
+      | 'userId'
+      | 'createdAt'
+      | 'updatedAt'
+      | 'paymentStatus'
+      | 'transactionReference'
+      | 'linkedPaymentId'
+    >
+  ) => Promise<{ request: UpiPaymentRequest; duplicate: boolean }>;
+  verifyAndRecordUpiPaymentRequest: (
+    paymentId: string,
+    confirmation: { transactionReference: string; paymentDate: string; notes?: string }
+  ) => Promise<Payment>;
+  cancelUpiPaymentRequest: (paymentId: string) => Promise<void>;
+  deleteUpiPaymentRequest: (paymentId: string) => Promise<void>;
   saveTransaction: (tx: Omit<Transaction, 'id' | 'ownerId'> & { id?: string }) => Promise<void>;
   deleteTransaction: (txId: string) => Promise<void>;
 
@@ -357,6 +381,8 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   );
 
   const enterSandboxMode = useCallback(async () => {
+    refreshTokenRef.current += 1;
+    refreshInFlightRef.current = null;
     const epoch = ++sandboxSessionEpochRef.current;
     sandboxActiveRef.current = true;
     setLoadingData(true);
@@ -393,44 +419,52 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
 
     let mounted = true;
-    const unsubscribe = onAuthStateChanged(auth, (user) => {
-      if (!mounted) return;
-      if (signupInProgressRef.current) return;
-      if (user) {
-        syncWarnedRef.current = false;
-        if (sandboxActiveRef.current) {
-          sandboxSessionEpochRef.current += 1;
-        }
-        sandboxActiveRef.current = false;
-        void clearSandboxState().catch(() => {});
-        const requestedPage = parseWorkspacePageFromPath(window.location.pathname);
-        if (!requestedPage) {
-          replaceBrowserPath(WORKSPACE_PAGE_PATHS.dashboard);
-        }
-        setShowLandingForSignedIn(false);
-        setLoadingData(true);
-        setDataset((prev) =>
-          prev.businessProfile.ownerId === user.uid
-            ? prev
-            : createEmptyCloudWorkspace(user.uid, user.displayName || '', user.email || '')
-        );
-        setCloudUser(user);
-        setAuthMode('cloud');
-        setAuthReady(true);
-      } else {
-        setCloudUser(null);
-        setCloudDisplayNameOverride(null);
-        if (!sandboxActiveRef.current) {
-          setShowLandingForSignedIn(false);
-          setDataset(createEmptyCloudWorkspace('guest'));
-          setAuthMode('guest');
-          if (normalizePathname(window.location.pathname) !== '/') {
-            replaceBrowserPath('/');
+    const unsubscribe = onAuthStateChanged(
+      auth,
+      (user) => {
+        if (!mounted) return;
+        if (signupInProgressRef.current) return;
+        if (user) {
+          syncWarnedRef.current = false;
+          if (sandboxActiveRef.current) {
+            sandboxSessionEpochRef.current += 1;
           }
+          sandboxActiveRef.current = false;
+          void clearSandboxState().catch(() => {});
+          const requestedPage = parseWorkspacePageFromPath(window.location.pathname);
+          if (!requestedPage) {
+            replaceBrowserPath(WORKSPACE_PAGE_PATHS.dashboard);
+          }
+          setShowLandingForSignedIn(false);
+          setLoadingData(true);
+          setDataset((prev) =>
+            prev.businessProfile.ownerId === user.uid
+              ? prev
+              : createEmptyCloudWorkspace(user.uid, user.displayName || '', user.email || '')
+          );
+          setCloudUser(user);
+          setAuthMode('cloud');
+          setAuthReady(true);
+        } else {
+          setCloudUser(null);
+          setCloudDisplayNameOverride(null);
+          if (!sandboxActiveRef.current) {
+            setShowLandingForSignedIn(false);
+            setDataset(createEmptyCloudWorkspace('guest'));
+            setAuthMode('guest');
+            if (normalizePathname(window.location.pathname) !== '/') {
+              replaceBrowserPath('/');
+            }
+          }
+          setAuthReady(true);
         }
+      },
+      (err) => {
+        if (!mounted) return;
+        console.warn('Auth state listener warning:', err);
         setAuthReady(true);
       }
-    });
+    );
 
     return () => {
       mounted = false;
@@ -474,6 +508,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
                 clients: loaded.clients ?? [],
                 invoices: loaded.invoices ?? [],
                 payments: loaded.payments ?? [],
+                upiPaymentRequests: loaded.upiPaymentRequests ?? [],
                 transactions: loaded.transactions ?? [],
                 notifications: loaded.notifications ?? [],
                 activityLogs: loaded.activityLogs ?? [],
@@ -494,6 +529,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
             setDataset((prev) => ({ ...prev }));
           }
         } catch (err) {
+          if (token !== refreshTokenRef.current) return;
           const msg = extractReadableError(err, 'Workspace refresh failed.');
           console.warn('Workspace refresh failed:', msg);
           if (!syncWarnedRef.current) {
@@ -505,10 +541,10 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
             });
           }
         } finally {
-          if (token === refreshTokenRef.current && showSkeleton) {
-            setRefreshingDashboard(false);
+          if (token === refreshTokenRef.current) {
+            if (showSkeleton) setRefreshingDashboard(false);
+            refreshInFlightRef.current = null;
           }
-          refreshInFlightRef.current = null;
         }
       })();
 
@@ -549,6 +585,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           clients: loaded.clients ?? [],
           invoices: loaded.invoices ?? [],
           payments: loaded.payments ?? [],
+          upiPaymentRequests: loaded.upiPaymentRequests ?? [],
           transactions: loaded.transactions ?? [],
           notifications: loaded.notifications ?? [],
           activityLogs: loaded.activityLogs ?? [],
@@ -566,6 +603,9 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
               ...(patch.clients ? { clients: patch.clients } : {}),
               ...(patch.invoices ? { invoices: patch.invoices } : {}),
               ...(patch.payments ? { payments: patch.payments } : {}),
+              ...(patch.upiPaymentRequests
+                ? { upiPaymentRequests: patch.upiPaymentRequests }
+                : {}),
               ...(patch.transactions ? { transactions: patch.transactions } : {}),
               ...(patch.notifications ? { notifications: patch.notifications } : {}),
               ...(patch.activityLogs ? { activityLogs: patch.activityLogs } : {}),
@@ -610,6 +650,17 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const activeOwnerId = authMode === 'cloud' && cloudUser ? cloudUser.uid : 'sandbox_user';
 
+  const requireCloudUid = useCallback((): string => {
+    const current = auth.currentUser;
+    if (!current) {
+      throw new Error('Your session has expired. Please sign in again.');
+    }
+    if (cloudUser && current.uid !== cloudUser.uid) {
+      throw new Error('Account session changed. Please refresh the page and try again.');
+    }
+    return current.uid;
+  }, [cloudUser]);
+
   const appendActivityLog = useCallback(
     async (entry: Omit<ActivityLog, 'id' | 'ownerId' | 'createdAt'>) => {
       const id = generateId('act');
@@ -638,6 +689,8 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   // --- AUTH ACTIONS ---
   const activateCloudSession = useCallback((user: User, options?: { isNew?: boolean }) => {
+    refreshTokenRef.current += 1;
+    refreshInFlightRef.current = null;
     if (sandboxActiveRef.current) {
       sandboxSessionEpochRef.current += 1;
     }
@@ -759,6 +812,8 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, []);
 
   const logout = useCallback(async () => {
+    refreshTokenRef.current += 1;
+    refreshInFlightRef.current = null;
     const wasSandbox = authMode === 'sandbox' || sandboxActiveRef.current;
     if (wasSandbox) {
       sandboxSessionEpochRef.current += 1;
@@ -785,6 +840,8 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const deleteAccount = useCallback(async () => {
     if (authMode === 'sandbox') {
+      refreshTokenRef.current += 1;
+      refreshInFlightRef.current = null;
       sandboxSessionEpochRef.current += 1;
       sandboxActiveRef.current = false;
       setShowLandingForSignedIn(false);
@@ -813,6 +870,8 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         });
         throw err;
       }
+      refreshTokenRef.current += 1;
+      refreshInFlightRef.current = null;
       sandboxActiveRef.current = false;
       setShowLandingForSignedIn(false);
       replaceBrowserPath('/');
@@ -971,12 +1030,16 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // --- CLIENTS ---
   const saveClient = useCallback(
     async (input: Omit<Client, 'id' | 'ownerId'> & { id?: string }): Promise<Client> => {
+      if (authMode === 'guest') {
+        throw new Error('Sign in or start Demo Mode to save changes.');
+      }
+      const targetOwnerId = authMode === 'cloud' ? requireCloudUid() : 'sandbox_user';
       const id = sanitizeDocId(input.id || generateId('cli'), 'cli');
       const isEdit = Boolean(input.id && dataset.clients.some((c) => c.id === id));
       const now = new Date().toISOString();
       const payload: Client = {
         id,
-        ownerId: activeOwnerId,
+        ownerId: targetOwnerId,
         name: input.name.trim(),
         company: input.company?.trim() || '',
         email: input.email?.trim() || '',
@@ -990,8 +1053,8 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         ...(isEdit ? {} : { createdAt: now }),
       };
 
-      if (authMode === 'cloud' && cloudUser) {
-        await saveClientFirestore(cloudUser.uid, payload, isEdit);
+      if (authMode === 'cloud') {
+        await saveClientFirestore(targetOwnerId, payload, isEdit);
         setDataset((prev) => ({
           ...prev,
           clients: isEdit
@@ -1022,7 +1085,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
       return payload;
     },
-    [authMode, cloudUser, activeOwnerId, dataset.clients, updateSandboxDataset, appendActivityLog, pushToast]
+    [authMode, requireCloudUid, dataset.clients, updateSandboxDataset, appendActivityLog, pushToast]
   );
 
   const archiveClient = useCallback(
@@ -1173,6 +1236,13 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (authMode === 'guest') {
         throw new Error('Sign in or start Demo Mode to save changes.');
       }
+      const targetOwnerId = authMode === 'cloud' ? requireCloudUid() : 'sandbox_user';
+      if (authMode === 'cloud') {
+        const matchedClient = dataset.clients.find((c) => c.id === input.clientId);
+        if (matchedClient && matchedClient.ownerId && matchedClient.ownerId !== targetOwnerId) {
+          throw new Error('Selected client belongs to a different account.');
+        }
+      }
       const documentType = input.documentType === 'quote' ? 'quote' : 'invoice';
       const isQuote = documentType === 'quote';
       const docLabel = isQuote ? 'Quote' : 'Invoice';
@@ -1211,7 +1281,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         rawItems.map((it, idx) => ({
           ...it,
           id: sanitizeDocId(it.id || generateId('item'), 'item'),
-          ownerId: activeOwnerId,
+          ownerId: targetOwnerId,
           invoiceId: id,
           sortOrder: idx,
           taxRate: taxEnabled ? it.taxRate : 0,
@@ -1249,7 +1319,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const invoiceRecord: Invoice = {
         ...input,
         id,
-        ownerId: activeOwnerId,
+        ownerId: targetOwnerId,
         documentType,
         taxEnabled,
         taxLabel: taxEnabled ? input.taxLabel || 'Tax' : '',
@@ -1275,9 +1345,9 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         ? (dataset.settings.nextQuoteNumber ?? 1001) + 1
         : dataset.settings.nextInvoiceNumber + 1;
 
-      if (authMode === 'cloud' && cloudUser) {
+      if (authMode === 'cloud') {
         await saveInvoiceAtomicFirestore(
-          cloudUser.uid,
+          targetOwnerId,
           invoiceRecord,
           normalizedItems,
           isEdit,
@@ -1339,8 +1409,8 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     },
     [
       authMode,
-      cloudUser,
-      activeOwnerId,
+      requireCloudUid,
+      dataset.clients,
       dataset.invoices,
       dataset.settings.nextInvoiceNumber,
       dataset.settings.nextQuoteNumber,
@@ -1605,6 +1675,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (authMode === 'guest') {
         throw new Error('Sign in or start Demo Mode to import documents.');
       }
+      const targetOwnerId = authMode === 'cloud' ? requireCloudUid() : 'sandbox_user';
       const seenNumbers = new Set(
         dataset.invoices.map((i) => i.invoiceNumber.trim().toLowerCase())
       );
@@ -1643,7 +1714,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         if (!matchedClient) {
           matchedClient = {
             id: sanitizeDocId(generateId('cli'), 'cli'),
-            ownerId: activeOwnerId,
+            ownerId: targetOwnerId,
             name: row.clientName.trim(),
             company: row.clientCompany.trim(),
             email: row.clientEmail.trim(),
@@ -1665,7 +1736,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const normalizedItems = normalizeItemsWithTotals(
           row.items.map((it, idx) => ({
             id: sanitizeDocId(generateId('item'), `item_${idx}`),
-            ownerId: activeOwnerId,
+            ownerId: targetOwnerId,
             invoiceId: invId,
             sortOrder: idx,
             description: it.description,
@@ -1720,7 +1791,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const clientDisplayName = matchedClient.company || matchedClient.name || 'Client';
         const invoiceRecord: Invoice = {
           id: invId,
-          ownerId: activeOwnerId,
+          ownerId: targetOwnerId,
           clientId: matchedClient.id,
           documentType: row.documentType,
           invoiceNumber: row.invoiceNumber,
@@ -1797,7 +1868,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           const receiptNumber = computeNextReceiptNumber(runningPayments);
           const payRecord: Payment = {
             id: payId,
-            ownerId: activeOwnerId,
+            ownerId: targetOwnerId,
             receiptNumber,
             invoiceId: invId,
             invoiceNumber: row.invoiceNumber,
@@ -1813,7 +1884,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           };
           const txRecord: Transaction = {
             id: txId,
-            ownerId: activeOwnerId,
+            ownerId: targetOwnerId,
             date: row.issueDate,
             description: `Payment for ${row.invoiceNumber} (${clientDisplayName})`,
             clientId: matchedClient.id,
@@ -1852,9 +1923,9 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         settingsPatch.nextQuoteNumber = nextQtNum;
       }
 
-      if (authMode === 'cloud' && cloudUser) {
+      if (authMode === 'cloud') {
         await importInvoicesBatchFirestore(
-          cloudUser.uid,
+          targetOwnerId,
           newClients,
           newInvoices,
           newPayments,
@@ -1914,8 +1985,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     },
     [
       authMode,
-      cloudUser,
-      activeOwnerId,
+      requireCloudUid,
       dataset.invoices,
       dataset.clients,
       dataset.payments,
@@ -2400,6 +2470,249 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     ]
   );
 
+  // --- UPI PAYMENT QR REQUESTS ---
+  const createUpiPaymentRequest = useCallback(
+    async (
+      input: Omit<
+        UpiPaymentRequest,
+        | 'paymentId'
+        | 'userId'
+        | 'createdAt'
+        | 'updatedAt'
+        | 'paymentStatus'
+        | 'transactionReference'
+        | 'linkedPaymentId'
+      >
+    ): Promise<{ request: UpiPaymentRequest; duplicate: boolean }> => {
+      if (authMode === 'guest') {
+        throw new Error('Sign in or start Demo Mode to save UPI payment requests.');
+      }
+      const cleanUpiId = input.upiId.trim();
+      const cleanAmount = Math.round(Number(input.amount) * 100) / 100;
+      const cleanInvoiceId = input.invoiceId || '';
+
+      const existing = (dataset.upiPaymentRequests ?? []).find(
+        (r) =>
+          r.paymentStatus === 'Awaiting payment' &&
+          r.invoiceId === cleanInvoiceId &&
+          r.upiId.toLowerCase() === cleanUpiId.toLowerCase() &&
+          Math.abs(r.amount - cleanAmount) < 0.009
+      );
+      if (existing) {
+        return { request: existing, duplicate: true };
+      }
+
+      const paymentId = sanitizeDocId(generateId('upiqr'), 'upiqr');
+      const now = new Date().toISOString();
+
+      if (authMode === 'cloud' && cloudUser) {
+        const created = await createUpiPaymentRequestFirestore(cloudUser.uid, {
+          ...input,
+          paymentId,
+          userId: cloudUser.uid,
+          invoiceId: cleanInvoiceId,
+          upiId: cleanUpiId,
+          amount: cleanAmount,
+          currency: 'INR',
+        });
+        setDataset((prev) => ({
+          ...prev,
+          upiPaymentRequests: [
+            created,
+            ...(prev.upiPaymentRequests ?? []).filter((r) => r.paymentId !== created.paymentId),
+          ],
+        }));
+        pushToast({
+          title: 'QR payment request saved',
+          description: `Status: Awaiting payment · ${created.invoiceNumber || `₹${created.amount}`}`,
+          variant: 'success',
+        });
+        return { request: created, duplicate: false };
+      }
+
+      const sandboxReq: UpiPaymentRequest = {
+        paymentId,
+        userId: activeOwnerId,
+        invoiceId: cleanInvoiceId,
+        invoiceNumber: input.invoiceNumber || '',
+        customerName: input.customerName || '',
+        upiId: cleanUpiId,
+        payeeName: input.payeeName.trim(),
+        amount: cleanAmount,
+        currency: 'INR',
+        paymentDescription: (input.paymentDescription || '').trim().slice(0, 120),
+        paymentStatus: 'Awaiting payment',
+        transactionReference: '',
+        linkedPaymentId: '',
+        createdAt: now,
+        updatedAt: now,
+      };
+      updateSandboxDataset((prev) => ({
+        ...prev,
+        upiPaymentRequests: [sandboxReq, ...(prev.upiPaymentRequests ?? [])],
+      }));
+      pushToast({
+        title: 'QR payment request saved',
+        description: `Status: Awaiting payment · ${sandboxReq.invoiceNumber || `₹${sandboxReq.amount}`}`,
+        variant: 'success',
+      });
+      return { request: sandboxReq, duplicate: false };
+    },
+    [authMode, cloudUser, activeOwnerId, dataset.upiPaymentRequests, updateSandboxDataset, pushToast]
+  );
+
+  const verifyAndRecordUpiPaymentRequest = useCallback(
+    async (
+      paymentId: string,
+      confirmation: { transactionReference: string; paymentDate: string; notes?: string }
+    ): Promise<Payment> => {
+      if (authMode === 'guest') {
+        throw new Error('Sign in or start Demo Mode to verify payments.');
+      }
+      const req = (dataset.upiPaymentRequests ?? []).find((r) => r.paymentId === paymentId);
+      if (!req) {
+        throw new Error('UPI payment request could not be found.');
+      }
+      if (req.paymentStatus !== 'Awaiting payment') {
+        throw new Error(`This request is already marked as ${req.paymentStatus}.`);
+      }
+      const safeRef = confirmation.transactionReference.trim().slice(0, 120);
+      if (safeRef.length < 4) {
+        throw new Error('Enter a valid UPI transaction reference (UTR/RRN, at least 4 characters).');
+      }
+
+      const linkedInv = req.invoiceId
+        ? dataset.invoices.find((i) => i.id === req.invoiceId)
+        : undefined;
+      if (req.invoiceId && !linkedInv) {
+        throw new Error('The linked invoice could not be found.');
+      }
+      const fallbackClient =
+        linkedInv
+          ? dataset.clients.find((c) => c.id === linkedInv.clientId)
+          : dataset.clients.find(
+              (c) =>
+                c.company?.toLowerCase() === req.customerName.toLowerCase() ||
+                c.name.toLowerCase() === req.customerName.toLowerCase()
+            ) || dataset.clients[0];
+
+      if (!linkedInv && !fallbackClient) {
+        throw new Error('Add a client before recording a standalone verified UPI payment.');
+      }
+
+      const recorded = await recordPayment({
+        invoiceId: linkedInv ? linkedInv.id : '',
+        invoiceNumber: linkedInv ? linkedInv.invoiceNumber : '',
+        clientId: linkedInv ? linkedInv.clientId : fallbackClient!.id,
+        clientName: linkedInv
+          ? linkedInv.clientSnapshot.company || linkedInv.clientSnapshot.name
+          : req.customerName || fallbackClient!.company || fallbackClient!.name,
+        amount: req.amount,
+        currency: 'INR',
+        paymentDate: confirmation.paymentDate || toLocalIsoDate(),
+        method: 'UPI',
+        referenceNumber: safeRef,
+        notes:
+          confirmation.notes?.trim() ||
+          `Verified UPI QR payment (${req.upiId})${req.paymentDescription ? ` · ${req.paymentDescription}` : ''}`,
+      });
+
+      const now = new Date().toISOString();
+      if (authMode === 'cloud' && cloudUser) {
+        await markUpiPaymentRequestPaidFirestore(cloudUser.uid, paymentId, safeRef, recorded.id);
+        setDataset((prev) => ({
+          ...prev,
+          upiPaymentRequests: (prev.upiPaymentRequests ?? []).map((r) =>
+            r.paymentId === paymentId
+              ? {
+                  ...r,
+                  paymentStatus: 'Paid',
+                  transactionReference: safeRef,
+                  linkedPaymentId: recorded.id,
+                  updatedAt: now,
+                }
+              : r
+          ),
+        }));
+      } else {
+        updateSandboxDataset((prev) => ({
+          ...prev,
+          upiPaymentRequests: (prev.upiPaymentRequests ?? []).map((r) =>
+            r.paymentId === paymentId
+              ? {
+                  ...r,
+                  paymentStatus: 'Paid',
+                  transactionReference: safeRef,
+                  linkedPaymentId: recorded.id,
+                  updatedAt: now,
+                }
+              : r
+          ),
+        }));
+      }
+
+      return recorded;
+    },
+    [
+      authMode,
+      cloudUser,
+      dataset.upiPaymentRequests,
+      dataset.invoices,
+      dataset.clients,
+      recordPayment,
+      updateSandboxDataset,
+    ]
+  );
+
+  const cancelUpiPaymentRequest = useCallback(
+    async (paymentId: string) => {
+      if (authMode === 'guest') return;
+      const now = new Date().toISOString();
+      if (authMode === 'cloud' && cloudUser) {
+        await cancelUpiPaymentRequestFirestore(cloudUser.uid, paymentId);
+        setDataset((prev) => ({
+          ...prev,
+          upiPaymentRequests: (prev.upiPaymentRequests ?? []).map((r) =>
+            r.paymentId === paymentId ? { ...r, paymentStatus: 'Cancelled', updatedAt: now } : r
+          ),
+        }));
+      } else {
+        updateSandboxDataset((prev) => ({
+          ...prev,
+          upiPaymentRequests: (prev.upiPaymentRequests ?? []).map((r) =>
+            r.paymentId === paymentId ? { ...r, paymentStatus: 'Cancelled', updatedAt: now } : r
+          ),
+        }));
+      }
+      pushToast({ title: 'QR request cancelled', variant: 'info' });
+    },
+    [authMode, cloudUser, updateSandboxDataset, pushToast]
+  );
+
+  const deleteUpiPaymentRequest = useCallback(
+    async (paymentId: string) => {
+      if (authMode === 'guest') return;
+      if (authMode === 'cloud' && cloudUser) {
+        await deleteUpiPaymentRequestFirestore(cloudUser.uid, paymentId);
+        setDataset((prev) => ({
+          ...prev,
+          upiPaymentRequests: (prev.upiPaymentRequests ?? []).filter(
+            (r) => r.paymentId !== paymentId
+          ),
+        }));
+      } else {
+        updateSandboxDataset((prev) => ({
+          ...prev,
+          upiPaymentRequests: (prev.upiPaymentRequests ?? []).filter(
+            (r) => r.paymentId !== paymentId
+          ),
+        }));
+      }
+      pushToast({ title: 'QR request deleted', variant: 'info' });
+    },
+    [authMode, cloudUser, updateSandboxDataset, pushToast]
+  );
+
   const saveTransaction = useCallback(
     async (input: Omit<Transaction, 'id' | 'ownerId'> & { id?: string }) => {
       if (authMode === 'guest') {
@@ -2541,6 +2854,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         clients: dataset.clients,
         invoices: dataset.invoices,
         payments: dataset.payments,
+        upiPaymentRequests: dataset.upiPaymentRequests ?? [],
         transactions: dataset.transactions,
         notifications: dataset.notifications,
         activityLogs: dataset.activityLogs,
@@ -2574,6 +2888,10 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         recordPayment,
         editPayment,
         deletePayment,
+        createUpiPaymentRequest,
+        verifyAndRecordUpiPaymentRequest,
+        cancelUpiPaymentRequest,
+        deleteUpiPaymentRequest,
         saveTransaction,
         deleteTransaction,
         markNotificationRead,

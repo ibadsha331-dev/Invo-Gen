@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { CreditCard, Download, Edit3, Plus, Receipt, Search, Trash2, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { CreditCard, Download, Edit3, Plus, QrCode, Receipt, Search, Trash2, X } from 'lucide-react';
 import { useAppData } from '../../context/AppDataContext';
 import { CURRENCY_LIST, formatMoney } from '../../lib/currencies';
 import {
@@ -11,11 +11,13 @@ import {
 import { extractReadableError } from '../../lib/firebase';
 import { generatePaymentReceiptPdf } from '../../lib/pdfGenerator';
 import { PaymentReceiptModal } from '../invoices/PaymentReceiptModal';
+import { UpiPendingRequestsCard } from '../payments/UpiPendingRequestsCard';
+import { UpiQrGeneratorModal } from '../payments/UpiQrGeneratorModal';
 import { ClientAvatar, DonutChart, type DonutSegment } from '../ui/DataViz';
 import { AnimatedNumber, InlineSpinner } from '../ui/MotionPrimitives';
 import { ConfirmDialog, EmptyState, ModalPortal, StatusBadge } from '../ui/SharedUi';
 import type { WorkspaceNavTarget } from './DashboardView';
-import type { CurrencyCode, Payment, PaymentMethod } from '../../types/models';
+import type { CurrencyCode, Payment, PaymentMethod, UpiPaymentRequest } from '../../types/models';
 
 const PAYMENT_METHODS: PaymentMethod[] = [
   'UPI',
@@ -50,8 +52,16 @@ function formatDisplayDate(iso?: string): string {
 export const PaymentsView: React.FC<{
   initialOpenRecord?: boolean;
   onClearOpenRecord?: () => void;
+  initialUpiInvoiceId?: string;
+  onClearUpiInvoiceId?: () => void;
   onNavigate?: (target: WorkspaceNavTarget) => void;
-}> = ({ initialOpenRecord = false, onClearOpenRecord, onNavigate }) => {
+}> = ({
+  initialOpenRecord = false,
+  onClearOpenRecord,
+  initialUpiInvoiceId,
+  onClearUpiInvoiceId,
+  onNavigate,
+}) => {
   const {
     businessProfile,
     clients,
@@ -71,6 +81,25 @@ export const PaymentsView: React.FC<{
   const [receiptPayment, setReceiptPayment] = useState<Payment | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Payment | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  // Customizable UPI QR Generator overlay state (never rendered permanently inline)
+  const [upiModalOpen, setUpiModalOpen] = useState(false);
+  const [upiModalInvoiceId, setUpiModalInvoiceId] = useState<string | undefined>(undefined);
+  const [upiModalRequest, setUpiModalRequest] = useState<UpiPaymentRequest | null>(null);
+
+  useEffect(() => {
+    if (!initialUpiInvoiceId) return;
+    setUpiModalInvoiceId(initialUpiInvoiceId);
+    setUpiModalRequest(null);
+    setUpiModalOpen(true);
+    onClearUpiInvoiceId?.();
+  }, [initialUpiInvoiceId, onClearUpiInvoiceId]);
+
+  const openUpiQrGenerator = (invoiceId?: string, request?: UpiPaymentRequest | null) => {
+    setUpiModalInvoiceId(invoiceId);
+    setUpiModalRequest(request ?? null);
+    setUpiModalOpen(true);
+  };
 
   const collectibleInvoices = useMemo(
     () =>
@@ -113,6 +142,10 @@ export const PaymentsView: React.FC<{
   const [formError, setFormError] = useState('');
   const [busy, setBusy] = useState(false);
 
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
+  const consumedOpenRecordRef = useRef(false);
+  const formSnapshotRef = useRef<string | null>(null);
+
   const openNew = (mode: 'invoice' | 'standalone' = 'invoice') => {
     setEditingPay(null);
     setFormError('');
@@ -120,69 +153,119 @@ export const PaymentsView: React.FC<{
       mode === 'invoice' && collectibleInvoices.length === 0 ? 'standalone' : mode;
     setReceiptMode(effectiveMode);
     const first = collectibleInvoices[0];
-    setSelectedInvoiceId(first?.id || '');
-    setSelectedClientId(activeClients[0]?.id || clients[0]?.id || '');
-    setStandaloneCurrency(settings.defaultCurrency);
-    setAmount(effectiveMode === 'invoice' && first ? String(first.outstandingBalance) : '');
-    setPaymentDate(toLocalIsoDate());
-    setMethod(
+    const nextInvId = first?.id || '';
+    const nextClientId = activeClients[0]?.id || clients[0]?.id || '';
+    const nextCurrency = settings.defaultCurrency;
+    const nextAmount = effectiveMode === 'invoice' && first ? String(first.outstandingBalance) : '';
+    const nextDate = toLocalIsoDate();
+    const nextMethod: PaymentMethod =
       effectiveMode === 'invoice'
         ? first?.currency === 'INR'
           ? 'UPI'
           : 'Bank Transfer'
         : settings.defaultCurrency === 'INR'
           ? 'UPI'
-          : 'Bank Transfer'
-    );
+          : 'Bank Transfer';
+    setSelectedInvoiceId(nextInvId);
+    setSelectedClientId(nextClientId);
+    setStandaloneCurrency(nextCurrency);
+    setAmount(nextAmount);
+    setPaymentDate(nextDate);
+    setMethod(nextMethod);
     setReferenceNumber('');
     setNotes('');
     setOpenReceiptAfterSave(effectiveMode === 'standalone');
+    formSnapshotRef.current = JSON.stringify({
+      receiptMode: effectiveMode,
+      selectedInvoiceId: nextInvId,
+      selectedClientId: nextClientId,
+      standaloneCurrency: nextCurrency,
+      amount: nextAmount,
+      paymentDate: nextDate,
+      method: nextMethod,
+      referenceNumber: '',
+      notes: '',
+    });
     setModalOpen(true);
   };
 
   useEffect(() => {
-    if (!initialOpenRecord) return;
-    setEditingPay(null);
-    setFormError('');
-    const effectiveMode = collectibleInvoices.length > 0 ? 'invoice' : 'standalone';
-    setReceiptMode(effectiveMode);
-    const first = collectibleInvoices[0];
-    setSelectedInvoiceId(first?.id || '');
-    setSelectedClientId(activeClients[0]?.id || clients[0]?.id || '');
-    setStandaloneCurrency(settings.defaultCurrency);
-    setAmount(effectiveMode === 'invoice' && first ? String(first.outstandingBalance) : '');
-    setPaymentDate(toLocalIsoDate());
-    setMethod(
-      effectiveMode === 'invoice'
-        ? first?.currency === 'INR'
-          ? 'UPI'
-          : 'Bank Transfer'
-        : settings.defaultCurrency === 'INR'
-          ? 'UPI'
-          : 'Bank Transfer'
-    );
-    setReferenceNumber('');
-    setNotes('');
-    setOpenReceiptAfterSave(effectiveMode === 'standalone');
-    setModalOpen(true);
+    if (!initialOpenRecord) {
+      consumedOpenRecordRef.current = false;
+      return;
+    }
+    if (consumedOpenRecordRef.current) return;
+    consumedOpenRecordRef.current = true;
+    openNew('invoice');
     onClearOpenRecord?.();
-  }, [initialOpenRecord, onClearOpenRecord, collectibleInvoices, activeClients, clients, settings.defaultCurrency]);
+  }, [initialOpenRecord, onClearOpenRecord]);
 
   const openEdit = (pay: Payment) => {
     setEditingPay(pay);
     setFormError('');
-    setReceiptMode(pay.invoiceId ? 'invoice' : 'standalone');
+    const nextMode = pay.invoiceId ? 'invoice' : 'standalone';
+    const nextAmount = String(pay.amount);
+    setReceiptMode(nextMode);
     setSelectedInvoiceId(pay.invoiceId || '');
     setSelectedClientId(pay.clientId);
     setStandaloneCurrency(pay.currency);
-    setAmount(String(pay.amount));
+    setAmount(nextAmount);
     setPaymentDate(pay.paymentDate);
     setMethod(pay.method);
     setReferenceNumber(pay.referenceNumber || '');
     setNotes(pay.notes || '');
     setOpenReceiptAfterSave(false);
+    formSnapshotRef.current = JSON.stringify({
+      receiptMode: nextMode,
+      selectedInvoiceId: pay.invoiceId || '',
+      selectedClientId: pay.clientId,
+      standaloneCurrency: pay.currency,
+      amount: nextAmount,
+      paymentDate: pay.paymentDate,
+      method: pay.method,
+      referenceNumber: pay.referenceNumber || '',
+      notes: pay.notes || '',
+    });
     setModalOpen(true);
   };
+
+  const currentPaymentFormSignature = JSON.stringify({
+    receiptMode,
+    selectedInvoiceId,
+    selectedClientId,
+    standaloneCurrency,
+    amount,
+    paymentDate,
+    method,
+    referenceNumber,
+    notes,
+  });
+  const isPaymentFormDirty =
+    modalOpen &&
+    formSnapshotRef.current !== null &&
+    currentPaymentFormSignature !== formSnapshotRef.current;
+
+  const requestClosePaymentModal = () => {
+    if (busy) return;
+    if (isPaymentFormDirty) {
+      setConfirmDiscardOpen(true);
+    } else {
+      setModalOpen(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!modalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (confirmDiscardOpen) return;
+        e.stopPropagation();
+        requestClosePaymentModal();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
 
   const [pdfBusyId, setPdfBusyId] = useState<string | null>(null);
 
@@ -389,6 +472,13 @@ export const PaymentsView: React.FC<{
         </div>
 
         <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 w-full sm:w-auto">
+          <button
+            type="button"
+            onClick={() => openUpiQrGenerator()}
+            className="flex-1 sm:flex-initial min-h-[44px] sm:min-h-0 justify-center px-3.5 sm:px-4 py-2.5 text-[13px] font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-1.5 transition-all hover:-translate-y-0.5 whitespace-nowrap"
+          >
+            <QrCode className="w-3.5 h-3.5 text-[var(--pri)]" /> Generate UPI QR
+          </button>
           <button
             type="button"
             disabled={clients.length === 0}
@@ -816,7 +906,7 @@ export const PaymentsView: React.FC<{
                   type="button"
                   disabled={busy}
                   aria-label="Close payment modal"
-                  onClick={() => setModalOpen(false)}
+                  onClick={requestClosePaymentModal}
                   className="w-8 h-8 grid place-items-center rounded-full text-[var(--mute)] hover:text-[var(--ink)] hover:bg-[var(--c2)] transition-colors shrink-0 disabled:opacity-50"
                 >
                   <X className="w-4 h-4" />
@@ -1042,7 +1132,7 @@ export const PaymentsView: React.FC<{
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => setModalOpen(false)}
+                  onClick={requestClosePaymentModal}
                   className="min-h-[42px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)]"
                 >
                   Cancel
@@ -1084,6 +1174,21 @@ export const PaymentsView: React.FC<{
         onClose={() => setReceiptPayment(null)}
       />
 
+      <UpiPendingRequestsCard
+        onOpenRequestInGenerator={(req) => openUpiQrGenerator(req.invoiceId || undefined, req)}
+      />
+
+      <UpiQrGeneratorModal
+        open={upiModalOpen}
+        onClose={() => {
+          setUpiModalOpen(false);
+          setUpiModalInvoiceId(undefined);
+          setUpiModalRequest(null);
+        }}
+        initialInvoiceId={upiModalInvoiceId}
+        initialRequest={upiModalRequest}
+      />
+
       <ConfirmDialog
         open={Boolean(deleteTarget)}
         title={
@@ -1120,6 +1225,19 @@ export const PaymentsView: React.FC<{
           } finally {
             setDeleting(false);
           }
+        }}
+      />
+      <ConfirmDialog
+        open={confirmDiscardOpen}
+        title="Discard unsaved payment details?"
+        description="You have unsaved changes in this payment form. Closing now will discard them."
+        confirmLabel="Discard"
+        cancelLabel="Keep Editing"
+        destructive
+        onCancel={() => setConfirmDiscardOpen(false)}
+        onConfirm={() => {
+          setConfirmDiscardOpen(false);
+          setModalOpen(false);
         }}
       />
     </div>
