@@ -1,6 +1,17 @@
 import { CURRENCIES } from './currencies';
 import { addLocalDaysIso, roundCurrency, toLocalIsoDate } from './finance';
-import type { CurrencyCode, DocumentType, InvoiceStatus, TaxMode } from '../types/models';
+import {
+  DEFAULT_CLIENT_SALUTATION,
+  extractLeadingSalutation,
+  normalizeSalutation,
+} from './salutation';
+import type {
+  ClientSalutation,
+  CurrencyCode,
+  DocumentType,
+  InvoiceStatus,
+  TaxMode,
+} from '../types/models';
 
 export function escapeCsvCell(value: string | number | boolean | null | undefined): string {
   if (value === null || value === undefined) return '';
@@ -212,6 +223,7 @@ function parseNumericStrict(
 
 export interface ParsedClientImportRow {
   rowNumber: number;
+  salutation: ClientSalutation;
   name: string;
   company: string;
   email: string;
@@ -273,8 +285,14 @@ export function parseClientsCsv(rawText: string): {
     const statusVal = getCol(record, ['status', 'archived']).toLowerCase();
     const archived = statusVal === 'archived' || statusVal === 'true' || statusVal === 'yes' || statusVal === '1';
 
+    const rawSalutation = getCol(record, ['salutation', 'title', 'prefix', 'honorific']);
+    const salutation: ClientSalutation = rawSalutation
+      ? normalizeSalutation(rawSalutation, DEFAULT_CLIENT_SALUTATION)
+      : extractLeadingSalutation(rawName || '') ?? DEFAULT_CLIENT_SALUTATION;
+
     rows.push({
       rowNumber: i + 1,
+      salutation,
       name,
       company: company === name && !rawName ? '' : company,
       email,
@@ -302,6 +320,7 @@ export interface ParsedInvoiceImportRow {
   rowNumber: number;
   documentType: DocumentType;
   invoiceNumber: string;
+  clientSalutation: ClientSalutation;
   clientName: string;
   clientCompany: string;
   clientEmail: string;
@@ -434,6 +453,17 @@ export function parseInvoicesCsv(
       getCol(record, ['clientemail', 'email', 'customeremail', 'workemail']),
       200
     );
+
+    const rawClientSalutation = getCol(record, [
+      'clientsalutation',
+      'salutation',
+      'clienttitle',
+      'title',
+      'prefix',
+    ]);
+    const clientSalutation: ClientSalutation = rawClientSalutation
+      ? normalizeSalutation(rawClientSalutation, DEFAULT_CLIENT_SALUTATION)
+      : extractLeadingSalutation(clientName || '') ?? DEFAULT_CLIENT_SALUTATION;
 
     if (!invoiceNumber) {
       errors.push({ rowNumber: i + 1, message: 'Missing Invoice Number.' });
@@ -609,6 +639,7 @@ export function parseInvoicesCsv(
       rowNumber: i + 1,
       documentType,
       invoiceNumber,
+      clientSalutation,
       clientName: clientName || clientCompany,
       clientCompany,
       clientEmail,
@@ -632,9 +663,10 @@ export function parseInvoicesCsv(
 }
 
 export const CLIENTS_SAMPLE_CSV = buildCsv(
-  ['Name', 'Company', 'Email', 'Phone', 'Billing Address', 'Country', 'Tax ID', 'Notes'],
+  ['Salutation', 'Name', 'Company', 'Email', 'Phone', 'Billing Address', 'Country', 'Tax ID', 'Notes'],
   [
     [
+      'Mr.',
       'Rohan Kapoor',
       'Kapoor Ventures Pvt Ltd',
       'rohan@kapoorventures.in',
@@ -645,6 +677,7 @@ export const CLIENTS_SAMPLE_CSV = buildCsv(
       'Retainer design client',
     ],
     [
+      'Ms.',
       'Elena Vance',
       'Northstar Labs',
       'elena@northstarlabs.io',
@@ -661,6 +694,7 @@ export const INVOICES_SAMPLE_CSV = buildCsv(
   [
     'Invoice Number',
     'Document Type',
+    'Client Salutation',
     'Client Name',
     'Client Email',
     'Issue Date',
@@ -678,6 +712,7 @@ export const INVOICES_SAMPLE_CSV = buildCsv(
     [
       'INV-2001',
       'invoice',
+      'Mr.',
       'Kapoor Ventures Pvt Ltd',
       'rohan@kapoorventures.in',
       '2026-12-01',
@@ -694,6 +729,7 @@ export const INVOICES_SAMPLE_CSV = buildCsv(
     [
       'INV-2001',
       'invoice',
+      'Mr.',
       'Kapoor Ventures Pvt Ltd',
       'rohan@kapoorventures.in',
       '2026-12-01',
@@ -710,6 +746,7 @@ export const INVOICES_SAMPLE_CSV = buildCsv(
     [
       'QT-2001',
       'quote',
+      'Ms.',
       'Northstar Labs',
       'elena@northstarlabs.io',
       '2026-12-02',

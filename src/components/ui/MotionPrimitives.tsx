@@ -91,108 +91,103 @@ export const SubtleProgressBar: React.FC<{ active: boolean; label?: string }> = 
 };
 
 export const DashboardSkeleton: React.FC = () => (
-  <div className="space-y-4 animate-pulse" aria-label="Refreshing overview">
+  <div className="space-y-6 animate-pulse" aria-label="Refreshing overview">
     {/* Header skeleton */}
-    <div className="flex flex-wrap items-end justify-between gap-4 mb-2">
+    <div className="flex flex-wrap items-end justify-between gap-4">
       <div className="space-y-2">
-        <div className="h-9 w-40 rounded-[12px] bg-[var(--c2)]" />
-        <div className="h-3.5 w-48 rounded-[10px] bg-[var(--c2)]" />
+        <div className="h-8 w-40 rounded-[8px] bg-[var(--c2)]" />
+        <div className="h-3.5 w-52 rounded-[6px] bg-[var(--c2)]" />
       </div>
-      <div className="h-10 w-36 rounded-full bg-[var(--c2)]" />
+      <div className="h-[38px] w-36 rounded-[10px] bg-[var(--c2)]" />
     </div>
 
-    {/* KPI Strip */}
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-      {Array.from({ length: 4 }).map((_, i) => (
-        <div key={i} className="ig-card p-[22px] space-y-3">
-          <div className="h-3 w-20 rounded bg-[var(--c2)]" />
-          <div className="h-8 w-28 rounded bg-[var(--c2)]" />
-          <div className="h-3 w-16 rounded bg-[var(--c2)]" />
-        </div>
-      ))}
+    {/* Top overview strip */}
+    <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+      <div className="xl:col-span-8 ig-card p-6 h-44" />
+      <div className="xl:col-span-4 ig-card p-6 h-44" />
     </div>
 
-    {/* Middle row: Chart + Quick actions */}
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
-      <div className="lg:col-span-8 ig-card p-[22px] h-72" />
-      <div className="lg:col-span-4 ig-card p-[22px] h-72" />
+    {/* Middle row: Chart + Summary */}
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+      <div className="lg:col-span-8 ig-card p-6 h-72" />
+      <div className="lg:col-span-4 ig-card p-6 h-72" />
     </div>
 
     {/* Bottom row: Recent invoices + Recent payments */}
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
-      <div className="lg:col-span-8 ig-card p-[22px] h-64" />
-      <div className="lg:col-span-4 ig-card p-[22px] h-64" />
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+      <div className="lg:col-span-8 ig-card p-6 h-64" />
+      <div className="lg:col-span-4 ig-card p-6 h-64" />
     </div>
   </div>
 );
+
+function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true;
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
 
 export const AnimatedNumber: React.FC<{
   value: number;
   format?: (val: number) => string;
   durationMs?: number;
   className?: string;
-}> = ({ value, format, durationMs = 950, className = '' }) => {
+}> = ({ value, format, durationMs = 720, className = '' }) => {
   const safeTarget = Number.isFinite(value) ? value : 0;
-  const prefersReduced =
-    typeof window !== 'undefined' &&
-    Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
-
+  const clampedDuration = Math.min(900, Math.max(600, durationMs));
   const [displayValue, setDisplayValue] = useState<number>(() =>
-    prefersReduced ? safeTarget : 0
+    prefersReducedMotion() ? safeTarget : 0
   );
-  const currentRef = useRef<number>(prefersReduced ? safeTarget : 0);
-  const targetRef = useRef<number | null>(null);
-  const durationRef = useRef<number>(durationMs);
-  durationRef.current = durationMs;
+  const currentRef = useRef<number>(prefersReducedMotion() ? safeTarget : 0);
+  const prevTargetRef = useRef<number | null>(null);
+  const rafRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (prefersReduced) {
-      currentRef.current = safeTarget;
-      targetRef.current = safeTarget;
-      setDisplayValue(safeTarget);
-      return;
+    if (prevTargetRef.current === safeTarget) return;
+    prevTargetRef.current = safeTarget;
+
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
     }
 
-    if (
-      targetRef.current !== null &&
-      Math.abs(targetRef.current - safeTarget) < 0.0001
-    ) {
-      return;
-    }
-
-    const from = targetRef.current === null ? 0 : currentRef.current;
-    targetRef.current = safeTarget;
-
-    if (Math.abs(from - safeTarget) < 0.0001) {
+    if (prefersReducedMotion()) {
       currentRef.current = safeTarget;
       setDisplayValue(safeTarget);
       return;
     }
 
-    let rafId = 0;
+    const startValue = currentRef.current;
+    const delta = safeTarget - startValue;
+    if (Math.abs(delta) < 0.0001) {
+      currentRef.current = safeTarget;
+      setDisplayValue(safeTarget);
+      return;
+    }
+
     const startTime = performance.now();
-    const activeDuration = Math.max(250, durationRef.current);
-
-    const step = (now: number) => {
+    const tick = (now: number) => {
       const elapsed = now - startTime;
-      const progress = Math.min(1, elapsed / activeDuration);
-      const eased = 1 - Math.pow(1 - progress, 4);
-      const next = from + (safeTarget - from) * eased;
+      const t = Math.min(1, Math.max(0, elapsed / clampedDuration));
+      // Ease-out cubic: brisk start, calm settle on final financial figure
+      const eased = 1 - Math.pow(1 - t, 3);
+      const next = t >= 1 ? safeTarget : startValue + delta * eased;
       currentRef.current = next;
       setDisplayValue(next);
-      if (progress < 1) {
-        rafId = window.requestAnimationFrame(step);
+      if (t < 1) {
+        rafRef.current = window.requestAnimationFrame(tick);
       } else {
-        currentRef.current = safeTarget;
-        setDisplayValue(safeTarget);
+        rafRef.current = null;
       }
     };
 
-    rafId = window.requestAnimationFrame(step);
+    rafRef.current = window.requestAnimationFrame(tick);
     return () => {
-      if (rafId) window.cancelAnimationFrame(rafId);
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
     };
-  }, [safeTarget, prefersReduced]);
+  }, [safeTarget, clampedDuration]);
 
   const text = format
     ? format(displayValue)
@@ -200,4 +195,3 @@ export const AnimatedNumber: React.FC<{
 
   return <span className={`font-inter-num tabular-nums ${className}`}>{text}</span>;
 };
-

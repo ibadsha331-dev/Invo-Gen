@@ -5,6 +5,7 @@ import {
   calculateLineItem,
   calculateInvoiceTotals,
   computeInvoiceStatus,
+  computeNextAvailableDocNumber,
   computeNextInvoiceNumber,
   computeNextQuoteNumber,
   computeNextReceiptNumber,
@@ -256,6 +257,21 @@ test('invoice lifecycle transitions: Draft -> Sent -> Partially Paid -> Paid & O
 test('invoice number generator formats prefix and zero-padded counter', () => {
   assert.equal(computeNextInvoiceNumber('INV', 1), 'INV-0001');
   assert.equal(computeNextInvoiceNumber('STUDIO', 42), 'STUDIO-0042');
+});
+
+test('computeNextAvailableDocNumber skips duplicates case-insensitively and applies fallback prefix', () => {
+  assert.deepEqual(
+    computeNextAvailableDocNumber('INV', 1001, ['inv-1001', 'INV-1002', 'INV-1004']),
+    { number: 'INV-1003', sequence: 1003 }
+  );
+  assert.deepEqual(
+    computeNextAvailableDocNumber('  ', 5, ['QT-0005'], 'QT'),
+    { number: 'QT-0006', sequence: 6 }
+  );
+  assert.deepEqual(
+    computeNextAvailableDocNumber('EST', 0, []),
+    { number: 'EST-0001', sequence: 1 }
+  );
 });
 
 test('analytics isolates currencies, excludes Draft/Cancelled, and avoids double counting payments', () => {

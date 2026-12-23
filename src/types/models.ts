@@ -22,6 +22,16 @@ export type InvoiceTemplateId =
 
 export type DocumentType = 'invoice' | 'quote';
 
+export type ClientSalutation =
+  | 'Mr.'
+  | 'Mrs.'
+  | 'Ms.'
+  | 'Miss'
+  | 'Dr.'
+  | 'Prof.'
+  | 'Mx.'
+  | 'None';
+
 export type InvoiceStatus =
   | 'Draft'
   | 'Sent'
@@ -110,6 +120,7 @@ export interface BusinessProfile {
 export interface Client {
   id: string;
   ownerId: string;
+  salutation?: ClientSalutation;
   name: string;
   company?: string;
   email?: string;
@@ -135,6 +146,7 @@ export interface BusinessSnapshot {
 }
 
 export interface ClientSnapshot {
+  salutation?: ClientSalutation;
   name: string;
   company?: string;
   email?: string;

@@ -27,11 +27,18 @@ import {
   toLocalIsoDate,
 } from '../../lib/finance';
 import { extractReadableError } from '../../lib/firebase';
+import {
+  CLIENT_SALUTATIONS,
+  DEFAULT_CLIENT_SALUTATION,
+  formatClientName,
+  formatClientPrimaryLabel,
+  normalizeSalutation,
+} from '../../lib/salutation';
 import { CsvImportModal } from '../modals/CsvImportModal';
 import { ClientAvatar } from '../ui/DataViz';
 import { InlineSpinner } from '../ui/MotionPrimitives';
 import { ConfirmDialog, EmptyState, ModalPortal, StatusBadge } from '../ui/SharedUi';
-import type { Client } from '../../types/models';
+import type { Client, ClientSalutation } from '../../types/models';
 import type { WorkspaceNavTarget } from './DashboardView';
 
 export const ClientsView: React.FC<{
@@ -78,6 +85,7 @@ export const ClientsView: React.FC<{
   const [archivingId, setArchivingId] = useState<string | null>(null);
 
   // Form state
+  const [salutation, setSalutation] = useState<ClientSalutation>(DEFAULT_CLIENT_SALUTATION);
   const [name, setName] = useState('');
   const [company, setCompany] = useState('');
   const [email, setEmail] = useState('');
@@ -96,7 +104,9 @@ export const ClientsView: React.FC<{
   const openModal = (client?: Client) => {
     setFormError('');
     if (client) {
+      const resolvedSalutation = normalizeSalutation(client.salutation);
       setEditingClient(client);
+      setSalutation(resolvedSalutation);
       setName(client.name);
       setCompany(client.company || '');
       setEmail(client.email || '');
@@ -106,6 +116,7 @@ export const ClientsView: React.FC<{
       setTaxNumber(client.taxNumber || '');
       setNotes(client.notes || '');
       formSnapshotRef.current = JSON.stringify({
+        salutation: resolvedSalutation,
         name: client.name,
         company: client.company || '',
         email: client.email || '',
@@ -117,6 +128,7 @@ export const ClientsView: React.FC<{
       });
     } else {
       setEditingClient(null);
+      setSalutation(DEFAULT_CLIENT_SALUTATION);
       setName('');
       setCompany('');
       setEmail('');
@@ -126,6 +138,7 @@ export const ClientsView: React.FC<{
       setTaxNumber('');
       setNotes('');
       formSnapshotRef.current = JSON.stringify({
+        salutation: DEFAULT_CLIENT_SALUTATION,
         name: '',
         company: '',
         email: '',
@@ -151,6 +164,7 @@ export const ClientsView: React.FC<{
   }, [initialOpenNew, onClearOpenNew]);
 
   const currentClientFormSig = JSON.stringify({
+    salutation,
     name,
     company,
     email,
@@ -187,9 +201,11 @@ export const ClientsView: React.FC<{
     return () => window.removeEventListener('keydown', onKeyDown);
   });
 
+  const saveInFlightRef = React.useRef(false);
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (saving) return;
+    if (saving || saveInFlightRef.current) return;
     setFormError('');
     const trimmedName = name.trim();
     const trimmedCompany = company.trim();
@@ -210,7 +226,7 @@ export const ClientsView: React.FC<{
       : undefined;
     if (duplicateByEmail) {
       setFormError(
-        `A client with email "${trimmedEmail}" already exists (${duplicateByEmail.company || duplicateByEmail.name}).`
+        `A client with email "${trimmedEmail}" already exists (${formatClientPrimaryLabel(duplicateByEmail)}).`
       );
       return;
     }
@@ -223,15 +239,17 @@ export const ClientsView: React.FC<{
       );
       if (duplicateByIdentity) {
         setFormError(
-          `A client record for "${trimmedCompany || trimmedName}" already exists.`
+          `A client record for "${trimmedCompany || formatClientName(trimmedName, salutation)}" already exists.`
         );
         return;
       }
     }
+    saveInFlightRef.current = true;
     setSaving(true);
     try {
       const saved = await saveClient({
         id: editingClient?.id,
+        salutation: normalizeSalutation(salutation),
         name,
         company,
         email,
@@ -249,6 +267,7 @@ export const ClientsView: React.FC<{
     } catch (err) {
       setFormError(extractReadableError(err, 'Unable to save client.'));
     } finally {
+      saveInFlightRef.current = false;
       setSaving(false);
     }
   };
@@ -274,8 +293,10 @@ export const ClientsView: React.FC<{
       .filter((c) => {
         if (!search.trim()) return true;
         const q = search.toLowerCase();
+        const formattedName = formatClientName(c.name, c.salutation).toLowerCase();
         return (
           c.name.toLowerCase().includes(q) ||
+          formattedName.includes(q) ||
           (c.company || '').toLowerCase().includes(q) ||
           (c.email || '').toLowerCase().includes(q)
         );
@@ -288,14 +309,17 @@ export const ClientsView: React.FC<{
         if (sortBy === 'billed') return b.summary.primary.billed - a.summary.primary.billed;
         if (sortBy === 'outstanding')
           return b.summary.primary.outstanding - a.summary.primary.outstanding;
-        return (a.client.company || a.client.name).localeCompare(b.client.company || b.client.name);
+        return formatClientPrimaryLabel(a.client).localeCompare(
+          formatClientPrimaryLabel(b.client)
+        );
       });
   }, [clients, showArchived, search, sortBy, invoices, settings.defaultCurrency]);
 
   const handleExportCsv = () => {
     const csv = buildCsv(
-      ['Name', 'Company', 'Email', 'Phone', 'Billing Address', 'Country', 'Tax ID', 'Notes', 'Invoices', 'Status'],
+      ['Salutation', 'Name', 'Company', 'Email', 'Phone', 'Billing Address', 'Country', 'Tax ID', 'Notes', 'Invoices', 'Status'],
       enrichedClients.map(({ client, summary }) => [
+        normalizeSalutation(client.salutation),
         client.name,
         client.company || '',
         client.email || '',
@@ -326,7 +350,8 @@ export const ClientsView: React.FC<{
     );
     const clientInvoices = invoices.filter((i) => i.clientId === profileClient.id);
     const clientPayments = payments.filter((p) => p.clientId === profileClient.id);
-    const displayName = profileClient.company || profileClient.name;
+    const displayName = formatClientPrimaryLabel(profileClient);
+    const formattedContactName = formatClientName(profileClient.name, profileClient.salutation);
 
     return (
       <>
@@ -339,13 +364,13 @@ export const ClientsView: React.FC<{
             <ArrowLeft className="w-4 h-4" />
             Back to Clients
           </button>
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => openModal(profileClient)}
-              className="min-h-[40px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] hover:border-[var(--pri)] inline-flex items-center gap-1.5 transition-all"
+              className="ig-btn-secondary"
             >
-              <Edit3 className="w-3.5 h-3.5" /> Edit Client
+              <Edit3 className="w-3.5 h-3.5" /> Edit client
             </button>
             <button
               type="button"
@@ -354,16 +379,16 @@ export const ClientsView: React.FC<{
                   ? onQuickCreateInvoiceForClient(profileClient.id)
                   : onNavigate({ page: 'invoices', action: 'new' })
               }
-              className="min-h-[40px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center gap-1.5 transition-all hover:-translate-y-0.5"
+              className="ig-btn-primary"
             >
-              <FilePlus2 className="w-3.5 h-3.5" /> Create Invoice
+              <FilePlus2 className="w-3.5 h-3.5" /> Create invoice
             </button>
           </div>
         </div>
 
         {/* Client Header & Financials */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
-          <div className="lg:col-span-5 ig-card p-4 sm:p-[22px] space-y-4 min-w-0">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div className="lg:col-span-5 ig-card p-5 sm:p-6 space-y-4 min-w-0">
             <div className="flex items-center gap-3.5 min-w-0">
               <ClientAvatar name={displayName} />
               <div className="min-w-0">
@@ -372,7 +397,7 @@ export const ClientsView: React.FC<{
                 </h2>
                 {profileClient.company && (
                   <p className="text-xs text-[var(--mute)] break-words">
-                    Primary Contact: {profileClient.name}
+                    Primary Contact: {formattedContactName}
                   </p>
                 )}
               </div>
@@ -525,58 +550,56 @@ export const ClientsView: React.FC<{
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       {profileClient ? (
         renderProfileView()
       ) : (
         <>
-      {/* Page Header (.ph) */}
-      <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
+      {/* Page Header */}
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="font-display font-bold text-[30px] sm:text-[36px] leading-[1.1] tracking-[-0.025em] text-[var(--ink)]">
-            Clients
-          </h1>
-          <p className="text-[var(--mute)] mt-1.5 text-sm font-inter-num">
+          <h1 className="ig-page-title">Clients</h1>
+          <p className="ig-page-subtitle font-inter-num">
             {enrichedClients.length} {enrichedClients.length === 1 ? 'client' : 'clients'}
           </p>
         </div>
 
-        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 sm:gap-2.5 w-full sm:w-auto">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto">
           <button
             type="button"
             onClick={() => setImportOpen(true)}
-            className="min-h-[42px] sm:min-h-0 justify-center px-3.5 sm:px-4 py-2.5 text-[13px] font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-1.5 transition-all hover:-translate-y-0.5 whitespace-nowrap"
+            className="ig-btn-secondary"
           >
             <Upload className="w-3.5 h-3.5 text-[var(--mute)]" /> Import CSV
           </button>
           <button
             type="button"
             onClick={handleExportCsv}
-            className="min-h-[42px] sm:min-h-0 justify-center px-3.5 sm:px-4 py-2.5 text-[13px] font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-1.5 transition-all hover:-translate-y-0.5 whitespace-nowrap"
+            className="ig-btn-secondary"
           >
             <Download className="w-3.5 h-3.5 text-[var(--mute)]" /> Export CSV
           </button>
           <button
             type="button"
             onClick={() => openModal()}
-            className="col-span-2 sm:col-span-1 w-full sm:w-auto min-h-[44px] sm:min-h-0 justify-center px-[18px] py-2.5 text-[14px] font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center gap-2 transition-all hover:-translate-y-0.5 whitespace-nowrap shrink-0"
+            className="ig-btn-primary col-span-2 sm:col-span-1 w-full sm:w-auto"
           >
-            <Plus className="w-[18px] h-[18px]" /> Add client
+            <Plus className="w-4 h-4" /> Add client
           </button>
         </div>
       </div>
 
-      {/* Search & Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="relative w-full sm:w-[300px]">
-          <Search className="w-4 h-4 text-[var(--mute)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+      {/* Connected Search & Sort Toolbar */}
+      <div className="ig-card p-3 sm:p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="relative w-full sm:w-[320px]">
+          <Search className="w-4 h-4 text-[var(--mute)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="search"
             aria-label="Search clients"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search clients"
-            className="w-full pl-10 pr-3.5 py-2.5 text-sm rounded-[12px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] placeholder-[var(--mute)] focus:outline-none focus:border-[var(--pri)]"
+            placeholder="Search clients..."
+            className="w-full h-[38px] pl-9 pr-3 text-[13px] rounded-[10px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] placeholder-[var(--mute)] focus:outline-none focus:border-[var(--pri)] focus:bg-[var(--card)] transition-colors"
           />
         </div>
 
@@ -585,13 +608,13 @@ export const ClientsView: React.FC<{
             aria-label="Sort clients"
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as 'name' | 'billed' | 'outstanding')}
-            className="flex-1 sm:flex-initial px-3.5 py-2 text-xs rounded-full bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] focus:outline-none focus:border-[var(--pri)]"
+            className="flex-1 sm:flex-initial h-[38px] px-3 text-xs font-medium rounded-[10px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] focus:outline-none focus:border-[var(--pri)]"
           >
             <option value="name">Sort: Name</option>
             <option value="billed">Sort: Highest Billed</option>
             <option value="outstanding">Sort: Highest Outstanding</option>
           </select>
-          <label className="inline-flex items-center gap-2 text-xs text-[var(--mute)] cursor-pointer py-1">
+          <label className="inline-flex items-center gap-2 text-xs text-[var(--mute)] cursor-pointer py-1 select-none">
             <input
               type="checkbox"
               checked={showArchived}
@@ -603,7 +626,7 @@ export const ClientsView: React.FC<{
         </div>
       </div>
 
-      {/* 3-Column Client Card Grid (.g3) */}
+      {/* Client Directory Table (Desktop) + Compact List (Mobile) */}
       {enrichedClients.length === 0 ? (
         <EmptyState
           title="No clients match your filter"
@@ -624,113 +647,205 @@ export const ClientsView: React.FC<{
           icon={<Users className="w-8 h-8" />}
         />
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
-          {enrichedClients.map(({ client, summary }) => {
-            const displayName = client.company || client.name;
-            const billed = summary.primary.billed;
-            const outstanding = summary.primary.outstanding;
-            const paidPct = billed > 0 ? Math.max(0, Math.min(100, 100 - (outstanding / billed) * 100)) : 0;
-
-            return (
-              <div
-                key={client.id}
-                role="button"
-                tabIndex={0}
-                onClick={() => setSelectedClientId(client.id)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') setSelectedClientId(client.id);
-                }}
-                className="ig-card p-4 sm:p-[22px] grid gap-4 sm:gap-[18px] cursor-pointer box-hover group min-w-0"
-              >
-                {/* Card Header with Avatar + Actions */}
-                <div className="flex items-center gap-3 min-w-0">
-                  <ClientAvatar name={displayName} />
-                  <div className="flex-1 min-w-0">
-                    <b className="block font-semibold text-[var(--ink)] truncate group-hover:text-[var(--pri)] transition-colors">
-                      {displayName}
-                    </b>
-                    <small className="block text-xs text-[var(--mute)] truncate">
-                      {client.email || client.name || client.country || 'Client'}
-                      {client.archived ? ' · Archived' : ''}
-                    </small>
+        <div className="ig-card overflow-hidden">
+          {/* Mobile Compact List */}
+          <div className="md:hidden divide-y divide-[var(--line)]">
+            {enrichedClients.map(({ client, summary }) => {
+              const displayName = formatClientPrimaryLabel(client);
+              const formattedContact = formatClientName(client.name, client.salutation);
+              const billed = summary.primary.billed;
+              const outstanding = summary.primary.outstanding;
+              const extraCurrencies = summary.byCurrency
+                .map((r) => r.currency)
+                .filter((code) => code !== settings.defaultCurrency);
+              return (
+                <div
+                  key={client.id}
+                  onClick={() => setSelectedClientId(client.id)}
+                  className="p-4 flex items-center justify-between gap-3 active:bg-[var(--c2)]/60 cursor-pointer"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <ClientAvatar name={displayName} className="!rounded-[8px]" />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <b className="text-[13.5px] font-semibold text-[var(--ink)] truncate">
+                          {displayName}
+                        </b>
+                        {extraCurrencies.length > 0 && (
+                          <span
+                            title={`Also billed in ${extraCurrencies.join(', ')}`}
+                            className="px-1.5 py-0.5 text-[10px] font-medium rounded-full bg-[var(--pri-soft)] text-[var(--pri)] shrink-0"
+                          >
+                            +{extraCurrencies.join('/')}
+                          </span>
+                        )}
+                      </div>
+                      <small className="block text-[11.5px] text-[var(--mute)] truncate">
+                        {client.email || (client.company ? formattedContact : client.country) || 'Client'}
+                        {client.archived ? ' · Archived' : ''}
+                      </small>
+                    </div>
                   </div>
-
-                  {/* Inline Quick Actions */}
-                  <div
-                    className="flex items-center gap-0.5 opacity-100 [@media(hover:hover)]:lg:opacity-0 [@media(hover:hover)]:lg:group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <button
-                      type="button"
-                      aria-label={`Edit ${displayName}`}
-                      title="Edit client"
-                      onClick={() => openModal(client)}
-                      className="min-w-[36px] min-h-[36px] sm:min-w-[32px] sm:min-h-[32px] grid place-items-center rounded-full text-[var(--mute)] hover:text-[var(--pri)] hover:bg-[var(--c2)] transition-colors"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={archivingId === client.id}
-                      aria-label={client.archived ? `Restore ${displayName}` : `Archive ${displayName}`}
-                      title={client.archived ? 'Restore client' : 'Archive client'}
-                      onClick={() => void handleToggleArchive(client)}
-                      className="min-w-[36px] min-h-[36px] sm:min-w-[32px] sm:min-h-[32px] grid place-items-center rounded-full text-[var(--mute)] hover:text-[var(--warn)] hover:bg-[var(--c2)] disabled:opacity-45 transition-colors"
-                    >
-                      {client.archived ? (
-                        <RotateCcw className="w-3.5 h-3.5" />
-                      ) : (
-                        <Archive className="w-3.5 h-3.5" />
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`Delete ${displayName}`}
-                      title="Delete client"
-                      onClick={() => setConfirmDeleteId(client.id)}
-                      className="min-w-[36px] min-h-[36px] sm:min-w-[32px] sm:min-h-[32px] grid place-items-center rounded-full text-[var(--mute)] hover:text-[var(--bad)] hover:bg-[var(--c2)] transition-colors"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-
-                {/* 3 Metrics Row (.cs) */}
-                <div className="grid grid-cols-3 gap-2 sm:gap-3 justify-between">
-                  <div className="min-w-0">
-                    <small className="block text-[11px] sm:text-xs text-[var(--mute)]">Invoices</small>
-                    <b className="font-semibold text-[14px] sm:text-base text-[var(--ink)] font-inter-num">
-                      {summary.invoiceCount}
-                    </b>
-                  </div>
-                  <div className="min-w-0">
-                    <small className="block text-[11px] sm:text-xs text-[var(--mute)]">Billed</small>
-                    <b className="font-semibold text-[13px] min-[420px]:text-sm sm:text-base text-[var(--ink)] font-inter-num truncate block">
+                  <div className="text-right shrink-0">
+                    <b className="block font-inter-num text-[13.5px] font-semibold text-[var(--ink)]">
                       {formatMoney(billed, settings.defaultCurrency)}
                     </b>
-                  </div>
-                  <div className="min-w-0">
-                    <small className="block text-[11px] sm:text-xs text-[var(--mute)]">Outstanding</small>
-                    <b
-                      className={`font-semibold text-[13px] min-[420px]:text-sm sm:text-base font-inter-num truncate block ${
-                        outstanding > 0 ? 'text-[var(--bad)]' : 'text-[var(--ink)]'
+                    <small
+                      className={`block font-inter-num text-[11px] ${
+                        outstanding > 0 ? 'text-[var(--bad)] font-medium' : 'text-[var(--mute)]'
                       }`}
                     >
-                      {formatMoney(outstanding, settings.defaultCurrency)}
-                    </b>
+                      {outstanding > 0
+                        ? `Due ${formatMoney(outstanding, settings.defaultCurrency)}`
+                        : `${summary.invoiceCount} inv`}
+                    </small>
                   </div>
                 </div>
+              );
+            })}
+          </div>
 
-                {/* Collection Meter (.mt) */}
-                <div className="h-[7px] rounded-full bg-[var(--c2)] overflow-hidden">
-                  <div
-                    className="h-full rounded-full bg-[var(--pri)] ig-meter-bar"
-                    style={{ width: `${paidPct}%` }}
-                  />
-                </div>
-              </div>
-            );
-          })}
+          {/* Desktop Data-Dense Table */}
+          <div className="hidden md:block overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-[var(--c2)]/65 border-b border-[var(--line)] text-[11.5px] font-medium text-[var(--mute)] uppercase tracking-[0.04em]">
+                  <th className="px-5 py-3 font-medium">Client</th>
+                  <th className="px-4 py-3 font-medium">Company / Contact</th>
+                  <th className="px-4 py-3 font-medium">Email</th>
+                  <th className="px-4 py-3 font-medium text-right">Invoices</th>
+                  <th className="px-4 py-3 font-medium text-right">Total invoiced</th>
+                  <th className="px-4 py-3 font-medium text-right">Outstanding</th>
+                  <th className="px-4 py-3 font-medium w-[120px]">Collection</th>
+                  <th className="px-5 py-3 font-medium text-right w-[118px]">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--line)]">
+                {enrichedClients.map(({ client, summary }) => {
+                  const displayName = formatClientPrimaryLabel(client);
+                  const formattedContact = formatClientName(client.name, client.salutation);
+                  const billed = summary.primary.billed;
+                  const outstanding = summary.primary.outstanding;
+                  const paidPct = billed > 0 ? Math.max(0, Math.min(100, 100 - (outstanding / billed) * 100)) : 0;
+                  const extraCurrencies = summary.byCurrency
+                    .map((r) => r.currency)
+                    .filter((code) => code !== settings.defaultCurrency);
+
+                  return (
+                    <tr
+                      key={client.id}
+                      tabIndex={0}
+                      onClick={() => setSelectedClientId(client.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') setSelectedClientId(client.id);
+                      }}
+                      className="group cursor-pointer hover:bg-[var(--pri-soft)]/50 transition-colors"
+                    >
+                      <td className="px-5 py-3.5 whitespace-nowrap">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <ClientAvatar name={displayName} className="!w-8 !h-8 !rounded-[8px] !text-[11px]" />
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="text-[13.5px] font-semibold text-[var(--ink)] group-hover:text-[var(--pri)] transition-colors truncate max-w-[180px]">
+                                {displayName}
+                              </span>
+                              {extraCurrencies.length > 0 && (
+                                <span
+                                  title={`Also billed in ${extraCurrencies.join(', ')}`}
+                                  className="px-1.5 py-0.5 text-[10px] font-medium rounded-full bg-[var(--pri-soft)] text-[var(--pri)] shrink-0"
+                                >
+                                  +{extraCurrencies.join('/')}
+                                </span>
+                              )}
+                            </div>
+                            {client.archived && (
+                              <span className="inline-block text-[10.5px] font-medium text-[var(--mute)]">
+                                Archived
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3.5 text-[13px] text-[var(--ink)] whitespace-nowrap max-w-[180px] truncate">
+                        {client.company ? formattedContact : client.country || '—'}
+                      </td>
+                      <td className="px-4 py-3.5 text-[12.5px] text-[var(--mute)] whitespace-nowrap max-w-[220px] truncate">
+                        {client.email || '—'}
+                      </td>
+                      <td className="px-4 py-3.5 text-right font-inter-num text-[13px] font-medium text-[var(--ink)] whitespace-nowrap">
+                        {summary.invoiceCount}
+                      </td>
+                      <td className="px-4 py-3.5 text-right font-inter-num text-[13px] font-semibold text-[var(--ink)] whitespace-nowrap">
+                        {formatMoney(billed, settings.defaultCurrency)}
+                      </td>
+                      <td
+                        className={`px-4 py-3.5 text-right font-inter-num text-[13px] font-semibold whitespace-nowrap ${
+                          outstanding > 0 ? 'text-[var(--bad)]' : 'text-[var(--mute)]'
+                        }`}
+                      >
+                        {formatMoney(outstanding, settings.defaultCurrency)}
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <div className="flex items-center gap-2">
+                          <div className="flex-1 h-[5px] rounded-full bg-[var(--c2)] overflow-hidden">
+                            <div
+                              className="h-full rounded-full transition-[width] duration-500 ease-out"
+                              style={{
+                                width: `${paidPct}%`,
+                                backgroundColor: '#4869B2',
+                              }}
+                            />
+                          </div>
+                          <span className="font-inter-num text-[11px] text-[var(--mute)] w-7 text-right">
+                            {billed > 0 ? `${Math.round(paidPct)}%` : '—'}
+                          </span>
+                        </div>
+                      </td>
+                      <td
+                        className="px-5 py-3.5 text-right whitespace-nowrap"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="inline-flex items-center justify-end gap-0.5">
+                          <button
+                            type="button"
+                            aria-label={`Edit ${displayName}`}
+                            title="Edit client"
+                            onClick={() => openModal(client)}
+                            className="ig-btn-icon hover:text-[var(--pri)]"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={archivingId === client.id}
+                            aria-label={client.archived ? `Restore ${displayName}` : `Archive ${displayName}`}
+                            title={client.archived ? 'Restore client' : 'Archive client'}
+                            onClick={() => void handleToggleArchive(client)}
+                            className="ig-btn-icon hover:text-[var(--warn)] disabled:opacity-45"
+                          >
+                            {client.archived ? (
+                              <RotateCcw className="w-3.5 h-3.5" />
+                            ) : (
+                              <Archive className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Delete ${displayName}`}
+                            title="Delete client"
+                            onClick={() => setConfirmDeleteId(client.id)}
+                            className="ig-btn-icon hover:text-[var(--bad)]"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
         </>
@@ -769,19 +884,39 @@ export const ClientsView: React.FC<{
                 </p>
               )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div>
-                  <label htmlFor="cli-name" className={labelCls}>
-                    Contact Name *
-                  </label>
-                  <input
-                    id="cli-name"
-                    required
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    className={inputCls}
-                  />
+                <div className="sm:col-span-2 grid grid-cols-[108px_1fr] sm:grid-cols-[112px_1fr] gap-2.5">
+                  <div>
+                    <label htmlFor="cli-salutation" className={labelCls}>
+                      Salutation
+                    </label>
+                    <select
+                      id="cli-salutation"
+                      value={salutation}
+                      onChange={(e) => setSalutation(e.target.value as ClientSalutation)}
+                      className={inputCls}
+                    >
+                      {CLIENT_SALUTATIONS.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="cli-name" className={labelCls}>
+                      Client Name *
+                    </label>
+                    <input
+                      id="cli-name"
+                      required
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder="Ibrahim Badusha"
+                      className={inputCls}
+                    />
+                  </div>
                 </div>
-                <div>
+                <div className="sm:col-span-2">
                   <label htmlFor="cli-company" className={labelCls}>
                     Company Name
                   </label>
@@ -875,7 +1010,7 @@ export const ClientsView: React.FC<{
                 <button
                   type="submit"
                   disabled={saving}
-                  className="min-h-[42px] sm:min-h-0 px-5 py-2 text-xs font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center gap-1.5 disabled:opacity-60"
+                  className="ig-btn-primary min-h-[42px] sm:min-h-0 px-5 py-2 text-xs inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
                 >
                   {saving && <InlineSpinner />}
                   {saving ? 'Saving...' : editingClient ? 'Save Changes' : 'Create Client'}

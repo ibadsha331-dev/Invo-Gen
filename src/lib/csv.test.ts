@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { calculateInvoiceTotals, normalizeItemsWithTotals } from './finance';
 import { parseClientsCsv, parseInvoicesCsv } from './csv';
+import { stripLeadingSalutation } from './salutation';
 
 test('parseClientsCsv supports Work Email / Client Email aliases and detects rows missing names', () => {
   const csv = [
@@ -163,3 +164,23 @@ test('parseClientsCsv flags malformed non-empty email addresses', () => {
   assert.match(res.errors[0].message, /Invalid email address/);
 });
 
+test('parseInvoicesCsv extracts salutation-prefixed client names for matching and reports exact row numbers on errors', () => {
+  const csv = [
+    'Invoice Number,Client Name,Company,Issue Date,Due Date,Item Description,Quantity,Unit Price',
+    'INV-9001,Dr. Maya Patel,Apex Clinics,2026-07-01,2026-07-15,Audit,1,1200',
+    'INV-9002,,,2026-07-02,2026-07-16,Missing Client,1,500',
+  ].join('\n');
+
+  const parsed = parseInvoicesCsv(csv, {
+    currency: 'INR',
+    taxRate: 18,
+    paymentTerms: 'Net 15',
+  });
+
+  assert.equal(parsed.rows.length, 1);
+  assert.equal(parsed.rows[0].clientSalutation, 'Dr.');
+  assert.equal(stripLeadingSalutation(parsed.rows[0].clientName), 'Maya Patel');
+  assert.equal(parsed.errors.length, 1);
+  assert.equal(parsed.errors[0].rowNumber, 3);
+  assert.match(parsed.errors[0].message, /Missing Client Name or Company/);
+});

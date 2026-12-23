@@ -324,6 +324,52 @@ export function computeNextQuoteNumber(prefix = 'QT', nextNumber = 1001): string
   return `${cleanPrefix}-${padded}`;
 }
 
+export function computeNextAvailableDocNumber(
+  prefix: string,
+  nextNumber: number,
+  existingNumbers: Iterable<string>,
+  fallbackPrefix = 'INV'
+): { number: string; sequence: number } {
+  const cleanPrefix = (prefix || fallbackPrefix).trim() || fallbackPrefix;
+  const used = new Set<string>();
+  for (const num of existingNumbers) {
+    const key = String(num || '').trim().toLowerCase();
+    if (key) used.add(key);
+  }
+  let seq = Math.max(1, Math.floor(Number(nextNumber) || 1));
+  let candidate = `${cleanPrefix}-${String(seq).padStart(4, '0')}`;
+  let guard = 0;
+  while (used.has(candidate.toLowerCase()) && guard < 10_000) {
+    seq += 1;
+    candidate = `${cleanPrefix}-${String(seq).padStart(4, '0')}`;
+    guard += 1;
+  }
+  return { number: candidate, sequence: seq };
+}
+
+/**
+ * Returns true only when a newly saved document number matches the expected
+ * prefix + numeric sequence pattern at or above the current counter value.
+ * Manually typed custom numbers (e.g. "PO-ALPHA-9") leave the auto-counter intact.
+ */
+export function shouldAdvanceDocumentCounter(
+  savedNumber: string,
+  prefix: string,
+  currentNextNumber: number,
+  fallbackPrefix = 'INV'
+): number | null {
+  const cleanPrefix = (prefix || fallbackPrefix).trim() || fallbackPrefix;
+  const trimmed = (savedNumber || '').trim();
+  const escaped = cleanPrefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = new RegExp(`^${escaped}-(\\d+)$`, 'i').exec(trimmed);
+  if (!match) return null;
+  const parsed = Math.floor(Number(match[1]));
+  if (!Number.isFinite(parsed) || parsed < 1) return null;
+  const current = Math.max(1, Math.floor(Number(currentNextNumber) || 1));
+  if (parsed < current) return null;
+  return parsed + 1;
+}
+
 export function getPaymentReceiptNumber(payment: Pick<Payment, 'id' | 'receiptNumber'>): string {
   if (payment.receiptNumber && payment.receiptNumber.trim()) {
     return payment.receiptNumber.trim();

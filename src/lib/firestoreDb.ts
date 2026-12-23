@@ -391,8 +391,10 @@ export async function ensureFirestoreUserBootstrap(
 
     if (rebuildBizDoc) {
       try {
-        await deleteDoc(bizRef);
-        await setDoc(bizRef, rebuildBizDoc);
+        const repairBatch = writeBatch(db);
+        repairBatch.delete(bizRef);
+        repairBatch.set(bizRef, rebuildBizDoc);
+        await repairBatch.commit();
       } catch (error) {
         console.warn('Non-destructive business profile schema repair skipped:', error);
       }
@@ -400,8 +402,10 @@ export async function ensureFirestoreUserBootstrap(
 
     if (rebuildSettingsDoc) {
       try {
-        await deleteDoc(settingsRef);
-        await setDoc(settingsRef, rebuildSettingsDoc);
+        const repairBatch = writeBatch(db);
+        repairBatch.delete(settingsRef);
+        repairBatch.set(settingsRef, rebuildSettingsDoc);
+        await repairBatch.commit();
       } catch (error) {
         console.warn('Non-destructive settings schema repair skipped:', error);
       }
@@ -817,12 +821,14 @@ export async function upsertBusinessProfileFirestore(
       const existingData = snap.data() as Record<string, unknown>;
       if (needsBusinessProfileSchemaRepair(existingData, uid)) {
         const merged = { ...mapBusinessProfileDoc(uid, existingData), ...patch };
-        await deleteDoc(ref);
-        await setDoc(ref, {
+        const repairBatch = writeBatch(db);
+        repairBatch.delete(ref);
+        repairBatch.set(ref, {
           ...toBusinessProfileCreateDoc(uid, merged),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
+        await repairBatch.commit();
         return;
       }
       const updateBody = toBusinessProfileUpdateDoc(patch);
@@ -855,12 +861,14 @@ export async function upsertSettingsFirestore(
       const existingData = snap.data() as Record<string, unknown>;
       if (needsSettingsSchemaRepair(existingData, uid)) {
         const merged = { ...mapSettingsDoc(uid, existingData), ...patch };
-        await deleteDoc(ref);
-        await setDoc(ref, {
+        const repairBatch = writeBatch(db);
+        repairBatch.delete(ref);
+        repairBatch.set(ref, {
           ...toSettingsCreateDoc(uid, merged),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
+        await repairBatch.commit();
         return;
       }
       const updateBody = toSettingsUpdateDoc(patch);
@@ -1014,12 +1022,14 @@ async function incrementSettingsCounterSafe(
 
     if (needsSettingsSchemaRepair(data, uid)) {
       const repaired = mapSettingsDoc(uid, data);
-      await deleteDoc(settingsRef);
-      await setDoc(settingsRef, {
+      const repairBatch = writeBatch(db);
+      repairBatch.delete(settingsRef);
+      repairBatch.set(settingsRef, {
         ...toSettingsCreateDoc(uid, { ...repaired, ...nextPatch }),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      await repairBatch.commit();
       return;
     }
 
@@ -1105,36 +1115,49 @@ export async function saveInvoiceAtomicFirestore(
     }
 
     if (isEdit) {
-      // Edit: mutate line items while parent invoice is active, then update parent totals/fields.
-      if (itemOps.length > 0) {
-        await commitBatchOps(
-          itemOps,
-          OperationType.WRITE,
-          `invoices/${invId}/items`,
-          MAX_ITEM_MUTATION_BATCH_OPS
-        );
-      }
-
       const updateBody = toInvoiceUpdateDoc(uid, normalizedInvoice);
       if (!normalizedInvoice.projectId) updateBody.projectId = deleteField();
       if (!normalizedInvoice.colorTheme) updateBody.colorTheme = deleteField();
       if (!normalizedInvoice.upiSnapshot) updateBody.upiSnapshot = deleteField();
 
-      await commitBatchOps(
-        [
-          {
-            type: 'update',
-            ref: invRef,
-            data: {
-              ...updateBody,
-              updatedAt: serverTimestamp(),
-            },
-          },
-        ],
-        OperationType.UPDATE,
-        `invoices/${invId}`,
-        1
-      );
+      const parentUpdateOp: BatchOp = {
+        type: 'update',
+        ref: invRef,
+        data: {
+          ...updateBody,
+          updatedAt: serverTimestamp(),
+        },
+      };
+
+      if (itemOps.length <= MAX_ATOMIC_INVOICE_ITEMS) {
+        // Atomic single-batch edit: parent update + item mutations succeed or fail together.
+        await commitBatchOps(
+          [parentUpdateOp, ...itemOps],
+          OperationType.UPDATE,
+          `invoices/${invId}`,
+          1 + itemOps.length,
+          { phase: 'atomic-edit' }
+        );
+      } else {
+        // Large edit: validate/update parent invoice first so rule/permission errors fail cleanly
+        // without leaving line items mutated or deleted.
+        await commitBatchOps(
+          [parentUpdateOp],
+          OperationType.UPDATE,
+          `invoices/${invId}`,
+          1,
+          { phase: 'invoice-parent-edit' }
+        );
+        if (itemOps.length > 0) {
+          await commitBatchOps(
+            itemOps,
+            OperationType.WRITE,
+            `invoices/${invId}/items`,
+            MAX_ITEM_MUTATION_BATCH_OPS,
+            { phase: 'invoice-items-edit' }
+          );
+        }
+      }
     } else {
       const createData = toInvoiceCreateDoc(uid, normalizedInvoice);
       const finalStatus = sanitizeInvoiceStatus(createData.status, 'Draft');
@@ -1396,6 +1419,7 @@ export async function importInvoicesBatchFirestore(
   const committedItemRefs: DocumentReference[] = [];
   const committedPaymentRefs: DocumentReference[] = [];
   const committedTxRefs: DocumentReference[] = [];
+  const promotedInvoiceIds = new Set<string>();
 
   try {
     if (newClients.length > 0) {
@@ -1527,27 +1551,49 @@ export async function importInvoicesBatchFirestore(
     }
 
     if (stagedPromotions.length > 0) {
-      const promoteOps: BatchOp[] = stagedPromotions.map((entry) => ({
-        type: 'update',
-        ref: entry.ref,
-        data: {
-          status: entry.status,
-          updatedAt: serverTimestamp(),
-        },
-      }));
-      await commitBatchOps(promoteOps, OperationType.UPDATE, 'invoices', 50);
+      for (let i = 0; i < stagedPromotions.length; i += 50) {
+        const chunk = stagedPromotions.slice(i, i + 50);
+        const promoteOps: BatchOp[] = chunk.map((entry) => ({
+          type: 'update',
+          ref: entry.ref,
+          data: {
+            status: entry.status,
+            updatedAt: serverTimestamp(),
+          },
+        }));
+        await commitBatchOps(promoteOps, OperationType.UPDATE, 'invoices', 50);
+        chunk.forEach((entry) => promotedInvoiceIds.add(entry.ref.id));
+      }
     }
 
     if (settingsPatch && Object.keys(settingsPatch).length > 0) {
       await incrementSettingsCounterSafe(uid, settingsPatch);
     }
   } catch (importErr) {
-    // Roll back committed documents in reverse dependency order so partial failures leave zero orphans.
-    await deleteRefsBestEffort(committedTxRefs);
-    await deleteRefsBestEffort(committedPaymentRefs);
-    await deleteRefsBestEffort(committedItemRefs, MAX_ITEM_MUTATION_BATCH_OPS);
-    await deleteRefsBestEffort(committedInvoiceRefs);
-    await deleteRefsBestEffort(committedClientRefs);
+    // Only roll back records that have not yet been promoted to non-Draft statuses,
+    // since firestore.rules intentionally protects finalized invoices from client deletion.
+    if (promotedInvoiceIds.size === 0) {
+      await deleteRefsBestEffort(committedTxRefs);
+      await deleteRefsBestEffort(committedPaymentRefs);
+      await deleteRefsBestEffort(committedItemRefs, MAX_ITEM_MUTATION_BATCH_OPS);
+      await deleteRefsBestEffort(committedInvoiceRefs);
+      await deleteRefsBestEffort(committedClientRefs);
+    } else {
+      const unpromotedInvoiceRefs = committedInvoiceRefs.filter(
+        (ref) => !promotedInvoiceIds.has(ref.id)
+      );
+      const unpromotedIds = new Set(unpromotedInvoiceRefs.map((ref) => ref.id));
+      const unpromotedItemRefs = committedItemRefs.filter((ref) => {
+        const parentId = ref.parent?.parent?.id;
+        return parentId ? unpromotedIds.has(parentId) : false;
+      });
+      await deleteRefsBestEffort(unpromotedItemRefs, MAX_ITEM_MUTATION_BATCH_OPS);
+      await deleteRefsBestEffort(unpromotedInvoiceRefs);
+      const baseMsg = importErr instanceof Error ? importErr.message : String(importErr);
+      throw new Error(
+        `Import partially completed (${promotedInvoiceIds.size} invoice${promotedInvoiceIds.size === 1 ? '' : 's'} finalized before failure). Remaining staged drafts were rolled back. Details: ${baseMsg}`
+      );
+    }
     throw importErr;
   } finally {
     invIds.forEach((invId) => endLocalInvoiceMutation(invId));

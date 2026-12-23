@@ -12,41 +12,61 @@ export const ModalPortal: React.FC<{ children: React.ReactNode }> = ({ children 
 export const StatusBadge: React.FC<{
   status: InvoiceStatus | 'Received' | 'Invoice' | 'Payment' | 'Refund' | 'Adjustment' | 'Manual Entry' | 'Income';
   size?: 'sm' | 'md';
-}> = ({ status, size = 'sm' }) => {
-  const styles: Record<string, string> = {
-    Paid: 'bg-[color-mix(in_srgb,var(--ok)_15%,transparent)] text-[var(--ok)]',
-    Accepted: 'bg-[color-mix(in_srgb,var(--ok)_15%,transparent)] text-[var(--ok)]',
-    Received: 'bg-[color-mix(in_srgb,var(--ok)_15%,transparent)] text-[var(--ok)]',
-    Completed: 'bg-[color-mix(in_srgb,var(--ok)_15%,transparent)] text-[var(--ok)]',
-    Payment: 'bg-[color-mix(in_srgb,var(--ok)_15%,transparent)] text-[var(--ok)]',
-    Income: 'bg-[color-mix(in_srgb,var(--ok)_15%,transparent)] text-[var(--ok)]',
-    Sent: 'bg-[color-mix(in_srgb,var(--pri)_15%,transparent)] text-[var(--pri)]',
-    Viewed: 'bg-[color-mix(in_srgb,var(--vw)_15%,transparent)] text-[var(--vw)]',
-    Invoice: 'bg-[color-mix(in_srgb,var(--vw)_15%,transparent)] text-[var(--vw)]',
-    'In Progress': 'bg-[color-mix(in_srgb,var(--warn)_15%,transparent)] text-[var(--warn)]',
-    'Partially Paid': 'bg-[color-mix(in_srgb,var(--warn)_15%,transparent)] text-[var(--warn)]',
-    Pending: 'bg-[color-mix(in_srgb,var(--warn)_15%,transparent)] text-[var(--warn)]',
-    Expired: 'bg-[color-mix(in_srgb,var(--warn)_15%,transparent)] text-[var(--warn)]',
-    Adjustment: 'bg-[color-mix(in_srgb,var(--warn)_15%,transparent)] text-[var(--warn)]',
-    Overdue: 'bg-[color-mix(in_srgb,var(--bad)_15%,transparent)] text-[var(--bad)]',
-    Declined: 'bg-[color-mix(in_srgb,var(--bad)_15%,transparent)] text-[var(--bad)]',
-    Refund: 'bg-[color-mix(in_srgb,var(--bad)_15%,transparent)] text-[var(--bad)]',
-    Ghosted: 'bg-[color-mix(in_srgb,var(--vw)_15%,transparent)] text-[var(--vw)]',
-    'On Hold': 'bg-[color-mix(in_srgb,var(--mute)_15%,transparent)] text-[var(--mute)]',
-    'Not Started': 'bg-[color-mix(in_srgb,var(--mute)_15%,transparent)] text-[var(--mute)]',
-    Draft: 'bg-[color-mix(in_srgb,var(--mute)_15%,transparent)] text-[var(--mute)]',
-    Cancelled: 'bg-[color-mix(in_srgb,var(--mute)_15%,transparent)] text-[var(--mute)]',
-    'Manual Entry': 'bg-[color-mix(in_srgb,var(--mute)_15%,transparent)] text-[var(--mute)]',
+  tone?: 'auto' | 'dark' | 'detail';
+}> = ({ status, size = 'sm', tone = 'auto' }) => {
+  const autoStyles: Record<string, string> = {
+    Paid: 'bg-[#E9F5EE] text-[#157347] dark:bg-[#157347]/22 dark:text-[#6EE7B7]',
+    Accepted: 'bg-[#E9F5EE] text-[#157347] dark:bg-[#157347]/22 dark:text-[#6EE7B7]',
+    Received: 'bg-[#E9F5EE] text-[#157347] dark:bg-[#157347]/22 dark:text-[#6EE7B7]',
+    Completed: 'bg-[#E9F5EE] text-[#157347] dark:bg-[#157347]/22 dark:text-[#6EE7B7]',
+    Payment: 'bg-[#E9F5EE] text-[#157347] dark:bg-[#157347]/22 dark:text-[#6EE7B7]',
+    Income: 'bg-[#E9F5EE] text-[#157347] dark:bg-[#157347]/22 dark:text-[#6EE7B7]',
+    Sent: 'bg-[#EAF0FC] text-[#3B5999] dark:bg-[#4869B2]/24 dark:text-[#B8CCF0]',
+    Viewed: 'bg-[#EAF0FC] text-[#3B5999] dark:bg-[#4869B2]/24 dark:text-[#B8CCF0]',
+    Invoice: 'bg-[#EAF0FC] text-[#3B5999] dark:bg-[#4869B2]/24 dark:text-[#B8CCF0]',
+    'In Progress': 'bg-[#FEF3E2] text-[#B45309] dark:bg-[#B45309]/24 dark:text-[#FCD34D]',
+    'Partially Paid': 'bg-[#FEF3E2] text-[#B45309] dark:bg-[#B45309]/24 dark:text-[#FCD34D]',
+    Pending: 'bg-[#FEF3E2] text-[#B45309] dark:bg-[#B45309]/24 dark:text-[#FCD34D]',
+    Expired: 'bg-[#FEF3E2] text-[#B45309] dark:bg-[#B45309]/24 dark:text-[#FCD34D]',
+    Adjustment: 'bg-[#FEF3E2] text-[#B45309] dark:bg-[#B45309]/24 dark:text-[#FCD34D]',
+    Overdue: 'bg-[#FDECEC] text-[#B91C1C] dark:bg-[#B91C1C]/24 dark:text-[#FCA5A5]',
+    Declined: 'bg-[#FDECEC] text-[#B91C1C] dark:bg-[#B91C1C]/24 dark:text-[#FCA5A5]',
+    Refund: 'bg-[#FDECEC] text-[#B91C1C] dark:bg-[#B91C1C]/24 dark:text-[#FCA5A5]',
+    Ghosted: 'bg-[#E8EDF3] text-[#475467] dark:bg-white/10 dark:text-[#CBD5E1]',
+    'On Hold': 'bg-[#E8EDF3] text-[#475467] dark:bg-white/10 dark:text-[#CBD5E1]',
+    'Not Started': 'bg-[#E8EDF3] text-[#475467] dark:bg-white/10 dark:text-[#CBD5E1]',
+    Draft: 'bg-[#E8EDF3] text-[#475467] dark:bg-white/10 dark:text-[#CBD5E1]',
+    Cancelled: 'bg-[#E8EDF3] text-[#475467] dark:bg-white/10 dark:text-[#CBD5E1]',
+    'Manual Entry': 'bg-[#E8EDF3] text-[#475467] dark:bg-white/10 dark:text-[#CBD5E1]',
   };
 
-  const cls =
-    styles[status] ??
-    'bg-[color-mix(in_srgb,var(--mute)_15%,transparent)] text-[var(--mute)]';
+  const darkStyles: Record<string, string> = {
+    Paid: 'bg-[#157347]/28 text-[#86EFAC]',
+    Accepted: 'bg-[#157347]/28 text-[#86EFAC]',
+    Sent: 'bg-[#4869B2]/32 text-[#D5E2F8]',
+    Viewed: 'bg-white/14 text-[#E2E8F0]',
+    'Partially Paid': 'bg-[#B45309]/28 text-[#FCD34D]',
+    Overdue: 'bg-[#B91C1C]/28 text-[#FCA5A5]',
+    Declined: 'bg-[#B91C1C]/28 text-[#FCA5A5]',
+    Draft: 'bg-white/12 text-[#CBD5E1]',
+    Expired: 'bg-[#B45309]/28 text-[#FCD34D]',
+    Cancelled: 'bg-white/10 text-[#98A2B3]',
+  };
+
+  const detailStyles = autoStyles;
+
+  const palette = tone === 'dark' ? darkStyles : tone === 'detail' ? detailStyles : autoStyles;
+  const fallback =
+    tone === 'dark'
+      ? 'bg-white/12 text-[#CBD5E1]'
+      : 'bg-[#E8EDF3] text-[#475467] dark:bg-white/10 dark:text-[#CBD5E1]';
+
+  const cls = palette[status] ?? fallback;
 
   return (
     <span
       className={`inline-flex items-center rounded-full font-sans font-medium whitespace-nowrap shrink-0 ${
-        size === 'sm' ? 'px-[11px] py-[3px] text-[12px]' : 'px-3.5 py-1 text-xs'
+        size === 'sm' ? 'px-2 py-[2px] text-[11px] leading-[1.35]' : 'px-2.5 py-0.5 text-[11.5px]'
       } ${cls}`}
     >
       {status}
@@ -96,13 +116,13 @@ export const ConfirmDialog: React.FC<{
         aria-modal="true"
         aria-labelledby="confirm-dialog-title"
       >
-        <div className="my-auto w-full max-w-md bg-[var(--card)] border border-[var(--line)] rounded-[20px] p-6 shadow-[var(--sh)] space-y-4">
+        <div className="my-auto w-full max-w-md bg-[var(--card)] border border-[var(--line)] rounded-[16px] p-6 shadow-[var(--sh)] space-y-4">
           <div className="flex items-start gap-3">
             <div
-              className={`p-2.5 rounded-[12px] shrink-0 ${
+              className={`p-2 rounded-[10px] shrink-0 ${
                 destructive
-                  ? 'bg-[color-mix(in_srgb,var(--bad)_15%,transparent)] text-[var(--bad)]'
-                  : 'bg-[color-mix(in_srgb,var(--pri)_15%,transparent)] text-[var(--pri)]'
+                  ? 'bg-[color-mix(in_srgb,var(--bad)_14%,transparent)] text-[var(--bad)]'
+                  : 'bg-[color-mix(in_srgb,var(--pri)_14%,transparent)] text-[var(--pri)]'
               }`}
             >
               <AlertTriangle className="w-5 h-5" />
@@ -114,15 +134,15 @@ export const ConfirmDialog: React.FC<{
               >
                 {title}
               </h2>
-              <p className="text-sm text-[var(--mute)]">{description}</p>
+              <p className="text-[13px] text-[var(--mute)] leading-relaxed">{description}</p>
             </div>
           </div>
-          <div className="flex items-center justify-end gap-2.5 pt-2">
+          <div className="flex items-center justify-end gap-2 pt-2">
             <button
               type="button"
               disabled={busy}
               onClick={onCancel}
-              className="px-4 py-2 min-h-[40px] sm:min-h-0 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] transition-colors"
+              className="ig-btn-secondary"
             >
               {cancelLabel}
             </button>
@@ -130,11 +150,7 @@ export const ConfirmDialog: React.FC<{
               type="button"
               disabled={busy}
               onClick={onConfirm}
-              className={`px-4 py-2 min-h-[40px] sm:min-h-0 text-xs font-medium rounded-full transition-colors disabled:opacity-60 ${
-                destructive
-                  ? 'bg-[var(--bad)] hover:opacity-90 text-white'
-                  : 'bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)]'
-              }`}
+              className={destructive ? 'ig-btn-destructive-solid' : 'ig-btn-primary'}
             >
               {busy ? 'Working...' : confirmLabel}
             </button>
@@ -168,11 +184,11 @@ export const ToastContainer: React.FC<{
           <div
             key={t.id}
             role="status"
-            className="pointer-events-auto flex items-start gap-3 bg-[var(--card)] border border-[var(--line)] rounded-[16px] px-4 py-3 shadow-[var(--sh)]"
+            className="pointer-events-auto flex items-start gap-3 bg-[var(--card)] border border-[var(--line)] rounded-[12px] px-4 py-3 shadow-[var(--sh-sm)]"
           >
             <div className="mt-0.5">{icon}</div>
             <div className="flex-1 min-w-0 font-sans">
-              <p className="text-sm font-medium text-[var(--ink)] font-inter-num">{t.title}</p>
+              <p className="text-[13px] font-medium text-[var(--ink)] font-inter-num">{t.title}</p>
               {t.description && (
                 <p className="text-xs text-[var(--mute)] mt-0.5 line-clamp-2 sm:truncate font-inter-num">
                   {t.description}
@@ -183,7 +199,7 @@ export const ToastContainer: React.FC<{
               type="button"
               aria-label={`Dismiss ${t.title}`}
               onClick={() => onDismiss(t.id)}
-              className="text-[var(--mute)] hover:text-[var(--ink)] p-0.5"
+              className="text-[var(--mute)] hover:text-[var(--ink)] p-0.5 rounded-[6px]"
             >
               <X className="w-4 h-4" />
             </button>
@@ -203,13 +219,13 @@ export const EmptyState: React.FC<{
 }> = ({ title, description, actionLabel, onAction, icon }) => (
   <div className="ig-card flex flex-col items-center justify-center text-center py-12 px-6">
     {icon && <div className="mb-3 text-[var(--mute)]">{icon}</div>}
-    <h3 className="font-display text-base font-semibold text-[var(--ink)]">{title}</h3>
-    <p className="text-xs text-[var(--mute)] max-w-md mt-1">{description}</p>
+    <h3 className="font-display text-[15px] font-semibold text-[var(--ink)]">{title}</h3>
+    <p className="text-[13px] text-[var(--mute)] max-w-md mt-1">{description}</p>
     {actionLabel && onAction && (
       <button
         type="button"
         onClick={onAction}
-        className="mt-4 px-5 py-2.5 text-xs font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] transition-all hover:-translate-y-0.5"
+        className="mt-4 ig-btn-primary"
       >
         {actionLabel}
       </button>
@@ -222,10 +238,10 @@ export const SkeletonTable: React.FC<{ rows?: number }> = ({ rows = 5 }) => (
     <div className="divide-y divide-[var(--line)]">
       {Array.from({ length: rows }).map((_, i) => (
         <div key={i} className="px-5 py-4 flex items-center gap-4 animate-pulse">
-          <div className="h-3.5 bg-[var(--c2)] rounded-full w-24" />
-          <div className="h-3.5 bg-[var(--c2)] rounded-full flex-1" />
-          <div className="h-3.5 bg-[var(--c2)] rounded-full w-28" />
-          <div className="h-3.5 bg-[var(--c2)] rounded-full w-20" />
+          <div className="h-3.5 bg-[var(--c2)] rounded w-24" />
+          <div className="h-3.5 bg-[var(--c2)] rounded flex-1" />
+          <div className="h-3.5 bg-[var(--c2)] rounded w-28" />
+          <div className="h-3.5 bg-[var(--c2)] rounded w-20" />
         </div>
       ))}
     </div>

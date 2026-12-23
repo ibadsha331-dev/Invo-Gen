@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts';
 import { CreditCard, Download, Edit3, Plus, QrCode, Receipt, Search, Trash2, X } from 'lucide-react';
 import { useAppData } from '../../context/AppDataContext';
 import { CURRENCY_LIST, formatMoney } from '../../lib/currencies';
@@ -10,10 +11,11 @@ import {
 } from '../../lib/finance';
 import { extractReadableError } from '../../lib/firebase';
 import { generatePaymentReceiptPdf } from '../../lib/pdfGenerator';
+import { formatClientPrimaryLabel, formatClientSelectLabel } from '../../lib/salutation';
 import { PaymentReceiptModal } from '../invoices/PaymentReceiptModal';
 import { UpiPendingRequestsCard } from '../payments/UpiPendingRequestsCard';
 import { UpiQrGeneratorModal } from '../payments/UpiQrGeneratorModal';
-import { ClientAvatar, DonutChart, type DonutSegment } from '../ui/DataViz';
+import { ClientAvatar, type DonutSegment } from '../ui/DataViz';
 import { AnimatedNumber, InlineSpinner } from '../ui/MotionPrimitives';
 import { ConfirmDialog, EmptyState, ModalPortal, StatusBadge } from '../ui/SharedUi';
 import type { WorkspaceNavTarget } from './DashboardView';
@@ -30,13 +32,13 @@ const PAYMENT_METHODS: PaymentMethod[] = [
 ];
 
 const METHOD_COLORS: Record<PaymentMethod, string> = {
-  UPI: 'var(--pri)',
-  'Bank Transfer': 'var(--vw)',
-  Cash: 'var(--warn)',
-  PayPal: 'var(--ok)',
-  Stripe: 'color-mix(in srgb, var(--pri) 65%, var(--vw))',
-  Wise: 'color-mix(in srgb, var(--ok) 72%, var(--pri))',
-  Other: 'var(--mute)',
+  UPI: '#4869B2',
+  'Bank Transfer': '#292D35',
+  Cash: '#157347',
+  PayPal: '#6C8AC6',
+  Stripe: '#85A2DF',
+  Wise: '#475467',
+  Other: '#94A3B8',
 };
 
 function formatDisplayDate(iso?: string): string {
@@ -268,6 +270,7 @@ export const PaymentsView: React.FC<{
   });
 
   const [pdfBusyId, setPdfBusyId] = useState<string | null>(null);
+  const saveInFlightRef = useRef(false);
 
   const handleReceiptPdfDownload = async (pay: Payment) => {
     if (pdfBusyId === pay.id) return;
@@ -296,7 +299,7 @@ export const PaymentsView: React.FC<{
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (busy) return;
+    if (busy || saveInFlightRef.current) return;
     setFormError('');
     const parsedAmt = Number(amount);
     if (!Number.isFinite(parsedAmt) || parsedAmt <= 0) {
@@ -315,6 +318,7 @@ export const PaymentsView: React.FC<{
         return;
       }
     }
+    saveInFlightRef.current = true;
     setBusy(true);
     try {
       if (editingPay) {
@@ -343,7 +347,7 @@ export const PaymentsView: React.FC<{
           invoiceId: inv.id,
           invoiceNumber: inv.invoiceNumber,
           clientId: inv.clientId,
-          clientName: inv.clientSnapshot.company || inv.clientSnapshot.name,
+          clientName: formatClientPrimaryLabel(inv.clientSnapshot),
           amount: parsedAmt,
           currency: inv.currency,
           paymentDate,
@@ -364,7 +368,7 @@ export const PaymentsView: React.FC<{
           invoiceId: '',
           invoiceNumber: '',
           clientId: cli.id,
-          clientName: cli.company || cli.name,
+          clientName: formatClientPrimaryLabel(cli),
           amount: parsedAmt,
           currency: standaloneCurrency,
           paymentDate,
@@ -386,6 +390,7 @@ export const PaymentsView: React.FC<{
         variant: 'error',
       });
     } finally {
+      saveInFlightRef.current = false;
       setBusy(false);
     }
   };
@@ -408,33 +413,48 @@ export const PaymentsView: React.FC<{
 
   const primaryCurrency = settings.defaultCurrency;
 
+  const availableCurrencies = useMemo(() => {
+    const set = new Set<CurrencyCode>([primaryCurrency]);
+    payments.forEach((p) => set.add(p.currency));
+    collectibleInvoices.forEach((i) => set.add(i.currency));
+    return Array.from(set);
+  }, [primaryCurrency, payments, collectibleInvoices]);
+
+  const [selectedSummaryCurrency, setSelectedSummaryCurrency] = useState<CurrencyCode>(primaryCurrency);
+
+  useEffect(() => {
+    if (!availableCurrencies.includes(selectedSummaryCurrency)) {
+      setSelectedSummaryCurrency(primaryCurrency);
+    }
+  }, [availableCurrencies, selectedSummaryCurrency, primaryCurrency]);
+
   const receivedSummary = useMemo(() => {
-    const primaryPayments = payments.filter((p) => p.currency === primaryCurrency);
-    const activeSet = primaryPayments.length > 0 ? primaryPayments : payments;
-    const currency: CurrencyCode = activeSet[0]?.currency || primaryCurrency;
+    const activeSet = payments.filter((p) => p.currency === selectedSummaryCurrency);
     const total = activeSet.reduce((sum, p) => sum + p.amount, 0);
     const avg = activeSet.length > 0 ? total / activeSet.length : 0;
+    const otherCount = payments.length - activeSet.length;
     return {
       total,
       avg,
       count: activeSet.length,
-      currency,
+      currency: selectedSummaryCurrency,
       activeSet,
+      otherCount,
     };
-  }, [payments, primaryCurrency]);
+  }, [payments, selectedSummaryCurrency]);
 
   const awaitingStats = useMemo(() => {
-    const primaryPending = collectibleInvoices.filter((i) => i.currency === primaryCurrency);
-    const activeList = primaryPending.length > 0 ? primaryPending : collectibleInvoices;
-    const currency: CurrencyCode = activeList[0]?.currency || primaryCurrency;
+    const activeList = collectibleInvoices.filter((i) => i.currency === selectedSummaryCurrency);
     const total = activeList.reduce((sum, i) => sum + i.outstandingBalance, 0);
+    const otherCount = collectibleInvoices.length - activeList.length;
     return {
       total,
       count: activeList.length,
-      currency,
+      currency: selectedSummaryCurrency,
       totalAllCount: collectibleInvoices.length,
+      otherCount,
     };
-  }, [collectibleInvoices, primaryCurrency]);
+  }, [collectibleInvoices, selectedSummaryCurrency]);
 
   const methodSegments: DonutSegment[] = useMemo(() => {
     const sums = new Map<PaymentMethod, number>();
@@ -459,55 +479,76 @@ export const PaymentsView: React.FC<{
   const labelCls = 'block text-xs font-medium text-[var(--mute)] mb-1.5';
 
   return (
-    <div className="space-y-4 font-sans">
-      {/* Page Header (.ph) */}
-      <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
+    <div className="space-y-6 font-sans">
+      {/* Page Header */}
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="font-display font-bold text-[30px] sm:text-[36px] leading-[1.1] tracking-[-0.025em] text-[var(--ink)]">
-            Payments
-          </h1>
-          <p className="text-[var(--mute)] mt-1.5 text-sm">
-            Money received from clients &amp; A4 payment receipts
+          <h1 className="ig-page-title">Payments</h1>
+          <p className="ig-page-subtitle">
+            Money received from clients &amp; payment receipts
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 w-full sm:w-auto">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+          {availableCurrencies.length > 1 && (
+            <div
+              className="inline-flex items-center gap-0.5 p-0.5 rounded-[8px] bg-[var(--c2)] border border-[var(--line)]"
+              role="group"
+              aria-label="Filter summary currency"
+            >
+              {availableCurrencies.map((code) => (
+                <button
+                  key={code}
+                  type="button"
+                  aria-pressed={selectedSummaryCurrency === code}
+                  onClick={() => setSelectedSummaryCurrency(code)}
+                  className={`px-2.5 h-[30px] text-[12px] rounded-[6px] transition-colors cursor-pointer ${
+                    selectedSummaryCurrency === code
+                      ? 'bg-[var(--card)] text-[var(--ink)] font-medium border border-[var(--line)]'
+                      : 'text-[var(--mute)] hover:text-[var(--ink)] border border-transparent'
+                  }`}
+                >
+                  {code}
+                </button>
+              ))}
+            </div>
+          )}
           <button
             type="button"
             onClick={() => openUpiQrGenerator()}
-            className="flex-1 sm:flex-initial min-h-[44px] sm:min-h-0 justify-center px-3.5 sm:px-4 py-2.5 text-[13px] font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-1.5 transition-all hover:-translate-y-0.5 whitespace-nowrap"
+            className="ig-btn-secondary flex-1 sm:flex-initial"
           >
-            <QrCode className="w-3.5 h-3.5 text-[var(--pri)]" /> Generate UPI QR
+            <QrCode className="w-3.5 h-3.5 text-[var(--pri)]" /> UPI QR
           </button>
           <button
             type="button"
             disabled={clients.length === 0}
             onClick={() => openNew('standalone')}
-            className="flex-1 sm:flex-initial min-h-[44px] sm:min-h-0 justify-center px-3.5 sm:px-4 py-2.5 text-[13px] font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-1.5 disabled:opacity-50 transition-all hover:-translate-y-0.5 whitespace-nowrap"
+            className="ig-btn-secondary flex-1 sm:flex-initial"
           >
-            <Receipt className="w-3.5 h-3.5 text-[var(--pri)]" /> Create receipt
+            <Receipt className="w-3.5 h-3.5 text-[var(--mute)]" /> Create receipt
           </button>
           <button
             type="button"
             disabled={collectibleInvoices.length === 0 && clients.length === 0}
             onClick={() => openNew('invoice')}
-            className="flex-1 sm:flex-initial min-h-[44px] sm:min-h-0 justify-center px-[18px] py-2.5 text-[14px] font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center gap-2 disabled:opacity-50 transition-all hover:-translate-y-0.5 whitespace-nowrap"
+            className="ig-btn-primary flex-1 sm:flex-initial"
           >
-            <Plus className="w-[18px] h-[18px]" /> Record payment
+            <Plus className="w-4 h-4" /> Record payment
           </button>
         </div>
       </div>
 
       {/* 3 KPI Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-        <div className="ig-card ig-kpi-accent p-4 xl:p-[22px] min-w-0">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="ig-card ig-kpi-accent p-5 sm:p-6 min-w-0">
           <div className="flex items-center justify-between gap-2 ig-kpi-muted">
-            <span className="text-[13px] truncate">Total received</span>
-            <span className="ig-kpi-delta px-2.5 py-0.5 rounded-full text-xs font-medium font-inter-num shrink-0">
+            <span className="text-[12px] font-medium truncate">Total received</span>
+            <span className="ig-kpi-delta px-2 py-0.5 rounded-[6px] text-[11px] font-semibold font-inter-num shrink-0">
               {receivedSummary.currency}
             </span>
           </div>
-          <b className="block font-inter-num font-bold text-[25px] md:text-[22px] lg:text-[24px] xl:text-[31px] leading-[1.15] tracking-[-0.025em] mt-3 sm:mt-3.5 mb-1.5 whitespace-nowrap">
+          <b className="block font-inter-num font-bold text-[26px] xl:text-[30px] leading-[1.15] tracking-[-0.025em] mt-3 mb-1.5 whitespace-nowrap">
             <AnimatedNumber
               value={receivedSummary.total}
               format={(val) => formatMoney(val, receivedSummary.currency)}
@@ -515,68 +556,62 @@ export const PaymentsView: React.FC<{
           </b>
           <span className="text-xs ig-kpi-muted font-inter-num">
             {receivedSummary.count} {receivedSummary.count === 1 ? 'payment' : 'payments'}
+            {receivedSummary.otherCount > 0 ? ` · ${receivedSummary.otherCount} in other currencies` : ''}
           </span>
         </div>
 
-        <div className="ig-card p-4 xl:p-[22px] min-w-0">
-          <div className="flex items-center justify-between gap-2 text-[var(--mute)]">
-            <span className="text-[13px] truncate">Average payment</span>
-            <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-[color-mix(in_srgb,var(--ok)_15%,transparent)] text-[var(--ok)] font-inter-num shrink-0">
-              Avg
-            </span>
-          </div>
-          <b className="block font-inter-num font-bold text-[25px] md:text-[22px] lg:text-[24px] xl:text-[31px] leading-[1.15] tracking-[-0.025em] mt-3 sm:mt-3.5 mb-1.5 text-[var(--ink)] whitespace-nowrap">
+        <div className="ig-card p-5 sm:p-6 min-w-0">
+          <span className="block text-[12px] font-medium text-[var(--mute)] truncate">
+            Average payment
+          </span>
+          <b className="block font-inter-num font-bold text-[26px] xl:text-[30px] leading-[1.15] tracking-[-0.025em] mt-3 mb-1.5 text-[var(--ink)] whitespace-nowrap">
             <AnimatedNumber
               value={receivedSummary.avg}
               format={(val) => formatMoney(val, receivedSummary.currency)}
             />
           </b>
-          <span className="text-xs text-[var(--mute)]">Per payment</span>
+          <span className="text-xs text-[var(--mute)]">Per {receivedSummary.currency} payment</span>
         </div>
 
-        <div className="ig-card p-4 xl:p-[22px] min-w-0">
-          <div className="flex items-center justify-between gap-2 text-[var(--mute)]">
-            <span className="text-[13px] truncate">Outstanding</span>
-            <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-[color-mix(in_srgb,var(--warn)_15%,transparent)] text-[var(--warn)] font-inter-num shrink-0">
-              Open
-            </span>
-          </div>
-          <b className="block font-inter-num font-bold text-[25px] md:text-[22px] lg:text-[24px] xl:text-[31px] leading-[1.15] tracking-[-0.025em] mt-3 sm:mt-3.5 mb-1.5 text-[var(--ink)] whitespace-nowrap">
+        <div className="ig-card p-5 sm:p-6 min-w-0">
+          <span className="block text-[12px] font-medium text-[var(--mute)] truncate">
+            Outstanding ({awaitingStats.currency})
+          </span>
+          <b className="block font-inter-num font-bold text-[26px] xl:text-[30px] leading-[1.15] tracking-[-0.025em] mt-3 mb-1.5 text-[var(--ink)] whitespace-nowrap">
             <AnimatedNumber
               value={awaitingStats.total}
               format={(val) => formatMoney(val, awaitingStats.currency)}
             />
           </b>
           <span className="text-xs text-[var(--mute)] font-inter-num">
-            {awaitingStats.totalAllCount} {awaitingStats.totalAllCount === 1 ? 'open invoice' : 'open invoices'}
+            {awaitingStats.count} {awaitingStats.count === 1 ? 'open invoice' : 'open invoices'}
+            {awaitingStats.otherCount > 0 ? ` · ${awaitingStats.otherCount} in other currencies` : ''}
           </span>
         </div>
       </div>
 
       {/* Main 2:1 Grid: Received Table + By Method Donut */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
-        <div className="lg:col-span-8 ig-card p-4 sm:p-[22px] min-w-0">
-          <div className="flex flex-wrap items-center justify-between gap-3 mb-[18px]">
-            <h3 className="font-display text-[18px] font-semibold tracking-[-0.015em] text-[var(--ink)]">
-              Received
-            </h3>
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div className="lg:col-span-8 ig-card p-5 sm:p-6 min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <h3 className="ig-section-title">Received</h3>
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
               <div className="relative flex-1 sm:w-56">
-                <Search className="w-3.5 h-3.5 text-[var(--mute)] absolute left-3 top-2.5" />
+                <Search className="w-3.5 h-3.5 text-[var(--mute)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="search"
                   aria-label="Search payments"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Search receipt, client..."
-                  className="w-full pl-8 pr-3 py-2 text-xs rounded-[12px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] focus:outline-none focus:border-[var(--pri)]"
+                  className="w-full h-[38px] pl-8 pr-3 text-xs rounded-[10px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] focus:outline-none focus:border-[var(--pri)] focus:bg-[var(--card)]"
                 />
               </div>
               <select
                 aria-label="Filter by payment method"
                 value={methodFilter}
                 onChange={(e) => setMethodFilter(e.target.value)}
-                className="px-3 py-2 text-xs font-medium rounded-[12px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] focus:outline-none focus:border-[var(--pri)]"
+                className="h-[38px] px-3 text-xs font-medium rounded-[10px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] focus:outline-none focus:border-[var(--pri)]"
               >
                 <option value="ALL">All Methods</option>
                 {PAYMENT_METHODS.map((m) => (
@@ -623,6 +658,11 @@ export const PaymentsView: React.FC<{
                     ? invoices.find((i) => i.id === pay.invoiceId)
                     : undefined;
                   const linkedCli = clients.find((c) => c.id === pay.clientId);
+                  const displayClient =
+                    (linkedInv ? formatClientPrimaryLabel(linkedInv.clientSnapshot, '') : '') ||
+                    (linkedCli ? formatClientPrimaryLabel(linkedCli, '') : '') ||
+                    pay.clientName ||
+                    'Client';
                   return (
                     <div
                       key={pay.id}
@@ -631,10 +671,10 @@ export const PaymentsView: React.FC<{
                       <div className="space-y-2.5">
                         <div className="flex items-start justify-between gap-3">
                           <div className="flex items-center gap-3 min-w-0 flex-1">
-                            <ClientAvatar name={pay.clientName || 'Client'} />
+                            <ClientAvatar name={displayClient} />
                             <div className="min-w-0">
                               <p className="text-[13px] font-medium text-[var(--ink)] truncate">
-                                {pay.clientName || 'Client'}
+                                {displayClient}
                               </p>
                               <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-[11px] text-[var(--mute)]">
                                 <button
@@ -684,7 +724,7 @@ export const PaymentsView: React.FC<{
                         <button
                           type="button"
                           onClick={() => setReceiptPayment(pay)}
-                          className="min-h-[34px] sm:min-h-[32px] px-3 py-1.5 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ok)] inline-flex items-center gap-1"
+                          className="ig-btn-secondary !min-h-[32px] !px-2.5 !text-xs !text-[var(--ok)]"
                         >
                           <Receipt className="w-3.5 h-3.5" /> Receipt
                         </button>
@@ -692,7 +732,7 @@ export const PaymentsView: React.FC<{
                           type="button"
                           disabled={pdfBusyId === pay.id}
                           onClick={() => void handleReceiptPdfDownload(pay)}
-                          className="min-h-[34px] sm:min-h-[32px] px-3 py-1.5 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] inline-flex items-center gap-1 disabled:opacity-50"
+                          className="ig-btn-secondary !min-h-[32px] !px-2.5 !text-xs"
                         >
                           {pdfBusyId === pay.id ? <InlineSpinner className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5" />} PDF
                         </button>
@@ -705,7 +745,7 @@ export const PaymentsView: React.FC<{
                               : 'Edit payment'
                           }
                           onClick={() => openEdit(pay)}
-                          className="min-h-[34px] sm:min-h-[32px] px-3 py-1.5 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] inline-flex items-center gap-1 disabled:opacity-45"
+                          className="ig-btn-secondary !min-h-[32px] !px-2.5 !text-xs"
                         >
                           <Edit3 className="w-3.5 h-3.5" /> Edit
                         </button>
@@ -719,7 +759,7 @@ export const PaymentsView: React.FC<{
                           }
                           aria-label={`Delete payment ${rcptNum}`}
                           onClick={() => setDeleteTarget(pay)}
-                          className="min-h-[34px] sm:min-h-[32px] px-3 py-1.5 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--bad)] inline-flex items-center gap-1 disabled:opacity-45"
+                          className="ig-btn-secondary !min-h-[32px] !px-2.5 !text-xs !text-[var(--bad)]"
                         >
                           <Trash2 className="w-3.5 h-3.5" /> Delete
                         </button>
@@ -749,6 +789,11 @@ export const PaymentsView: React.FC<{
                         ? invoices.find((i) => i.id === pay.invoiceId)
                         : undefined;
                       const linkedCli = clients.find((c) => c.id === pay.clientId);
+                      const displayClient =
+                        (linkedInv ? formatClientPrimaryLabel(linkedInv.clientSnapshot, '') : '') ||
+                        (linkedCli ? formatClientPrimaryLabel(linkedCli, '') : '') ||
+                        pay.clientName ||
+                        'Client';
 
                       return (
                         <tr
@@ -757,7 +802,7 @@ export const PaymentsView: React.FC<{
                           className="border-t border-[var(--line)] hover:bg-[color-mix(in_srgb,var(--c2)_75%,transparent)] cursor-pointer transition-colors"
                         >
                           <td className="px-3 py-3.5 text-[13px] font-medium text-[var(--ink)] whitespace-nowrap">
-                            {pay.clientName || 'Client'}
+                            {displayClient}
                           </td>
                           <td className="px-3 py-3.5 text-[13px] whitespace-nowrap">
                             <div className="flex items-center gap-2">
@@ -864,20 +909,97 @@ export const PaymentsView: React.FC<{
           )}
         </div>
 
-        {/* Right Card: By Method Donut */}
-        <div className="lg:col-span-4 ig-card p-4 sm:p-[22px] min-w-0">
-          <div className="flex items-center justify-between gap-2 mb-[18px]">
-            <h3 className="font-display text-[18px] font-semibold tracking-[-0.015em] text-[var(--ink)]">
-              By method
-            </h3>
-            <span className="text-xs font-inter-num text-[var(--mute)]">
+        {/* Right Card: By Method Interactive Recharts Donut */}
+        <div className="lg:col-span-4 ig-card p-5 sm:p-6 min-w-0 flex flex-col justify-between gap-4">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="ig-section-title">By method</h3>
+              <p className="text-[12px] text-[var(--mute)] mt-0.5">Payment channel split</p>
+            </div>
+            <span className="text-xs font-inter-num font-medium text-[var(--mute)] px-2 py-0.5 rounded-[6px] bg-[var(--c2)]">
               {receivedSummary.currency}
             </span>
           </div>
-          <DonutChart
-            segments={methodSegments}
-            emptyText="Record payments to break down totals by payment method."
-          />
+
+          {methodSegments.length === 0 ? (
+            <p className="text-xs text-[var(--mute)] py-12 text-center">
+              Record payments to break down totals by payment method.
+            </p>
+          ) : (
+            <div className="space-y-4">
+              <div className="relative w-full h-[190px]">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={methodSegments}
+                      dataKey="value"
+                      nameKey="label"
+                      cx="50%"
+                      cy="50%"
+                      innerRadius={56}
+                      outerRadius={78}
+                      paddingAngle={3}
+                      cornerRadius={5}
+                      stroke="none"
+                      animationDuration={620}
+                    >
+                      {methodSegments.map((seg) => (
+                        <Cell key={seg.label} fill={seg.color} />
+                      ))}
+                    </Pie>
+                    <Tooltip
+                      content={({ active, payload }) => {
+                        if (!active || !payload?.length) return null;
+                        const seg = payload[0].payload as DonutSegment;
+                        return (
+                          <div className="rounded-[10px] bg-[#20242C] text-[#F4F6FA] border border-[#3A414D] px-3 py-1.5 text-xs shadow-lg font-inter-num">
+                            <span className="text-[#94A3B8] mr-2">{seg.label}</span>
+                            <strong>{seg.displayValue}</strong>
+                          </div>
+                        );
+                      }}
+                    />
+                  </PieChart>
+                </ResponsiveContainer>
+                <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
+                  <span className="font-inter-num text-[20px] font-bold text-[var(--ink)] leading-none">
+                    {receivedSummary.count}
+                  </span>
+                  <span className="text-[11px] text-[var(--mute)] mt-1">
+                    {receivedSummary.count === 1 ? 'payment' : 'payments'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="space-y-2.5 pt-3 border-t border-[var(--line)]">
+                {methodSegments.map((seg) => {
+                  const pct = receivedSummary.total > 0 ? (seg.value / receivedSummary.total) * 100 : 0;
+                  return (
+                    <div key={seg.label} className="space-y-1">
+                      <div className="flex items-center justify-between text-[12px]">
+                        <span className="inline-flex items-center gap-2 text-[var(--ink)] font-medium truncate">
+                          <i
+                            className="w-2.5 h-2.5 rounded-full shrink-0"
+                            style={{ backgroundColor: seg.color }}
+                          />
+                          {seg.label}
+                        </span>
+                        <span className="font-inter-num text-[var(--ink)] font-semibold whitespace-nowrap">
+                          {seg.displayValue}
+                        </span>
+                      </div>
+                      <div className="h-[5px] rounded-full bg-[var(--c2)] overflow-hidden">
+                        <div
+                          className="h-full rounded-full transition-[width] duration-500 ease-out"
+                          style={{ width: `${pct}%`, backgroundColor: seg.color }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
@@ -923,7 +1045,7 @@ export const PaymentsView: React.FC<{
 
               {!editingPay && (
                 <div
-                  className="grid grid-cols-2 p-1 rounded-full bg-[var(--c2)] border border-[var(--line)]"
+                  className="grid grid-cols-2 p-0.5 rounded-[8px] bg-[var(--c2)] border border-[var(--line)]"
                   role="group"
                   aria-label="Payment receipt mode"
                 >
@@ -939,10 +1061,10 @@ export const PaymentsView: React.FC<{
                         setAmount(String(inv.outstandingBalance));
                       }
                     }}
-                    className={`py-1.5 text-xs font-medium rounded-full transition-colors disabled:opacity-45 ${
+                    className={`py-1.5 text-xs font-medium rounded-[6px] transition-colors disabled:opacity-45 cursor-pointer ${
                       receiptMode === 'invoice'
-                        ? 'bg-[var(--ink)] text-[var(--bg)]'
-                        : 'text-[var(--mute)] hover:text-[var(--ink)]'
+                        ? 'bg-[var(--card)] text-[var(--ink)] border border-[var(--line)]'
+                        : 'text-[var(--mute)] hover:text-[var(--ink)] border border-transparent'
                     }`}
                   >
                     Against Invoice
@@ -950,10 +1072,10 @@ export const PaymentsView: React.FC<{
                   <button
                     type="button"
                     onClick={() => setReceiptMode('standalone')}
-                    className={`py-1.5 text-xs font-medium rounded-full transition-colors ${
+                    className={`py-1.5 text-xs font-medium rounded-[6px] transition-colors cursor-pointer ${
                       receiptMode === 'standalone'
-                        ? 'bg-[var(--ink)] text-[var(--bg)]'
-                        : 'text-[var(--mute)] hover:text-[var(--ink)]'
+                        ? 'bg-[var(--card)] text-[var(--ink)] border border-[var(--line)]'
+                        : 'text-[var(--mute)] hover:text-[var(--ink)] border border-transparent'
                     }`}
                   >
                     Standalone Receipt
@@ -980,7 +1102,7 @@ export const PaymentsView: React.FC<{
                     {collectibleInvoices.map((inv) => (
                       <option key={inv.id} value={inv.id}>
                         {inv.invoiceNumber} ·{' '}
-                        {inv.clientSnapshot.company || inv.clientSnapshot.name} (Due:{' '}
+                        {formatClientPrimaryLabel(inv.clientSnapshot)} (Due:{' '}
                         {formatMoney(inv.outstandingBalance, inv.currency)})
                       </option>
                     ))}
@@ -1003,7 +1125,7 @@ export const PaymentsView: React.FC<{
                     >
                       {clients.map((c) => (
                         <option key={c.id} value={c.id}>
-                          {c.company ? `${c.company} (${c.name})` : c.name}
+                          {formatClientSelectLabel(c)}
                         </option>
                       ))}
                     </select>
@@ -1128,19 +1250,19 @@ export const PaymentsView: React.FC<{
                 </label>
               )}
 
-              <div className="flex justify-end gap-2.5 pt-2">
+              <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
                   disabled={busy}
                   onClick={requestClosePaymentModal}
-                  className="min-h-[42px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)]"
+                  className="ig-btn-secondary"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={busy}
-                  className="min-h-[42px] sm:min-h-0 px-5 py-2 text-xs font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center gap-1.5 disabled:opacity-60"
+                  className="ig-btn-primary"
                 >
                   {busy && <InlineSpinner />}
                   {busy

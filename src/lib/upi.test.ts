@@ -6,15 +6,23 @@ import {
   UPI_PAYMENT_APPS,
   UPI_PRIMARY_LOGO,
   UPI_QR_PRESETS,
+  UPI_QR_TEMPLATES,
   buildUpiUri,
+  clearUpiQrLocalPrefs,
   computeContrastRatio,
   formatInrAmount,
   generateUpiQrDataUrl,
+  getUpiQrLocalPrefsKey,
+  getWirePresetIdForTemplate,
+  loadUpiQrLocalPrefs,
   parseInstructionLines,
+  resolveInitialUpiAmount,
   resolveInvoiceUpi,
   resolveSafeQrColors,
+  resolveTemplateIdFromPreset,
   sanitizeUpiAmount,
   sanitizeUpiQrConfig,
+  saveUpiQrLocalPrefs,
   validateUpiId,
 } from './upi';
 
@@ -195,4 +203,125 @@ test('generateUpiQrDataUrl returns a valid PNG data URL for valid UPI URIs', asy
   });
   assert.ok(dataUrl && dataUrl.startsWith('data:image/png;base64,'));
   assert.equal(await generateUpiQrDataUrl('https://example.com'), null);
+});
+
+test('UPI_QR_TEMPLATES defines three distinct templates with safe QR contrast and bidirectional mappers', () => {
+  assert.deepEqual(
+    UPI_QR_TEMPLATES.map((t) => t.id),
+    ['minimal-premium', 'vibrant-modern', 'charcoal-signature']
+  );
+  for (const tpl of UPI_QR_TEMPLATES) {
+    const safe = resolveSafeQrColors(tpl.qrFgColor, tpl.qrBgColor);
+    assert.equal(safe.adjusted, false, `${tpl.id} must use high-contrast scannable QR plate`);
+    assert.ok(safe.contrastRatio >= 12, `${tpl.id} QR contrast should remain ultra-crisp`);
+    assert.equal(tpl.qrBgColor, '#FFFFFF', `${tpl.id} must isolate QR on a pure white plate`);
+    const wire = getWirePresetIdForTemplate(tpl.id);
+    assert.equal(resolveTemplateIdFromPreset(wire), tpl.id);
+  }
+  assert.equal(resolveTemplateIdFromPreset('brand-custom'), 'vibrant-modern');
+  assert.equal(resolveTemplateIdFromPreset('unknown'), 'minimal-premium');
+});
+
+test('getUpiQrLocalPrefsKey strictly isolates accounts and sandbox mode', () => {
+  assert.equal(getUpiQrLocalPrefsKey(''), 'invogen:upi-qr-prefs:sandbox');
+  assert.equal(getUpiQrLocalPrefsKey(null), 'invogen:upi-qr-prefs:sandbox');
+  assert.equal(getUpiQrLocalPrefsKey('uid_alpha_123'), 'invogen:upi-qr-prefs:uid_alpha_123');
+  assert.notEqual(getUpiQrLocalPrefsKey('uid_alpha_123'), getUpiQrLocalPrefsKey('uid_beta_456'));
+  assert.notEqual(getUpiQrLocalPrefsKey('uid_alpha_123'), getUpiQrLocalPrefsKey('sandbox'));
+});
+
+test('resolveInitialUpiAmount protects standalone QRs from reusing prior transaction amounts', () => {
+  // New standalone QR without opt-in stays empty even if lastCustomAmount exists
+  assert.equal(
+    resolveInitialUpiAmount({
+      prefs: { rememberCustomAmount: false, lastCustomAmount: 4500 },
+    }),
+    ''
+  );
+  // Explicit opt-in restores saved custom amount
+  assert.equal(
+    resolveInitialUpiAmount({
+      prefs: { rememberCustomAmount: true, lastCustomAmount: 4500 },
+    }),
+    '4500'
+  );
+  // Linked INR invoice always uses remaining balance
+  assert.equal(
+    resolveInitialUpiAmount({
+      invoice: { currency: 'INR', outstandingBalance: 12750 },
+      prefs: { rememberCustomAmount: true, lastCustomAmount: 4500 },
+    }),
+    '12750'
+  );
+  // Non-INR invoice forces manual INR entry
+  assert.equal(
+    resolveInitialUpiAmount({
+      invoice: { currency: 'USD', outstandingBalance: 500 },
+      prefs: { rememberCustomAmount: true, lastCustomAmount: 4500 },
+    }),
+    ''
+  );
+  // Existing pending request always honors its exact amount
+  assert.equal(
+    resolveInitialUpiAmount({
+      requestAmount: 980.5,
+      invoice: { currency: 'INR', outstandingBalance: 12750 },
+    }),
+    '980.5'
+  );
+});
+
+test('UPI QR local preferences isolate accounts and persist payment notes cleanly', () => {
+  const minimal = UPI_QR_TEMPLATES.find((t) => t.id === 'minimal-premium');
+  const vibrant = UPI_QR_TEMPLATES.find((t) => t.id === 'vibrant-modern');
+  const charcoal = UPI_QR_TEMPLATES.find((t) => t.id === 'charcoal-signature');
+  assert.equal(minimal?.cardBgColor, '#FAFBFD');
+  assert.equal(vibrant?.tagline, 'Blue & cyan');
+  assert.equal(charcoal?.qrBgColor, '#FFFFFF');
+
+  const store = new Map<string, string>();
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  (globalThis as { window?: unknown }).window = {
+    localStorage: {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+    },
+  };
+  try {
+    saveUpiQrLocalPrefs('uid_user_a', {
+      lastTemplateId: 'vibrant-modern',
+      lastPaymentNote: '  Consulting retainer payment  ',
+      rememberCustomAmount: false,
+      lastCustomAmount: 9999,
+    });
+    saveUpiQrLocalPrefs('sandbox', {
+      lastTemplateId: 'charcoal-signature',
+      lastPaymentNote: 'Demo payment note',
+    });
+
+    const userA = loadUpiQrLocalPrefs('uid_user_a');
+    assert.equal(userA.lastTemplateId, 'vibrant-modern');
+    assert.equal(userA.lastPaymentNote, 'Consulting retainer payment');
+    assert.equal(userA.rememberCustomAmount, false);
+    assert.equal(userA.lastCustomAmount, null);
+
+    const demo = loadUpiQrLocalPrefs('sandbox');
+    assert.equal(demo.lastTemplateId, 'charcoal-signature');
+    assert.equal(demo.lastPaymentNote, 'Demo payment note');
+
+    clearUpiQrLocalPrefs('uid_user_a');
+    assert.equal(loadUpiQrLocalPrefs('uid_user_a').lastPaymentNote, undefined);
+    assert.equal(loadUpiQrLocalPrefs('sandbox').lastPaymentNote, 'Demo payment note');
+  } finally {
+    if (prevWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = prevWindow;
+    }
+  }
 });

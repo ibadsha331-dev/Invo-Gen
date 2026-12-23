@@ -10,6 +10,7 @@ import {
   resolveInvoiceTheme,
 } from '../../lib/invoiceColors';
 import { resolveInvoiceUpi, useUpiQrDataUrl } from '../../lib/upi';
+import { formatClientName, formatClientPrimaryLabel } from '../../lib/salutation';
 import { useResolvedAssetUrl } from '../../lib/storage';
 import type { Invoice, InvoiceItem, InvoiceTemplateId } from '../../types/models';
 
@@ -449,8 +450,8 @@ export const InvoiceTemplateRenderer: React.FC<Props> = ({ invoice, itemsOverrid
               <p className="text-[10px] font-bold tracking-wider mb-1.5" style={{ color: theme.secondary }}>
                 {isQuote ? 'PREPARED FOR' : 'BILLED TO'}
               </p>
-              <p className="text-sm font-bold text-slate-900">{cli.company || cli.name}</p>
-              {cli.company && cli.name && <p className="text-xs text-slate-600">Attn: {cli.name}</p>}
+              <p className="text-sm font-bold text-slate-900">{formatClientPrimaryLabel(cli)}</p>
+              {cli.company && cli.name && <p className="text-xs text-slate-600">Attn: {formatClientName(cli.name, cli.salutation)}</p>}
               {cli.billingAddress && (
                 <p className="text-xs text-slate-600 whitespace-pre-line mt-1">{cli.billingAddress}</p>
               )}
@@ -528,9 +529,9 @@ export const InvoiceTemplateRenderer: React.FC<Props> = ({ invoice, itemsOverrid
               {isQuote ? 'PREPARED FOR' : 'BILLED TO'}
             </p>
             <p className="text-lg font-semibold text-slate-900">
-              {cli.company || cli.name}
+              {formatClientPrimaryLabel(cli)}
             </p>
-            {cli.company && cli.name && <p className="text-xs text-slate-600 mt-0.5">{cli.name}</p>}
+            {cli.company && cli.name && <p className="text-xs text-slate-600 mt-0.5">{formatClientName(cli.name, cli.salutation)}</p>}
             {cli.billingAddress && <p className="text-xs text-slate-500 whitespace-pre-line mt-1">{cli.billingAddress}</p>}
             {cli.email && <p className="text-xs text-slate-500 mt-1">{cli.email}</p>}
           </div>
@@ -596,8 +597,8 @@ export const InvoiceTemplateRenderer: React.FC<Props> = ({ invoice, itemsOverrid
               <p className="text-[10px] font-bold tracking-wider mb-1.5" style={{ color: theme.secondary }}>
                 {isQuote ? 'PREPARED FOR' : 'BILLED TO'}
               </p>
-              <p className="text-sm font-bold text-slate-900">{cli.company || cli.name}</p>
-              {cli.company && cli.name && <p className="text-xs text-slate-600">Attn: {cli.name}</p>}
+              <p className="text-sm font-bold text-slate-900">{formatClientPrimaryLabel(cli)}</p>
+              {cli.company && cli.name && <p className="text-xs text-slate-600">Attn: {formatClientName(cli.name, cli.salutation)}</p>}
               {cli.billingAddress && (
                 <p className="text-xs text-slate-500 whitespace-pre-line mt-1">{cli.billingAddress}</p>
               )}
@@ -663,9 +664,9 @@ export const InvoiceTemplateRenderer: React.FC<Props> = ({ invoice, itemsOverrid
                 {isQuote ? 'Quote For' : 'Invoice To'}
               </p>
               <h3 className="text-xl sm:text-2xl font-normal tracking-tight text-slate-900">
-                {cli.company || cli.name}
+                {formatClientPrimaryLabel(cli)}
               </h3>
-              {cli.company && cli.name && <p className="text-xs text-slate-600">Attn: {cli.name}</p>}
+              {cli.company && cli.name && <p className="text-xs text-slate-600">Attn: {formatClientName(cli.name, cli.salutation)}</p>}
               {(cli.email || cli.taxNumber) && (
                 <p className="text-[11px] text-slate-500 leading-snug">
                   {[cli.email, cli.taxNumber ? `Tax ID: ${cli.taxNumber}` : ''].filter(Boolean).join(' · ')}
@@ -1056,9 +1057,9 @@ export const InvoiceTemplateRenderer: React.FC<Props> = ({ invoice, itemsOverrid
                 <p className="font-bold text-white tracking-wide uppercase text-[11px]">
                   {isQuote ? 'PREPARED FOR:' : 'INVOICE TO:'}
                 </p>
-                <p className="font-semibold text-white mt-0.5">{cli.company || cli.name}</p>
+                <p className="font-semibold text-white mt-0.5">{formatClientPrimaryLabel(cli)}</p>
                 {cli.company && cli.name && (
-                  <p className="text-[11px]" style={{ color: bannerSubText }}>Attn: {cli.name}</p>
+                  <p className="text-[11px]" style={{ color: bannerSubText }}>Attn: {formatClientName(cli.name, cli.salutation)}</p>
                 )}
                 {cli.billingAddress && (
                   <p className="text-[11px] whitespace-pre-line" style={{ color: bannerSubText }}>
@@ -1388,9 +1389,9 @@ export const InvoiceTemplateRenderer: React.FC<Props> = ({ invoice, itemsOverrid
               <div className="w-7 h-[1px]" style={{ backgroundColor: frameSubText }} />
               <div className="space-y-1">
                 <p className="font-bold">{isQuote ? 'Prepared For' : 'To'}</p>
-                <p className="font-semibold">{cli.company || cli.name}</p>
+                <p className="font-semibold">{formatClientPrimaryLabel(cli)}</p>
                 {cli.company && cli.name && (
-                  <p className="text-[11px]" style={{ color: frameSubText }}>Attn: {cli.name}</p>
+                  <p className="text-[11px]" style={{ color: frameSubText }}>Attn: {formatClientName(cli.name, cli.salutation)}</p>
                 )}
                 {cli.phone && (
                   <p className="font-inter-num text-[11px]" style={{ color: frameSubText }}>{cli.phone}</p>

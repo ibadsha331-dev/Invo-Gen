@@ -97,48 +97,256 @@ export interface UpiQrPresetDefinition {
   borderRadius: number;
 }
 
-export const UPI_QR_PRESETS: readonly UpiQrPresetDefinition[] = [
+export type UpiQrTemplateId =
+  | 'minimal-premium'
+  | 'vibrant-modern'
+  | 'charcoal-signature';
+
+export interface UpiQrTemplateDefinition {
+  id: UpiQrTemplateId;
+  wirePresetId: UpiQrPresetId;
+  label: string;
+  tagline: string;
+  description: string;
+  cardBgColor: string;
+  accentColor: string;
+  textColor: string;
+  qrFgColor: string;
+  qrBgColor: string;
+  borderRadius: number;
+}
+
+/**
+ * Three genuinely distinct layout templates for UPI QR payment cards.
+ * Each template maps cleanly to an existing Firestore-validated presetId so live
+ * cloud persistence works immediately without weakening firestore.rules.
+ */
+export const UPI_QR_TEMPLATES: readonly UpiQrTemplateDefinition[] = [
   {
-    id: 'minimal-white',
-    label: 'Minimal White',
-    description: 'Clean INVO GEN light card',
-    cardBgColor: '#FFFFFF',
-    accentColor: '#1E78B4',
-    textColor: '#101828',
-    qrFgColor: '#101828',
+    id: 'minimal-premium',
+    wirePresetId: 'minimal-white',
+    label: 'Minimal Premium',
+    tagline: 'Clean off-white',
+    description: 'Off-white surface, charcoal type, and muted-blue accents.',
+    cardBgColor: '#FAFBFD',
+    accentColor: '#4869B2',
+    textColor: '#182235',
+    qrFgColor: '#182235',
+    qrBgColor: '#FFFFFF',
+    borderRadius: 16,
+  },
+  {
+    id: 'vibrant-modern',
+    wirePresetId: 'modern-business',
+    label: 'Vibrant Modern',
+    tagline: 'Blue & cyan',
+    description: 'Blue gradient banner with subtle cyan details and framed QR.',
+    cardBgColor: '#F7F8FA',
+    accentColor: '#3B66B8',
+    textColor: '#182235',
+    qrFgColor: '#182235',
     qrBgColor: '#FFFFFF',
     borderRadius: 20,
   },
   {
+    id: 'charcoal-signature',
+    wirePresetId: 'premium-dark',
+    label: 'Charcoal Signature',
+    tagline: 'Charcoal & white',
+    description: 'Charcoal gradient, light type, and crisp white QR plate.',
+    cardBgColor: '#20242C',
+    accentColor: '#85A2DF',
+    textColor: '#F4F6FA',
+    qrFgColor: '#182235',
+    qrBgColor: '#FFFFFF',
+    borderRadius: 20,
+  },
+] as const;
+
+export function resolveTemplateIdFromPreset(presetId?: UpiQrPresetId | string): UpiQrTemplateId {
+  if (presetId === 'premium-dark' || presetId === 'charcoal-signature') {
+    return 'charcoal-signature';
+  }
+  if (
+    presetId === 'modern-business' ||
+    presetId === 'brand-custom' ||
+    presetId === 'vibrant-modern'
+  ) {
+    return 'vibrant-modern';
+  }
+  return 'minimal-premium';
+}
+
+export function getWirePresetIdForTemplate(templateId: UpiQrTemplateId): UpiQrPresetId {
+  if (templateId === 'charcoal-signature') return 'premium-dark';
+  if (templateId === 'vibrant-modern') return 'modern-business';
+  return 'minimal-white';
+}
+
+export interface UpiQrLocalPrefs {
+  lastUsedAt?: string;
+  lastTemplateId?: UpiQrTemplateId;
+  lastPaymentNote?: string;
+  rememberCustomAmount?: boolean;
+  lastCustomAmount?: number | null;
+  design?: UpiQrCardConfig;
+}
+
+export function getUpiQrLocalPrefsKey(scopeId?: string | null): string {
+  const safeScope = (scopeId || 'sandbox').trim().replace(/[^a-zA-Z0-9_-]/g, '_') || 'sandbox';
+  return `invogen:upi-qr-prefs:${safeScope}`;
+}
+
+export function loadUpiQrLocalPrefs(scopeId?: string | null): UpiQrLocalPrefs {
+  if (typeof window === 'undefined' || !window.localStorage) return {};
+  try {
+    const raw = window.localStorage.getItem(getUpiQrLocalPrefsKey(scopeId));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Partial<UpiQrLocalPrefs>;
+    if (!parsed || typeof parsed !== 'object') return {};
+    const rememberCustomAmount = parsed.rememberCustomAmount === true;
+    const lastCustomAmount =
+      rememberCustomAmount && typeof parsed.lastCustomAmount === 'number'
+        ? sanitizeUpiAmount(parsed.lastCustomAmount)
+        : null;
+    const lastTemplateId =
+      parsed.lastTemplateId &&
+      UPI_QR_TEMPLATES.some((t) => t.id === parsed.lastTemplateId)
+        ? parsed.lastTemplateId
+        : undefined;
+    const lastPaymentNote =
+      typeof parsed.lastPaymentNote === 'string'
+        ? parsed.lastPaymentNote.trim().slice(0, 120)
+        : undefined;
+    return {
+      lastUsedAt: typeof parsed.lastUsedAt === 'string' ? parsed.lastUsedAt : undefined,
+      lastTemplateId,
+      lastPaymentNote,
+      rememberCustomAmount,
+      lastCustomAmount,
+      design: parsed.design ? sanitizeUpiQrConfig(parsed.design) : undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
+export function saveUpiQrLocalPrefs(
+  scopeId: string | null | undefined,
+  patch: Partial<UpiQrLocalPrefs>
+): UpiQrLocalPrefs {
+  const current = loadUpiQrLocalPrefs(scopeId);
+  const nextRemember =
+    typeof patch.rememberCustomAmount === 'boolean'
+      ? patch.rememberCustomAmount
+      : Boolean(current.rememberCustomAmount);
+  const nextAmount = nextRemember
+    ? patch.lastCustomAmount !== undefined
+      ? patch.lastCustomAmount !== null
+        ? sanitizeUpiAmount(patch.lastCustomAmount)
+        : null
+      : current.lastCustomAmount ?? null
+    : null;
+  const nextNote =
+    patch.lastPaymentNote !== undefined
+      ? patch.lastPaymentNote.trim().slice(0, 120)
+      : current.lastPaymentNote;
+  const next: UpiQrLocalPrefs = {
+    lastUsedAt: patch.lastUsedAt ?? current.lastUsedAt ?? new Date().toISOString(),
+    lastTemplateId: patch.lastTemplateId ?? current.lastTemplateId,
+    lastPaymentNote: nextNote,
+    rememberCustomAmount: nextRemember,
+    lastCustomAmount: nextAmount,
+    design: patch.design ? sanitizeUpiQrConfig(patch.design) : current.design,
+  };
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      window.localStorage.setItem(getUpiQrLocalPrefsKey(scopeId), JSON.stringify(next));
+    } catch {
+      // Ignore quota or storage restriction errors silently.
+    }
+  }
+  return next;
+}
+
+export function clearUpiQrLocalPrefs(scopeId?: string | null): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.removeItem(getUpiQrLocalPrefsKey(scopeId));
+  } catch {
+    // Ignore storage restriction errors.
+  }
+}
+
+/**
+ * Payment amount protection:
+ * - Existing pending request -> its exact requested amount.
+ * - Linked invoice -> invoice remaining balance (INR only).
+ * - New standalone QR -> empty by default; only restores previous amount when user explicitly opted in.
+ */
+export function resolveInitialUpiAmount(params: {
+  requestAmount?: number | null;
+  invoice?: { currency: CurrencyCode; outstandingBalance: number } | null;
+  prefs?: UpiQrLocalPrefs | null;
+}): string {
+  if (params.requestAmount !== undefined && params.requestAmount !== null) {
+    const safe = sanitizeUpiAmount(params.requestAmount);
+    return safe !== null ? String(safe) : '';
+  }
+  if (params.invoice) {
+    return params.invoice.currency === 'INR'
+      ? String(params.invoice.outstandingBalance)
+      : '';
+  }
+  if (params.prefs?.rememberCustomAmount && params.prefs.lastCustomAmount) {
+    const safe = sanitizeUpiAmount(params.prefs.lastCustomAmount);
+    return safe !== null ? String(safe) : '';
+  }
+  return '';
+}
+
+export const UPI_QR_PRESETS: readonly UpiQrPresetDefinition[] = [
+  {
+    id: 'minimal-white',
+    label: 'Minimal Premium',
+    description: 'Editorial white card with hairline rules',
+    cardBgColor: '#FFFFFF',
+    accentColor: '#4869B2',
+    textColor: '#182235',
+    qrFgColor: '#182235',
+    qrBgColor: '#FFFFFF',
+    borderRadius: 16,
+  },
+  {
     id: 'premium-dark',
-    label: 'Premium Dark',
-    description: 'Signature dark mode obsidian card',
-    cardBgColor: '#0A0E15',
-    accentColor: '#5EA6FF',
-    textColor: '#F2F5FA',
-    qrFgColor: '#101828',
+    label: 'Charcoal Signature',
+    description: 'Charcoal gradient with white QR plate',
+    cardBgColor: '#20242C',
+    accentColor: '#85A2DF',
+    textColor: '#F4F6FA',
+    qrFgColor: '#182235',
     qrBgColor: '#FFFFFF',
     borderRadius: 20,
   },
   {
     id: 'modern-business',
-    label: 'Modern Business',
-    description: 'Soft workspace surface & deep ink',
-    cardBgColor: '#F3F6FA',
-    accentColor: '#1E78B4',
-    textColor: '#101828',
-    qrFgColor: '#101828',
+    label: 'Vibrant Modern',
+    description: 'Muted-blue header banner & framed QR',
+    cardBgColor: '#F7F8FA',
+    accentColor: '#4869B2',
+    textColor: '#182235',
+    qrFgColor: '#182235',
     qrBgColor: '#FFFFFF',
     borderRadius: 20,
   },
   {
     id: 'brand-custom',
     label: 'Brand Custom',
-    description: 'Match your invoice accent palette',
+    description: 'Vibrant layout with custom accent',
     cardBgColor: '#FFFFFF',
-    accentColor: '#186497',
-    textColor: '#101828',
-    qrFgColor: '#101828',
+    accentColor: '#4869B2',
+    textColor: '#182235',
+    qrFgColor: '#182235',
     qrBgColor: '#FFFFFF',
     borderRadius: 20,
   },
@@ -147,11 +355,11 @@ export const UPI_QR_PRESETS: readonly UpiQrPresetDefinition[] = [
 export const DEFAULT_UPI_QR_CONFIG: UpiQrCardConfig = {
   presetId: 'minimal-white',
   cardBgColor: '#FFFFFF',
-  accentColor: '#1E78B4',
-  textColor: '#101828',
-  qrFgColor: '#101828',
+  accentColor: '#4869B2',
+  textColor: '#182235',
+  qrFgColor: '#182235',
   qrBgColor: '#FFFFFF',
-  borderRadius: 20,
+  borderRadius: 16,
   logoPosition: 'top-center',
   qrSize: 212,
   showBusinessLogo: true,
@@ -461,11 +669,12 @@ export async function renderUpiQrCardPngBlob(params: {
 }): Promise<Blob | null> {
   if (typeof document === 'undefined' || !params.qrDataUrl) return null;
   const cfg = sanitizeUpiQrConfig(params.config);
-  const darkTheme = isDarkColor(cfg.cardBgColor);
+  const templateId = resolveTemplateIdFromPreset(cfg.presetId);
+  const darkTheme = templateId === 'charcoal-signature' || isDarkColor(cfg.cardBgColor);
   const safeQr = resolveSafeQrColors(cfg.qrFgColor, cfg.qrBgColor);
-  const mutedText = darkTheme ? 'rgba(248, 250, 252, 0.70)' : 'rgba(15, 23, 42, 0.62)';
-  const subtleBorder = darkTheme ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.10)';
-  const softPlate = darkTheme ? 'rgba(255, 255, 255, 0.06)' : 'rgba(15, 23, 42, 0.035)';
+  const mutedText = darkTheme ? 'rgba(180, 189, 202, 0.92)' : '#667085';
+  const subtleBorder = darkTheme ? '#3A414D' : '#E1E5EC';
+  const softPlate = darkTheme ? 'rgba(255, 255, 255, 0.05)' : '#F2F4F8';
 
   try {
     if (typeof document !== 'undefined' && document.fonts?.ready) {
@@ -523,52 +732,76 @@ export async function renderUpiQrCardPngBlob(params: {
     mctx.font = `500 22px ${fontStack}`;
     const footerLines = footerTrim ? wrapCanvasText(mctx, footerTrim, innerW - 60).slice(0, 2) : [];
 
-    // Compute dynamic vertical flow
-    let cursorY = 44; // Outer margin + accent strip
-    const accentBarH = 16;
-    cursorY += accentBarH + 56;
-
+    // Compute exact dynamic vertical flow matching each template's draw routine
+    let cursorY = 32; // Top card offset inside canvas backdrop
     const hasBizLogo = Boolean(bizLogoImg);
-    const bizLogoBoxH = 88;
-    const showTopHeader =
-      (hasBizLogo && cfg.logoPosition !== 'above-qr') || cfg.showBusinessName;
 
-    if (showTopHeader) {
-      if (cfg.logoPosition === 'top-left' && hasBizLogo) {
-        cursorY += Math.max(bizLogoBoxH, cfg.showBusinessName ? 54 : 0) + 34;
-      } else {
-        if (hasBizLogo && cfg.logoPosition === 'top-center') {
-          cursorY += bizLogoBoxH + 20;
-        }
-        if (cfg.showBusinessName) {
-          cursorY += 46 + 18;
-        }
-        cursorY += 10;
+    const vibrantLogoTopCenter = hasBizLogo && cfg.logoPosition === 'top-center';
+    const vibrantLogoTopLeft = hasBizLogo && cfg.logoPosition === 'top-left';
+    let vibrantBannerH = 46; // top padding
+    if (vibrantLogoTopCenter && bizLogoImg) {
+      const lw = bizLogoImg.naturalWidth || 1;
+      const lh = bizLogoImg.naturalHeight || 1;
+      const ratio = Math.min(180 / lw, 68 / lh);
+      vibrantBannerH += lh * ratio + 20;
+    }
+    if (cfg.showBusinessName) {
+      vibrantBannerH += 48;
+    } else if (vibrantLogoTopLeft && bizLogoImg) {
+      const lw = bizLogoImg.naturalWidth || 1;
+      const lh = bizLogoImg.naturalHeight || 1;
+      const ratio = Math.min(180 / lw, 68 / lh);
+      vibrantBannerH += lh * ratio + 16;
+    }
+    vibrantBannerH += 36 + 82 + 44; // eyebrow + amount + invoice meta + bottom pad
+
+    if (templateId === 'vibrant-modern') {
+      cursorY += vibrantBannerH + 38;
+    } else if (templateId === 'minimal-premium') {
+      let leftH = 0;
+      if (hasBizLogo && bizLogoImg && cfg.logoPosition !== 'above-qr') {
+        const lw = bizLogoImg.naturalWidth || 1;
+        const lh = bizLogoImg.naturalHeight || 1;
+        const ratio = Math.min(160 / lw, 56 / lh);
+        leftH += lh * ratio + 14;
       }
+      if (cfg.showBusinessName) leftH += 40;
+      leftH += 46;
+      const rightH = 142;
+      cursorY += 52 + Math.max(leftH, rightH) + 42;
+    } else {
+      // Charcoal Signature
+      let darkHeaderH = 56;
+      if (hasBizLogo && bizLogoImg && cfg.logoPosition !== 'above-qr') {
+        const lw = bizLogoImg.naturalWidth || 1;
+        const lh = bizLogoImg.naturalHeight || 1;
+        const ratio = Math.min(220 / lw, 72 / lh);
+        darkHeaderH += lh * ratio + 28;
+      }
+      if (cfg.showBusinessName) darkHeaderH += 54;
+      darkHeaderH += 38 + 92 + 48; // eyebrow + amount + invoice meta
+      cursorY += darkHeaderH;
     }
 
-    // "SCAN & PAY" + amount + meta
-    cursorY += 36; // eyebrow
-    cursorY += 96; // amount
-    cursorY += 38; // currency / invoice label
-    cursorY += 32;
-
-    if (hasBizLogo && cfg.logoPosition === 'above-qr') {
-      cursorY += 72 + 24;
+    if (hasBizLogo && bizLogoImg && cfg.logoPosition === 'above-qr') {
+      const lw = bizLogoImg.naturalWidth || 1;
+      const lh = bizLogoImg.naturalHeight || 1;
+      const ratio = Math.min(200 / lw, 68 / lh);
+      cursorY += lh * ratio + 26;
     }
 
     // QR box scaled cleanly from user qrSize (180..280 -> 460..660px at 1080w)
     const qrDrawSize = Math.round(460 + ((cfg.qrSize - 180) / 100) * 200);
     const qrPad = 36;
     const qrBoxSize = qrDrawSize + qrPad * 2;
-    cursorY += qrBoxSize + 44;
+    cursorY += qrBoxSize + 40;
 
     // UPI ID + Description
     if (cfg.showUpiId) {
-      cursorY += 54 + 14;
+      cursorY += 72;
     }
     if (descLines.length > 0) {
-      cursorY += descLines.length * 36 + 16;
+      cursorY += descLines.length * 36 + 14;
     }
 
     // Authentic UPI & App Logos Strip
@@ -576,33 +809,33 @@ export async function renderUpiQrCardPngBlob(params: {
       (cfg.showUpiLogo && Boolean(upiLogoImg)) ||
       (cfg.showAppLogos && appLogoImgs.some(Boolean));
     if (showAnyLogos) {
-      cursorY += 16 + (cfg.showUpiLogo && upiLogoImg ? 52 : 0);
-      if (cfg.showUpiLogo && upiLogoImg && cfg.showAppLogos && appLogoImgs.some(Boolean)) {
-        cursorY += 16;
+      cursorY += 14;
+      if (cfg.showUpiLogo && upiLogoImg) {
+        cursorY += 56 + 16; // plateH (38+18) + gap
       }
       if (cfg.showAppLogos && appLogoImgs.some(Boolean)) {
-        cursorY += 92;
+        cursorY += 68 + 14; // stripH + gap
       }
-      cursorY += 28;
+      cursorY += 18;
     }
 
     // Instructions & Security Notice
     let instructionsBoxH = 0;
     if (cfg.showInstructions) {
-      instructionsBoxH += 34 + 38; // padding + heading
+      instructionsBoxH += 36 + 42; // top padding + heading
       for (const lines of wrappedSteps) {
         instructionsBoxH += lines.length * 30 + 14;
       }
-      instructionsBoxH += 16 + securityLines.length * 26 + 44; // security band + bottom pad
-      cursorY += instructionsBoxH + 30;
+      instructionsBoxH += 6 + 20 + securityLines.length * 26 + 34; // rule + security band + bottom pad
+      cursorY += instructionsBoxH + 28;
     }
 
     // Footer
     if (footerLines.length > 0) {
-      cursorY += 20 + footerLines.length * 30 + 28;
+      cursorY += footerLines.length * 30 + 24;
     }
 
-    cursorY += 44; // Bottom card margin
+    cursorY += 76; // Bottom inner padding (44) + outer card bottom offset (32)
     const H = cursorY;
 
     const canvas = document.createElement('canvas');
@@ -611,11 +844,10 @@ export async function renderUpiQrCardPngBlob(params: {
     const ctx = canvas.getContext('2d');
     if (!ctx) return null;
 
-    // Fill outer backdrop matching website light/dark surfaces
-    ctx.fillStyle = darkTheme ? '#05070B' : '#F3F6FA';
+    // Outer backdrop
+    ctx.fillStyle = darkTheme ? '#11151C' : '#F7F8FA';
     ctx.fillRect(0, 0, W, H);
 
-    // Main Card Container
     const cardX = 32;
     const cardY = 32;
     const cardW = W - 64;
@@ -623,92 +855,184 @@ export async function renderUpiQrCardPngBlob(params: {
 
     ctx.save();
     drawRoundedRectPath(ctx, cardX, cardY, cardW, cardH, cardRadius);
-    ctx.fillStyle = cfg.cardBgColor;
+    if (templateId === 'charcoal-signature') {
+      const grad = ctx.createLinearGradient(cardX, cardY, cardX + cardW, cardY + cardH);
+      grad.addColorStop(0, '#292D35');
+      grad.addColorStop(0.55, '#20242C');
+      grad.addColorStop(1, '#303641');
+      ctx.fillStyle = grad;
+    } else {
+      ctx.fillStyle = cfg.cardBgColor;
+    }
     ctx.fill();
     ctx.clip();
 
-    // Top Accent Strip
-    ctx.fillStyle = cfg.accentColor;
-    ctx.fillRect(cardX, cardY, cardW, accentBarH);
+    let y = cardY;
 
-    // Subtle Card Inner Content
-    let y = cardY + accentBarH + 52;
-    ctx.textAlign = 'center';
+    if (templateId === 'vibrant-modern') {
+      // Refined blue gradient banner with subtle cyan highlight edge
+      const bannerH = vibrantBannerH;
+      const vGrad = ctx.createLinearGradient(cardX, cardY, cardX + cardW, cardY + bannerH);
+      vGrad.addColorStop(0, '#2F4D8C');
+      vGrad.addColorStop(0.58, cfg.accentColor || '#3B66B8');
+      vGrad.addColorStop(1, '#0E7490');
+      ctx.fillStyle = vGrad;
+      ctx.fillRect(cardX, cardY, cardW, bannerH);
 
-    // Top Header: Business Logo + Name
-    if (showTopHeader) {
-      if (cfg.logoPosition === 'top-left' && hasBizLogo && bizLogoImg) {
+      // Subtle cyan bottom accent rule
+      ctx.fillStyle = '#22D3EE';
+      ctx.fillRect(cardX, cardY + bannerH - 4, cardW, 4);
+
+      let by = cardY + 46;
+      if (hasBizLogo && bizLogoImg && cfg.logoPosition !== 'above-qr') {
         const lw = bizLogoImg.naturalWidth || 1;
         const lh = bizLogoImg.naturalHeight || 1;
-        const maxW = 160;
-        const maxH = bizLogoBoxH;
-        const ratio = Math.min(maxW / lw, maxH / lh);
+        const ratio = Math.min(180 / lw, 68 / lh);
         const dw = lw * ratio;
         const dh = lh * ratio;
-        const rowH = Math.max(dh, 56);
-        const lx = cardX + 56;
-        const ly = y + (rowH - dh) / 2;
-        if (darkTheme) {
-          ctx.fillStyle = 'rgba(255,255,255,0.94)';
-          drawRoundedRectPath(ctx, lx - 10, ly - 8, dw + 20, dh + 16, 14);
-          ctx.fill();
-        }
-        ctx.drawImage(bizLogoImg, lx, ly, dw, dh);
-        if (cfg.showBusinessName) {
-          ctx.textAlign = 'right';
-          ctx.fillStyle = cfg.textColor;
-          ctx.font = `700 36px ${displayFont}`;
-          ctx.fillText(params.payeeName.slice(0, 32), cardX + cardW - 56, y + rowH / 2 + 12);
-          ctx.textAlign = 'center';
-        }
-        y += rowH + 38;
-      } else {
-        if (hasBizLogo && bizLogoImg && cfg.logoPosition === 'top-center') {
-          const lw = bizLogoImg.naturalWidth || 1;
-          const lh = bizLogoImg.naturalHeight || 1;
-          const ratio = Math.min(240 / lw, bizLogoBoxH / lh);
-          const dw = lw * ratio;
-          const dh = lh * ratio;
-          const lx = (W - dw) / 2;
-          if (darkTheme) {
-            ctx.fillStyle = 'rgba(255,255,255,0.94)';
-            drawRoundedRectPath(ctx, lx - 14, y - 8, dw + 28, dh + 16, 16);
-            ctx.fill();
-          }
-          ctx.drawImage(bizLogoImg, lx, y, dw, dh);
-          y += dh + 26;
-        }
-        if (cfg.showBusinessName) {
-          ctx.fillStyle = cfg.textColor;
-          ctx.font = `700 42px ${displayFont}`;
-          ctx.fillText(params.payeeName.slice(0, 40), W / 2, y + 32);
-          y += 58;
-        }
-        y += 12;
+        const lx = cfg.logoPosition === 'top-left' ? cardX + 52 : (W - dw) / 2;
+        ctx.fillStyle = 'rgba(255,255,255,0.96)';
+        drawRoundedRectPath(ctx, lx - 12, by - 6, dw + 24, dh + 12, 12);
+        ctx.fill();
+        ctx.drawImage(bizLogoImg, lx, by, dw, dh);
+        by += cfg.logoPosition === 'top-left' ? (cfg.showBusinessName ? 0 : dh + 16) : dh + 20;
       }
+
+      if (cfg.showBusinessName) {
+        ctx.textAlign = cfg.logoPosition === 'top-left' && hasBizLogo ? 'right' : 'center';
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = `600 32px ${displayFont}`;
+        ctx.fillText(
+          params.payeeName.slice(0, 34),
+          cfg.logoPosition === 'top-left' && hasBizLogo ? cardX + cardW - 52 : W / 2,
+          by + 28
+        );
+        by += 48;
+      }
+
+      ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(255,255,255,0.82)';
+      ctx.font = `600 20px ${displayFont}`;
+      ctx.fillText('SCAN & PAY VIA UPI', W / 2, by + 20);
+      by += 36;
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = `700 72px ${displayFont}`;
+      ctx.fillText(formatInrAmount(params.amount), W / 2, by + 66);
+      by += 82;
+
+      ctx.fillStyle = 'rgba(255,255,255,0.86)';
+      ctx.font = `500 22px ${fontStack}`;
+      ctx.fillText(
+        cfg.showInvoiceNumber && params.invoiceNumber
+          ? `INR · Invoice ${params.invoiceNumber}`
+          : 'INR · Instant Payment',
+        W / 2,
+        by + 16
+      );
+
+      y = cardY + bannerH + 38;
+    } else if (templateId === 'minimal-premium') {
+      // Hairline top rule + crisp split editorial header
+      ctx.fillStyle = cfg.accentColor;
+      ctx.fillRect(cardX, cardY, cardW, 8);
+      y = cardY + 52;
+
+      ctx.textAlign = 'left';
+      let leftY = y;
+      if (hasBizLogo && bizLogoImg && cfg.logoPosition !== 'above-qr') {
+        const lw = bizLogoImg.naturalWidth || 1;
+        const lh = bizLogoImg.naturalHeight || 1;
+        const ratio = Math.min(160 / lw, 56 / lh);
+        const dw = lw * ratio;
+        const dh = lh * ratio;
+        ctx.drawImage(bizLogoImg, cardX + 56, leftY, dw, dh);
+        leftY += dh + 14;
+      }
+      if (cfg.showBusinessName) {
+        ctx.fillStyle = cfg.textColor;
+        ctx.font = `600 32px ${displayFont}`;
+        ctx.fillText(params.payeeName.slice(0, 26), cardX + 56, leftY + 26);
+        leftY += 40;
+      }
+      ctx.fillStyle = mutedText;
+      ctx.font = `500 22px ${fontStack}`;
+      ctx.fillText(
+        cfg.showInvoiceNumber && params.invoiceNumber
+          ? `Invoice ${params.invoiceNumber}`
+          : 'UPI Payment Request',
+        cardX + 56,
+        leftY + 18
+      );
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = cfg.accentColor;
+      ctx.font = `600 18px ${displayFont}`;
+      ctx.fillText('AMOUNT DUE', cardX + cardW - 56, y + 20);
+      ctx.fillStyle = cfg.textColor;
+      ctx.font = `700 60px ${displayFont}`;
+      ctx.fillText(formatInrAmount(params.amount), cardX + cardW - 56, y + 84);
+      ctx.fillStyle = mutedText;
+      ctx.font = `500 20px ${fontStack}`;
+      ctx.fillText('INR', cardX + cardW - 56, y + 114);
+
+      y = Math.max(leftY + 46, y + 142);
+      ctx.strokeStyle = subtleBorder;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(cardX + 56, y);
+      ctx.lineTo(cardX + cardW - 56, y);
+      ctx.stroke();
+      y += 42;
+      ctx.textAlign = 'center';
+    } else {
+      // Charcoal Signature — executive dark gradient with metallic hierarchy
+      ctx.fillStyle = cfg.accentColor;
+      ctx.fillRect(cardX, cardY, cardW, 6);
+      y = cardY + 56;
+      ctx.textAlign = 'center';
+
+      if (hasBizLogo && bizLogoImg && cfg.logoPosition !== 'above-qr') {
+        const lw = bizLogoImg.naturalWidth || 1;
+        const lh = bizLogoImg.naturalHeight || 1;
+        const ratio = Math.min(220 / lw, 72 / lh);
+        const dw = lw * ratio;
+        const dh = lh * ratio;
+        const lx = (W - dw) / 2;
+        ctx.fillStyle = 'rgba(255,255,255,0.96)';
+        drawRoundedRectPath(ctx, lx - 14, y - 8, dw + 28, dh + 16, 14);
+        ctx.fill();
+        ctx.drawImage(bizLogoImg, lx, y, dw, dh);
+        y += dh + 28;
+      }
+      if (cfg.showBusinessName) {
+        ctx.fillStyle = '#F4F6FA';
+        ctx.font = `600 38px ${displayFont}`;
+        ctx.fillText(params.payeeName.slice(0, 36), W / 2, y + 30);
+        y += 54;
+      }
+
+      ctx.fillStyle = cfg.accentColor;
+      ctx.font = `600 20px ${displayFont}`;
+      ctx.fillText('EXECUTIVE PAYMENT CARD', W / 2, y + 20);
+      y += 38;
+
+      ctx.fillStyle = '#F4F6FA';
+      ctx.font = `700 76px ${displayFont}`;
+      ctx.fillText(formatInrAmount(params.amount), W / 2, y + 70);
+      y += 92;
+
+      ctx.fillStyle = '#B4BDCA';
+      ctx.font = `500 22px ${fontStack}`;
+      ctx.fillText(
+        cfg.showInvoiceNumber && params.invoiceNumber
+          ? `INR · Invoice ${params.invoiceNumber}`
+          : 'INR · Verified UPI Payment',
+        W / 2,
+        y + 20
+      );
+      y += 48;
     }
-
-    // SCAN & PAY Eyebrow
-    ctx.fillStyle = cfg.accentColor;
-    ctx.font = `700 24px ${displayFont}`;
-    ctx.fillText('SCAN & PAY', W / 2, y + 22);
-    y += 42;
-
-    // Exact Amount
-    ctx.fillStyle = cfg.textColor;
-    ctx.font = `700 76px ${displayFont}`;
-    ctx.fillText(formatInrAmount(params.amount), W / 2, y + 72);
-    y += 96;
-
-    // INR + Optional Invoice Ref
-    ctx.fillStyle = mutedText;
-    ctx.font = `600 24px ${fontStack}`;
-    const subMeta =
-      cfg.showInvoiceNumber && params.invoiceNumber
-        ? `INR · Invoice ${params.invoiceNumber}`
-        : 'INR · UPI Payment';
-    ctx.fillText(subMeta, W / 2, y + 24);
-    y += 58;
 
     // Optional Logo Above QR
     if (hasBizLogo && bizLogoImg && cfg.logoPosition === 'above-qr') {
@@ -719,7 +1043,7 @@ export async function renderUpiQrCardPngBlob(params: {
       const dh = lh * ratio;
       const lx = (W - dw) / 2;
       if (darkTheme) {
-        ctx.fillStyle = 'rgba(255,255,255,0.94)';
+        ctx.fillStyle = 'rgba(255,255,255,0.96)';
         drawRoundedRectPath(ctx, lx - 12, y - 6, dw + 24, dh + 12, 12);
         ctx.fill();
       }
@@ -727,15 +1051,53 @@ export async function renderUpiQrCardPngBlob(params: {
       y += dh + 26;
     }
 
-    // QR Plate with clean quiet zone and sharp pixelated rendering
+    // Isolated high-contrast QR plate (NEVER on dark gradient)
     const qrBoxX = (W - qrBoxSize) / 2;
     const qrBoxY = y;
     ctx.fillStyle = safeQr.light;
-    ctx.strokeStyle = subtleBorder;
-    ctx.lineWidth = 3;
-    drawRoundedRectPath(ctx, qrBoxX, qrBoxY, qrBoxSize, qrBoxSize, Math.min(32, cardRadius));
+    ctx.strokeStyle =
+      templateId === 'charcoal-signature'
+        ? '#FFFFFF'
+        : templateId === 'vibrant-modern'
+          ? cfg.accentColor
+          : subtleBorder;
+    ctx.lineWidth = templateId === 'vibrant-modern' ? 3 : 2;
+    drawRoundedRectPath(ctx, qrBoxX, qrBoxY, qrBoxSize, qrBoxSize, 20);
     ctx.fill();
     ctx.stroke();
+
+    // Subtle cyan corner brackets for Vibrant Modern framed stage
+    if (templateId === 'vibrant-modern') {
+      const bLen = 28;
+      const pad = -10;
+      ctx.strokeStyle = '#06B6D4';
+      ctx.lineWidth = 5;
+      ctx.lineCap = 'round';
+      // Top-left
+      ctx.beginPath();
+      ctx.moveTo(qrBoxX + pad, qrBoxY + pad + bLen);
+      ctx.lineTo(qrBoxX + pad, qrBoxY + pad);
+      ctx.lineTo(qrBoxX + pad + bLen, qrBoxY + pad);
+      ctx.stroke();
+      // Top-right
+      ctx.beginPath();
+      ctx.moveTo(qrBoxX + qrBoxSize - pad - bLen, qrBoxY + pad);
+      ctx.lineTo(qrBoxX + qrBoxSize - pad, qrBoxY + pad);
+      ctx.lineTo(qrBoxX + qrBoxSize - pad, qrBoxY + pad + bLen);
+      ctx.stroke();
+      // Bottom-left
+      ctx.beginPath();
+      ctx.moveTo(qrBoxX + pad, qrBoxY + qrBoxSize - pad - bLen);
+      ctx.lineTo(qrBoxX + pad, qrBoxY + qrBoxSize - pad);
+      ctx.lineTo(qrBoxX + pad + bLen, qrBoxY + qrBoxSize - pad);
+      ctx.stroke();
+      // Bottom-right
+      ctx.beginPath();
+      ctx.moveTo(qrBoxX + qrBoxSize - pad - bLen, qrBoxY + qrBoxSize - pad);
+      ctx.lineTo(qrBoxX + qrBoxSize - pad, qrBoxY + qrBoxSize - pad);
+      ctx.lineTo(qrBoxX + qrBoxSize - pad, qrBoxY + qrBoxSize - pad - bLen);
+      ctx.stroke();
+    }
 
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(qrImg, qrBoxX + qrPad, qrBoxY + qrPad, qrDrawSize, qrDrawSize);

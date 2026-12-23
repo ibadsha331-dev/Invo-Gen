@@ -1,15 +1,36 @@
 import React, { useEffect, useId, useMemo, useState } from 'react';
 import {
+  Area,
+  AreaChart,
+  CartesianGrid,
+  Cell,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  AlertCircle,
   ArrowRight,
-  BarChart3,
+  Ban,
   CreditCard,
+  Edit3,
   FileText,
   Globe2,
-  Users,
+  Plus,
+  X,
 } from 'lucide-react';
 import { useAppData } from '../../context/AppDataContext';
 import { CURRENCIES, formatMoney } from '../../lib/currencies';
-import { computeDashboardMetrics, computeRevenueTimeSeries } from '../../lib/analytics';
+import {
+  computeDashboardMetrics,
+  computeRevenueTimeSeries,
+  resolveDateRange,
+  type DatePreset,
+} from '../../lib/analytics';
 import {
   convertMoney,
   fetchExchangeRates,
@@ -23,26 +44,31 @@ import {
   roundCurrency,
   toLocalYearMonth,
 } from '../../lib/finance';
+import { extractReadableError } from '../../lib/firebase';
 import { buildDashboardGreeting } from '../../lib/greetings';
+import { formatClientPrimaryLabel } from '../../lib/salutation';
+import { useIsDarkTheme } from '../../lib/useIsDarkTheme';
 import { ClientAvatar } from '../ui/DataViz';
+import { Sparkline } from '../ui/FinancialCharts';
 import { AnimatedNumber, DashboardSkeleton, InlineSpinner } from '../ui/MotionPrimitives';
-import { StatusBadge } from '../ui/SharedUi';
-import type { CurrencyCode } from '../../types/models';
+import { ConfirmDialog, ModalPortal, StatusBadge } from '../ui/SharedUi';
+import { FilterSegment, PageHeader, SectionHeader } from '../ui/WorkspaceUi';
+import type { CurrencyCode, Invoice, InvoiceStatus } from '../../types/models';
 
 export type WorkspaceNavTarget =
   | { page: 'dashboard' }
-  | { page: 'invoices'; action?: 'new' | 'new-quote'; invoiceId?: string }
+  | { page: 'invoices'; action?: 'new' | 'new-quote' | 'edit'; invoiceId?: string }
   | { page: 'clients'; action?: 'new'; clientId?: string }
   | { page: 'payments'; action?: 'new'; invoiceId?: string }
   | { page: 'transactions' }
   | { page: 'reports' }
-  | { page: 'settings' };
+  | { page: 'settings'; settingsSection?: 'overview' | 'extended' | 'account' };
 
 function formatShortDate(iso?: string): string {
   if (!iso) return '—';
   const dt = new Date(`${iso}T00:00:00`);
   if (Number.isNaN(dt.getTime())) return iso;
-  return dt.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  return dt.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
 function formatAxisTick(value: number, currency: CurrencyCode): string {
@@ -58,56 +84,47 @@ function formatAxisTick(value: number, currency: CurrencyCode): string {
   return `${sym}${Math.round(value)}`;
 }
 
-function buildSmoothBezierPath(points: [number, number][]): string {
-  const n = points.length;
-  if (n === 0) return '';
-  if (n === 1) return `M${points[0][0].toFixed(2)} ${points[0][1].toFixed(2)}`;
-  if (n === 2) {
-    return `M${points[0][0].toFixed(2)} ${points[0][1].toFixed(2)} L${points[1][0].toFixed(2)} ${points[1][1].toFixed(2)}`;
-  }
+const RANGE_OPTIONS: { id: DatePreset; label: string; months: 6 | 12 }[] = [
+  { id: 'all', label: 'All time', months: 12 },
+  { id: 'this_year', label: 'This year', months: 12 },
+  { id: 'this_month', label: 'This month', months: 6 },
+  { id: 'last_month', label: 'Last month', months: 6 },
+];
 
-  // Fritsch-Carlson monotone cubic spline so the line stays smooth without overshooting or kinking
-  const dx: number[] = [];
-  const dy: number[] = [];
-  const slopes: number[] = [];
-  for (let i = 0; i < n - 1; i++) {
-    const ddx = points[i + 1][0] - points[i][0];
-    const ddy = points[i + 1][1] - points[i][1];
-    dx.push(ddx);
-    dy.push(ddy);
-    slopes.push(ddx !== 0 ? ddy / ddx : 0);
-  }
+type WorkspaceFilter = 'attention' | 'all' | 'overdue' | 'paid';
 
-  const tangents: number[] = new Array(n).fill(0);
-  tangents[0] = slopes[0];
-  tangents[n - 1] = slopes[n - 2];
+const FILTER_OPTIONS: { id: WorkspaceFilter; label: string }[] = [
+  { id: 'attention', label: 'Attention' },
+  { id: 'all', label: 'All' },
+  { id: 'overdue', label: 'Overdue' },
+  { id: 'paid', label: 'Paid' },
+];
 
-  for (let i = 1; i < n - 1; i++) {
-    const s0 = slopes[i - 1];
-    const s1 = slopes[i];
-    if (s0 * s1 <= 0) {
-      tangents[i] = 0;
-    } else {
-      const w1 = 2 * dx[i] + dx[i - 1];
-      const w2 = dx[i] + 2 * dx[i - 1];
-      tangents[i] = (w1 + w2) / (w1 / s0 + w2 / s1);
-    }
-  }
+const STATUS_PRIORITY: Record<InvoiceStatus, number> = {
+  Overdue: 0,
+  'Partially Paid': 1,
+  Sent: 2,
+  Viewed: 3,
+  Draft: 4,
+  Paid: 5,
+  Accepted: 6,
+  Declined: 7,
+  Expired: 8,
+  Cancelled: 9,
+};
 
-  let d = `M${points[0][0].toFixed(2)} ${points[0][1].toFixed(2)}`;
-  for (let i = 0; i < n - 1; i++) {
-    const third = dx[i] / 3;
-    const cp1x = points[i][0] + third;
-    const cp1y = Math.max(0, Math.min(100, points[i][1] + tangents[i] * third));
-    const cp2x = points[i + 1][0] - third;
-    const cp2y = Math.max(0, Math.min(100, points[i + 1][1] - tangents[i + 1] * third));
-    d += ` C${cp1x.toFixed(2)} ${cp1y.toFixed(2)} ${cp2x.toFixed(2)} ${cp2y.toFixed(2)} ${points[i + 1][0].toFixed(2)} ${points[i + 1][1].toFixed(2)}`;
-  }
-  return d;
-}
+const PIE_COLORS = {
+  paid: '#157347',
+  partial: '#B45309',
+  open: '#4869B2',
+  overdue: '#B91C1C',
+};
 
 export const DashboardView: React.FC<{
-  onNavigate: (target: WorkspaceNavTarget) => void;
+  onNavigate: (
+    target: WorkspaceNavTarget,
+    opts?: { settingsSection?: 'overview' | 'extended' | 'account' }
+  ) => void;
   selectedCurrency?: CurrencyCode;
   onCurrencyChange?: (code: CurrencyCode) => void;
 }> = ({ onNavigate, selectedCurrency: controlledCurrency, onCurrencyChange }) => {
@@ -121,24 +138,46 @@ export const DashboardView: React.FC<{
     transactions,
     clients,
     settings,
-    activityLogs,
     refreshingDashboard,
+    updateInvoiceStatus,
+    pushToast,
   } = useAppData();
 
+  const isDark = useIsDarkTheme();
   const selectedCurrency = controlledCurrency ?? settings.defaultCurrency;
+  const [datePreset, setDatePreset] = useState<DatePreset>('all');
   const [chartMonths, setChartMonths] = useState<6 | 12>(6);
-  const [activeChartIdx, setActiveChartIdx] = useState<number | null>(null);
+  const [workspaceFilter, setWorkspaceFilter] = useState<WorkspaceFilter>('attention');
+  const [selectedInvId, setSelectedInvId] = useState<string | null>(null);
+  const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
+
+  const [cancelTarget, setCancelTarget] = useState<Invoice | null>(null);
+  const [cancelling, setCancelling] = useState(false);
+
   const [consolidateAll, setConsolidateAll] = useState(false);
   const [ratesData, setRatesData] = useState<ExchangeRatesResponse | null>(null);
   const [ratesLoading, setRatesLoading] = useState(false);
   const [ratesError, setRatesError] = useState('');
   const [now, setNow] = useState(() => new Date());
-  const gradId = useId();
+
+  const areaGradId = useId();
+  const collectedGradId = useId();
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 60000);
     return () => window.clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    if (!mobileDetailOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !cancelTarget) {
+        setMobileDetailOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileDetailOpen, cancelTarget]);
 
   const greeting = useMemo(
     () =>
@@ -152,7 +191,9 @@ export const DashboardView: React.FC<{
     [activeUserName, activeUserEmail, isNewUserSession, authMode, now]
   );
 
-  const metrics = useMemo(
+  const dateRange = useMemo(() => resolveDateRange(datePreset, '', ''), [datePreset]);
+
+  const periodMetrics = useMemo(
     () =>
       computeDashboardMetrics({
         invoices,
@@ -160,15 +201,29 @@ export const DashboardView: React.FC<{
         transactions,
         clients,
         primaryCurrency: selectedCurrency,
+        dateRange,
+      }),
+    [invoices, payments, transactions, clients, selectedCurrency, dateRange]
+  );
+
+  const currentBalanceMetrics = useMemo(
+    () =>
+      computeDashboardMetrics({
+        invoices,
+        payments,
+        transactions,
+        clients,
+        primaryCurrency: selectedCurrency,
+        dateRange: { start: '', end: '' },
       }),
     [invoices, payments, transactions, clients, selectedCurrency]
   );
 
   const availableCurrencies = useMemo(() => {
     const set = new Set<CurrencyCode>([settings.defaultCurrency]);
-    metrics.currencyBreakdown.forEach((c) => set.add(c.currency));
+    currentBalanceMetrics.currencyBreakdown.forEach((c) => set.add(c.currency));
     return Array.from(set);
-  }, [metrics.currencyBreakdown, settings.defaultCurrency]);
+  }, [currentBalanceMetrics.currencyBreakdown, settings.defaultCurrency]);
 
   useEffect(() => {
     if (!consolidateAll || availableCurrencies.length <= 1) return;
@@ -193,28 +248,114 @@ export const DashboardView: React.FC<{
     };
   }, [consolidateAll, selectedCurrency, availableCurrencies.length]);
 
-  const recentInvoices = useMemo(
+  const nonQuoteInvoices = useMemo(
     () =>
       invoices
-        .filter((i) => !isQuoteDocument(i))
-        .sort((a, b) => (b.issueDate || '').localeCompare(a.issueDate || ''))
-        .slice(0, 5),
+        .filter((i) => !isQuoteDocument(i) && i.status !== 'Cancelled')
+        .sort((a, b) => {
+          const sa = STATUS_PRIORITY[getEffectiveInvoiceStatus(a)] ?? 9;
+          const sb = STATUS_PRIORITY[getEffectiveInvoiceStatus(b)] ?? 9;
+          if (sa !== sb) return sa - sb;
+          return (a.dueDate || '9999-12-31').localeCompare(b.dueDate || '9999-12-31');
+        }),
     [invoices]
   );
 
-  const recentPayments = useMemo(
-    () =>
-      [...payments]
-        .sort((a, b) => (b.paymentDate || '').localeCompare(a.paymentDate || ''))
-        .slice(0, 4),
-    [payments]
+  const workspaceInvoices = useMemo(() => {
+    const list = nonQuoteInvoices.filter((inv) => {
+      const st = getEffectiveInvoiceStatus(inv);
+      if (workspaceFilter === 'attention') {
+        return st === 'Overdue' || st === 'Partially Paid' || st === 'Sent' || st === 'Viewed' || st === 'Draft';
+      }
+      if (workspaceFilter === 'overdue') return st === 'Overdue';
+      if (workspaceFilter === 'paid') return st === 'Paid';
+      return true;
+    });
+    return list.slice(0, 8);
+  }, [nonQuoteInvoices, workspaceFilter]);
+
+  useEffect(() => {
+    if (workspaceInvoices.length === 0) {
+      setSelectedInvId(null);
+      return;
+    }
+    if (!selectedInvId || !workspaceInvoices.some((i) => i.id === selectedInvId)) {
+      setSelectedInvId(workspaceInvoices[0].id);
+    }
+  }, [workspaceInvoices, selectedInvId]);
+
+  const activeInvoice: Invoice | null = useMemo(
+    () => workspaceInvoices.find((i) => i.id === selectedInvId) ?? workspaceInvoices[0] ?? null,
+    [workspaceInvoices, selectedInvId]
   );
 
-  const meaningfulActivity = useMemo(() => activityLogs.slice(0, 4), [activityLogs]);
+  const activeInvoicePaymentCount = useMemo(() => {
+    if (!activeInvoice) return 0;
+    return payments.filter((p) => p.invoiceId === activeInvoice.id).length;
+  }, [payments, activeInvoice]);
 
-  // Build N-month revenue series anchored to the latest invoice/payment or current month
+  const cancelTargetPaymentCount = useMemo(() => {
+    if (!cancelTarget) return 0;
+    return payments.filter((p) => p.invoiceId === cancelTarget.id).length;
+  }, [payments, cancelTarget]);
+
+  const useFx = Boolean(consolidateAll && ratesData && availableCurrencies.length > 1);
+
+  const activeTotals = useMemo(() => {
+    if (!useFx || !ratesData) {
+      return {
+        billed: periodMetrics.primaryTotals.totalBilled,
+        received: periodMetrics.primaryTotals.totalReceived,
+        outstanding: currentBalanceMetrics.primaryTotals.pendingAmount,
+        overdue: currentBalanceMetrics.primaryTotals.overdueAmount,
+        openCount: currentBalanceMetrics.primaryTotals.openCount,
+        overdueCount: currentBalanceMetrics.primaryTotals.overdueCount,
+      };
+    }
+
+    const periodAgg = periodMetrics.currencyBreakdown.reduce(
+      (acc, row) => ({
+        billed: roundCurrency(
+          acc.billed + (convertMoney(row.totalBilled, row.currency, selectedCurrency, ratesData) ?? 0),
+          selectedCurrency
+        ),
+        received: roundCurrency(
+          acc.received + (convertMoney(row.totalReceived, row.currency, selectedCurrency, ratesData) ?? 0),
+          selectedCurrency
+        ),
+      }),
+      { billed: 0, received: 0 }
+    );
+
+    const balanceAgg = currentBalanceMetrics.currencyBreakdown.reduce(
+      (acc, row) => ({
+        outstanding: roundCurrency(
+          acc.outstanding +
+            (convertMoney(row.pendingAmount, row.currency, selectedCurrency, ratesData) ?? 0),
+          selectedCurrency
+        ),
+        overdue: roundCurrency(
+          acc.overdue +
+            (convertMoney(row.overdueAmount, row.currency, selectedCurrency, ratesData) ?? 0),
+          selectedCurrency
+        ),
+        openCount: acc.openCount + row.openCount,
+        overdueCount: acc.overdueCount + row.overdueCount,
+      }),
+      { outstanding: 0, overdue: 0, openCount: 0, overdueCount: 0 }
+    );
+
+    return {
+      billed: periodAgg.billed,
+      received: periodAgg.received,
+      outstanding: balanceAgg.outstanding,
+      overdue: balanceAgg.overdue,
+      openCount: balanceAgg.openCount,
+      overdueCount: balanceAgg.overdueCount,
+    };
+  }, [useFx, ratesData, periodMetrics, currentBalanceMetrics, selectedCurrency]);
+
   const monthlySeries = useMemo(() => {
-    const useFx = consolidateAll && ratesData && availableCurrencies.length > 1;
     const currenciesToAggregate = useFx ? availableCurrencies : [selectedCurrency];
     const perCurrencyMap = new Map<string, { billed: number; collected: number }>();
 
@@ -229,11 +370,11 @@ export const DashboardView: React.FC<{
       for (const pt of raw) {
         if (pt.key > latestKey) latestKey = pt.key;
         const billedVal =
-          useFx && cur !== selectedCurrency
+          useFx && ratesData && cur !== selectedCurrency
             ? (convertMoney(pt.billed, cur, selectedCurrency, ratesData) ?? 0)
             : pt.billed;
         const collectedVal =
-          useFx && cur !== selectedCurrency
+          useFx && ratesData && cur !== selectedCurrency
             ? (convertMoney(pt.collected, cur, selectedCurrency, ratesData) ?? 0)
             : pt.collected;
         const agg = perCurrencyMap.get(pt.key) ?? { billed: 0, collected: 0 };
@@ -261,67 +402,111 @@ export const DashboardView: React.FC<{
       });
     }
     return points;
-  }, [invoices, payments, selectedCurrency, chartMonths, consolidateAll, ratesData, availableCurrencies]);
+  }, [invoices, payments, selectedCurrency, chartMonths, useFx, ratesData, availableCurrencies]);
 
-  const chartMeta = useMemo(() => {
-    const values = monthlySeries.map((p) => Math.max(p.billed, p.collected));
-    const maxVal = Math.max(...values, 0);
-    const step = maxVal > 100000 ? 50000 : maxVal > 10000 ? 10000 : 1000;
-    const top = maxVal > 0 ? Math.ceil((maxVal * 1.08) / step) * step : 50000;
-    const n = Math.max(monthlySeries.length, 2);
-    const coords: [number, number][] = monthlySeries.map((p, idx) => {
-      const v = Math.max(p.billed, p.collected);
-      const x = (idx / (n - 1)) * 100;
-      const y = 100 - (v / top) * 100;
-      return [x, y];
-    });
-    const peakIdx = values.indexOf(maxVal);
-    return {
-      top,
-      coords,
-      path: buildSmoothBezierPath(coords),
-      peakIdx: peakIdx >= 0 ? peakIdx : monthlySeries.length - 1,
-    };
-  }, [monthlySeries]);
+  const billedSparkData = useMemo(() => monthlySeries.map((p) => p.billed), [monthlySeries]);
+  const collectedSparkData = useMemo(() => monthlySeries.map((p) => p.collected), [monthlySeries]);
+  const outstandingSparkData = useMemo(
+    () => monthlySeries.map((p) => Math.max(0, p.billed - p.collected)),
+    [monthlySeries]
+  );
 
-  const selectedPointIdx = useMemo(() => {
-    if (activeChartIdx !== null && activeChartIdx >= 0 && activeChartIdx < monthlySeries.length) {
-      return activeChartIdx;
-    }
-    return chartMeta.peakIdx;
-  }, [activeChartIdx, monthlySeries.length, chartMeta.peakIdx]);
+  // Receivables Ageing Breakdown (scoped by currency or FX consolidated)
+  const ageingBuckets = useMemo(() => {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const buckets = [
+      { key: 'current', label: 'Current', amount: 0, count: 0, color: '#60A5FA' },
+      { key: '1-30', label: '1–30 days', amount: 0, count: 0, color: '#3B82F6' },
+      { key: '31-60', label: '31–60 days', amount: 0, count: 0, color: '#B45309' },
+      { key: '61+', label: '61+ days', amount: 0, count: 0, color: '#B91C1C' },
+    ];
+    for (const inv of nonQuoteInvoices) {
+      const st = getEffectiveInvoiceStatus(inv);
+      if (st === 'Paid' || st === 'Draft' || st === 'Cancelled') continue;
+      if (!useFx && inv.currency !== selectedCurrency) continue;
+      const balance =
+        useFx && ratesData && inv.currency !== selectedCurrency
+          ? (convertMoney(inv.outstandingBalance || 0, inv.currency, selectedCurrency, ratesData) ?? 0)
+          : inv.outstandingBalance || 0;
+      if (balance <= 0) continue;
 
-  const activeDisplayTotals = useMemo(() => {
-    if (!consolidateAll || !ratesData || availableCurrencies.length <= 1) {
-      return metrics.primaryTotals;
-    }
-    return metrics.currencyBreakdown.reduce(
-      (acc, row) => {
-        const billed = convertMoney(row.totalBilled, row.currency, selectedCurrency, ratesData) ?? 0;
-        const received = convertMoney(row.totalReceived, row.currency, selectedCurrency, ratesData) ?? 0;
-        const pending = convertMoney(row.pendingAmount, row.currency, selectedCurrency, ratesData) ?? 0;
-        const overdue = convertMoney(row.overdueAmount, row.currency, selectedCurrency, ratesData) ?? 0;
-        return {
-          ...acc,
-          totalBilled: roundCurrency(acc.totalBilled + billed, selectedCurrency),
-          totalReceived: roundCurrency(acc.totalReceived + received, selectedCurrency),
-          pendingAmount: roundCurrency(acc.pendingAmount + pending, selectedCurrency),
-          overdueAmount: roundCurrency(acc.overdueAmount + overdue, selectedCurrency),
-        };
-      },
-      {
-        currency: selectedCurrency,
-        totalBilled: 0,
-        totalReceived: 0,
-        pendingAmount: 0,
-        overdueAmount: 0,
-        refundsTotal: 0,
-        netCollected: 0,
-        openCount: metrics.primaryTotals.openCount,
-        overdueCount: metrics.primaryTotals.overdueCount,
+      let daysLate = 0;
+      if (inv.dueDate) {
+        const due = new Date(`${inv.dueDate.slice(0, 10)}T00:00:00`);
+        if (!Number.isNaN(due.getTime())) {
+          daysLate = Math.floor((today.getTime() - due.getTime()) / (1000 * 60 * 60 * 24));
+        }
       }
+      const target =
+        daysLate <= 0
+          ? buckets[0]
+          : daysLate <= 30
+            ? buckets[1]
+            : daysLate <= 60
+              ? buckets[2]
+              : buckets[3];
+      target.amount = roundCurrency(target.amount + balance, selectedCurrency);
+      target.count += 1;
+    }
+    return buckets;
+  }, [nonQuoteInvoices, useFx, ratesData, selectedCurrency]);
+
+  const totalAgeing = ageingBuckets.reduce((s, b) => s + b.amount, 0);
+
+  // Top Clients Revenue Breakdown
+  const topClientsBreakdown = useMemo(() => {
+    const map = new Map<string, { name: string; billed: number; collected: number }>();
+    for (const inv of nonQuoteInvoices) {
+      const st = getEffectiveInvoiceStatus(inv);
+      if (st === 'Draft' || st === 'Cancelled') continue;
+      if (!useFx && inv.currency !== selectedCurrency) continue;
+      const key = inv.clientId || formatClientPrimaryLabel(inv.clientSnapshot);
+      const name = formatClientPrimaryLabel(inv.clientSnapshot);
+      const billedVal =
+        useFx && ratesData && inv.currency !== selectedCurrency
+          ? (convertMoney(inv.grandTotal || 0, inv.currency, selectedCurrency, ratesData) ?? 0)
+          : inv.grandTotal || 0;
+      const paidVal =
+        useFx && ratesData && inv.currency !== selectedCurrency
+          ? (convertMoney(inv.amountPaid || 0, inv.currency, selectedCurrency, ratesData) ?? 0)
+          : inv.amountPaid || 0;
+      const existing = map.get(key) ?? { name, billed: 0, collected: 0 };
+      existing.billed = roundCurrency(existing.billed + billedVal, selectedCurrency);
+      existing.collected = roundCurrency(existing.collected + paidVal, selectedCurrency);
+      map.set(key, existing);
+    }
+    return Array.from(map.values())
+      .sort((a, b) => b.billed - a.billed)
+      .slice(0, 5);
+  }, [nonQuoteInvoices, useFx, ratesData, selectedCurrency]);
+
+  const maxClientBilled = topClientsBreakdown[0]?.billed || 1;
+
+  const statusDonutData = useMemo(() => {
+    const scopeInvoices = nonQuoteInvoices.filter((inv) =>
+      useFx ? true : inv.currency === selectedCurrency
     );
-  }, [consolidateAll, ratesData, availableCurrencies.length, metrics.currencyBreakdown, metrics.primaryTotals, selectedCurrency]);
+    let paid = 0;
+    let partial = 0;
+    let open = 0;
+    let overdue = 0;
+    for (const inv of scopeInvoices) {
+      const st = getEffectiveInvoiceStatus(inv);
+      if (st === 'Paid') paid += 1;
+      else if (st === 'Partially Paid') partial += 1;
+      else if (st === 'Overdue') overdue += 1;
+      else if (st === 'Sent' || st === 'Viewed' || st === 'Draft') open += 1;
+    }
+    return [
+      { key: 'paid', name: 'Paid', value: paid, color: PIE_COLORS.paid },
+      { key: 'partial', name: 'Partially paid', value: partial, color: PIE_COLORS.partial },
+      { key: 'open', name: 'Open', value: open, color: PIE_COLORS.open },
+      { key: 'overdue', name: 'Overdue', value: overdue, color: PIE_COLORS.overdue },
+    ].filter((d) => d.value > 0);
+  }, [nonQuoteInvoices, useFx, selectedCurrency]);
+
+  const statusDonutTotal = statusDonutData.reduce((s, d) => s + d.value, 0);
 
   const foreignRateSample = useMemo(() => {
     if (!consolidateAll || !ratesData) return null;
@@ -329,132 +514,274 @@ export const DashboardView: React.FC<{
     return other ? formatRateAttribution(other, selectedCurrency, ratesData) : null;
   }, [consolidateAll, ratesData, availableCurrencies, selectedCurrency]);
 
+  const hasChartData = monthlySeries.some((m) => m.billed > 0 || m.collected > 0);
+  const collectionPct =
+    activeTotals.billed > 0 ? Math.min(100, (activeTotals.received / activeTotals.billed) * 100) : 0;
+
+  const periodLabel = RANGE_OPTIONS.find((r) => r.id === datePreset)?.label ?? 'All time';
+
+  const axisTickColor = isDark ? '#9BA6B8' : '#667085';
+  const gridStroke = isDark ? 'rgba(255,255,255,0.08)' : '#E1E5EC';
+  const tooltipBg = '#20242C';
+
   if (refreshingDashboard) {
     return <DashboardSkeleton />;
   }
 
-  const pendingInvoiceCount = metrics.unpaidInvoices + metrics.partiallyPaidInvoices;
-  const totalBilled = activeDisplayTotals.totalBilled;
-  const totalReceived = activeDisplayTotals.totalReceived;
-  const collectionPct = totalBilled > 0 ? Math.min(100, (totalReceived / totalBilled) * 100) : 0;
-  const pendingPct =
-    totalBilled > 0 ? Math.min(100, (activeDisplayTotals.pendingAmount / totalBilled) * 100) : 0;
+  const renderDetailCard = (inv: Invoice, isDrawer = false) => {
+    const status = getEffectiveInvoiceStatus(inv);
+    const paidPct = inv.grandTotal > 0 ? Math.min(100, ((inv.amountPaid || 0) / inv.grandTotal) * 100) : 0;
+    const canPay = status !== 'Paid' && status !== 'Cancelled' && (inv.outstandingBalance || 0) > 0;
+    const canCancel = status !== 'Cancelled';
 
-  const kpiCards = [
-    {
-      label: 'Total revenue',
-      raw: totalBilled,
-      badge: consolidateAll && ratesData ? `${selectedCurrency} (FX)` : `${selectedCurrency}`,
-      sub:
-        consolidateAll && ratesData
-          ? `Converted across ${availableCurrencies.length} currencies`
-          : `Across ${metrics.totalInvoices} ${metrics.totalInvoices === 1 ? 'invoice' : 'invoices'}`,
-      accent: true,
-      dangerBadge: false,
-    },
-    {
-      label: 'Paid',
-      raw: totalReceived,
-      badge: `${collectionPct.toFixed(0)}% rate`,
-      sub: `${metrics.paidInvoices} ${metrics.paidInvoices === 1 ? 'invoice' : 'invoices'}`,
-      accent: false,
-      dangerBadge: false,
-    },
-    {
-      label: 'Pending',
-      raw: activeDisplayTotals.pendingAmount,
-      badge: `${pendingPct.toFixed(0)}% open`,
-      sub: `${pendingInvoiceCount} ${pendingInvoiceCount === 1 ? 'invoice' : 'invoices'}`,
-      accent: false,
-      dangerBadge: false,
-    },
-    {
-      label: 'Overdue',
-      raw: activeDisplayTotals.overdueAmount,
-      badge: metrics.overdueInvoices > 0 ? `${metrics.overdueInvoices} past due` : 'On track',
-      sub: `${metrics.overdueInvoices} ${metrics.overdueInvoices === 1 ? 'invoice' : 'invoices'}`,
-      accent: false,
-      dangerBadge: metrics.overdueInvoices > 0,
-    },
-  ];
+    return (
+      <div className="bg-[var(--surface-soft)] border border-[var(--line)] rounded-[12px] p-5 flex flex-col justify-between gap-4 h-full">
+        <div className="space-y-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-medium uppercase tracking-[0.06em] text-[var(--mute)]">
+                  Selected invoice
+                </span>
+                <StatusBadge status={status} />
+              </div>
+              <h3 className="font-display font-inter-num text-[20px] font-semibold tracking-[-0.02em] text-[var(--ink)] mt-1.5">
+                {inv.invoiceNumber}
+              </h3>
+              <p className="text-[13px] text-[var(--mute)] truncate">
+                {formatClientPrimaryLabel(inv.clientSnapshot)}
+              </p>
+            </div>
+            {isDrawer && (
+              <button
+                type="button"
+                aria-label="Close invoice details"
+                onClick={() => setMobileDetailOpen(false)}
+                className="w-8 h-8 rounded-[8px] border border-[var(--line)] bg-[var(--card)] hover:bg-[var(--c2)] grid place-items-center text-[var(--mute)] hover:text-[var(--ink)] cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
 
-  const handleChartPointer = (clientX: number, rect: DOMRect) => {
-    if (monthlySeries.length <= 1) return;
-    const ratio = (clientX - rect.left) / rect.width;
-    const idx = Math.max(0, Math.min(monthlySeries.length - 1, Math.round(ratio * (monthlySeries.length - 1))));
-    setActiveChartIdx(idx);
-  };
+          {/* Primary Balance Figures */}
+          <div className="grid grid-cols-3 gap-2">
+            <div className="rounded-[10px] bg-[var(--card)] border border-[var(--line)] p-2.5">
+              <span className="text-[10.5px] text-[var(--mute)] block">Total</span>
+              <b className="font-inter-num text-[12.5px] font-semibold text-[var(--ink)] mt-0.5 block truncate">
+                {formatMoney(inv.grandTotal, inv.currency)}
+              </b>
+            </div>
+            <div className="rounded-[10px] bg-[var(--card)] border border-[var(--line)] p-2.5">
+              <span className="text-[10.5px] text-[var(--mute)] block">Paid</span>
+              <b className="font-inter-num text-[12.5px] font-semibold text-[var(--ok)] mt-0.5 block truncate">
+                {formatMoney(inv.amountPaid || 0, inv.currency)}
+              </b>
+            </div>
+            <div className="rounded-[10px] bg-[var(--card)] border border-[var(--line)] p-2.5">
+              <span className="text-[10.5px] text-[var(--mute)] block">Due</span>
+              <b className="font-inter-num text-[12.5px] font-semibold text-[var(--ink)] mt-0.5 block truncate">
+                {formatMoney(inv.outstandingBalance || 0, inv.currency)}
+              </b>
+            </div>
+          </div>
 
-  const activePoint = monthlySeries[selectedPointIdx];
-  const activeCoord = chartMeta.coords[selectedPointIdx] ?? [0, 100];
-  const clampedY = Math.max(0, Math.min(100, activeCoord[1]));
+          {/* Payment Progress */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-[11.5px]">
+              <span className="text-[var(--mute)]">Collection progress</span>
+              <span className="font-inter-num font-semibold text-[var(--ink)]">{paidPct.toFixed(0)}%</span>
+            </div>
+            <div className="h-[6px] rounded-full bg-[var(--c2)] overflow-hidden">
+              <div
+                className="h-full rounded-full bg-[#4869B2] transition-[width] duration-500 ease-out"
+                style={{ width: `${paidPct}%` }}
+              />
+            </div>
+          </div>
 
-  return (
-    <div className="space-y-3.5">
-      {/* Page Header (.ph) with Personalized Greeting */}
-      <div className="flex flex-wrap items-end justify-between gap-3.5 sm:gap-4 mb-4 sm:mb-6">
-        <div>
-          <h1 className="font-display font-bold text-[28px] sm:text-[34px] leading-[1.12] tracking-[-0.025em] text-[var(--ink)]">
-            {greeting.headline}
-          </h1>
-          <p className="text-[var(--mute)] mt-1.5 text-sm">{greeting.subline}</p>
+          {/* Dates */}
+          <div className="grid grid-cols-2 gap-3 text-[12px] py-3 border-y border-[var(--line)]">
+            <div>
+              <span className="text-[var(--mute)] block">Issued</span>
+              <span className="font-inter-num font-medium text-[var(--ink)] mt-0.5 block">
+                {formatShortDate(inv.issueDate)}
+              </span>
+            </div>
+            <div>
+              <span className="text-[var(--mute)] block">Due date</span>
+              <span
+                className={`font-inter-num font-medium mt-0.5 block ${
+                  status === 'Overdue' ? 'text-[var(--bad)]' : 'text-[var(--ink)]'
+                }`}
+              >
+                {formatShortDate(inv.dueDate)}
+              </span>
+            </div>
+          </div>
+
+          {/* Top line items */}
+          {inv.items && inv.items.length > 0 && (
+            <div className="space-y-2">
+              <p className="text-[11px] font-medium uppercase tracking-[0.05em] text-[var(--mute)]">
+                Line items
+              </p>
+              <div className="divide-y divide-[var(--line)] rounded-[10px] bg-[var(--card)] border border-[var(--line)] overflow-hidden">
+                {inv.items.slice(0, 3).map((item, idx) => (
+                  <div
+                    key={item.id || idx}
+                    className="px-3 py-2 flex items-center justify-between gap-3 text-[12px]"
+                  >
+                    <span className="text-[var(--ink)] truncate">
+                      {item.description || 'Service item'}
+                    </span>
+                    <span className="font-inter-num font-medium text-[var(--ink)] shrink-0">
+                      {formatMoney(item.lineTotal ?? item.quantity * item.unitPrice, inv.currency)}
+                    </span>
+                  </div>
+                ))}
+                {inv.items.length > 3 && (
+                  <div className="px-3 py-1.5 text-[11px] text-[var(--mute)]">
+                    +{inv.items.length - 3} more {inv.items.length - 3 === 1 ? 'item' : 'items'}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
-        {availableCurrencies.length > 1 && (
-          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-            <div
-              className="inline-flex items-center gap-1 p-1 rounded-full bg-[var(--c2)] border border-[var(--line)] overflow-x-auto max-w-full"
-              role="group"
-              aria-label="Dashboard currency filter"
-            >
-              {availableCurrencies.map((code) => (
-                <button
-                  key={code}
-                  type="button"
-                  onClick={() => onCurrencyChange?.(code)}
-                  className={`px-3 py-1.5 sm:py-1 text-xs font-medium rounded-full transition-colors whitespace-nowrap ${
-                    selectedCurrency === code
-                      ? 'bg-[var(--ink)] text-[var(--bg)]'
-                      : 'text-[var(--mute)] hover:text-[var(--ink)]'
-                  }`}
-                >
-                  {code}
-                </button>
-              ))}
-            </div>
+        {/* Actions */}
+        <div className="space-y-2 pt-3 border-t border-[var(--line)]">
+          {canPay && (
             <button
               type="button"
-              aria-pressed={consolidateAll}
-              disabled={ratesLoading}
-              onClick={() => setConsolidateAll((v) => !v)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-full border inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                consolidateAll
-                  ? 'border-[var(--pri)] bg-[color-mix(in_srgb,var(--pri)_14%,transparent)] text-[var(--pri)]'
-                  : 'border-[var(--line)] bg-[var(--c2)] text-[var(--mute)] hover:text-[var(--ink)]'
-              }`}
+              onClick={() => {
+                setMobileDetailOpen(false);
+                onNavigate({ page: 'payments', action: 'new', invoiceId: inv.id });
+              }}
+              className="w-full ig-btn-primary"
             >
-              {ratesLoading ? (
-                <InlineSpinner className="w-3 h-3" />
-              ) : (
-                <Globe2 className="w-3.5 h-3.5" />
-              )}
-              {consolidateAll ? `All → ${selectedCurrency}` : 'Convert all'}
+              <CreditCard className="w-4 h-4" />
+              Record payment
+            </button>
+          )}
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setMobileDetailOpen(false);
+                onNavigate({ page: 'invoices', invoiceId: inv.id });
+              }}
+              className="ig-btn-secondary !min-h-[34px] !text-[12.5px]"
+            >
+              <FileText className="w-3.5 h-3.5 text-[var(--mute)]" />
+              View / PDF
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileDetailOpen(false);
+                onNavigate({ page: 'invoices', action: 'edit', invoiceId: inv.id });
+              }}
+              className="ig-btn-secondary !min-h-[34px] !text-[12.5px]"
+            >
+              <Edit3 className="w-3.5 h-3.5 text-[var(--mute)]" />
+              Edit
             </button>
           </div>
-        )}
+          {canCancel && (
+            <div className="pt-1.5 flex items-center justify-between gap-2 text-[11.5px]">
+              <span className="text-[var(--mute)]">
+                {activeInvoicePaymentCount > 0
+                  ? `${activeInvoicePaymentCount} payment${activeInvoicePaymentCount === 1 ? '' : 's'} linked`
+                  : 'Need to void?'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setCancelTarget(inv)}
+                className="font-medium text-[var(--bad)] hover:underline inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Ban className="w-3.5 h-3.5" />
+                Cancel invoice
+              </button>
+            </div>
+          )}
+        </div>
       </div>
+    );
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* A. Header */}
+      <PageHeader
+        title={greeting.headline}
+        subtitle={greeting.subline}
+        actions={
+          <>
+            <FilterSegment
+              options={RANGE_OPTIONS.map((o) => ({ id: o.id, label: o.label }))}
+              value={datePreset}
+              onChange={(next) => {
+                setDatePreset(next);
+                const found = RANGE_OPTIONS.find((r) => r.id === next);
+                if (found) setChartMonths(found.months);
+              }}
+              ariaLabel="Dashboard date range"
+            />
+
+            {availableCurrencies.length > 1 && (
+              <>
+                <FilterSegment
+                  options={availableCurrencies.map((c) => ({ id: c, label: c }))}
+                  value={selectedCurrency}
+                  onChange={(code) => onCurrencyChange?.(code)}
+                  ariaLabel="Dashboard currency filter"
+                />
+                <button
+                  type="button"
+                  aria-pressed={consolidateAll}
+                  disabled={ratesLoading}
+                  onClick={() => setConsolidateAll((v) => !v)}
+                  className={`h-[36px] px-3 rounded-[10px] border text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                    consolidateAll
+                      ? 'border-[var(--pri)] bg-[var(--pri-soft)] text-[var(--pri)]'
+                      : 'border-[var(--line)] bg-[var(--card)] text-[var(--mute)] hover:text-[var(--ink)]'
+                  }`}
+                >
+                  {ratesLoading ? (
+                    <InlineSpinner className="w-3 h-3" />
+                  ) : (
+                    <Globe2 className="w-3.5 h-3.5" />
+                  )}
+                  {consolidateAll ? `All → ${selectedCurrency}` : 'Convert FX'}
+                </button>
+              </>
+            )}
+
+            <button
+              type="button"
+              onClick={() => onNavigate({ page: 'invoices', action: 'new' })}
+              className="ig-btn-primary"
+            >
+              <Plus className="w-4 h-4" />
+              Create invoice
+            </button>
+          </>
+        }
+      />
 
       {ratesError && (
-        <div className="text-xs px-3.5 py-2.5 rounded-[12px] bg-[color-mix(in_srgb,var(--bad)_10%,transparent)] border border-[color-mix(in_srgb,var(--bad)_25%,transparent)] text-[var(--bad)]">
+        <div className="text-xs px-3.5 py-2.5 rounded-[10px] bg-[color-mix(in_srgb,var(--bad)_10%,transparent)] border border-[color-mix(in_srgb,var(--bad)_25%,transparent)] text-[var(--bad)]">
           {ratesError}
         </div>
       )}
 
       {consolidateAll && ratesData && (
-        <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-[12px] bg-[color-mix(in_srgb,var(--pri)_8%,transparent)] border border-[color-mix(in_srgb,var(--pri)_24%,transparent)] text-xs text-[var(--ink)]">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-[12px] bg-[var(--pri-soft)] border border-[color-mix(in_srgb,var(--pri)_22%,transparent)] text-[12px] text-[var(--ink)]">
           <span className="inline-flex items-center gap-1.5">
             <Globe2 className="w-3.5 h-3.5 text-[var(--pri)]" />
-            Consolidated totals converted to <strong>{selectedCurrency}</strong> using live rates (original invoice currencies remain unchanged).
+            Consolidated into <strong>{selectedCurrency}</strong> using reference exchange rates.
           </span>
           <span className="font-inter-num text-[11px] text-[var(--mute)]">
             {foreignRateSample || `Updated ${formatRateDateLabel(ratesData.updatedAt)}`} · {ratesData.provider}
@@ -462,421 +789,504 @@ export const DashboardView: React.FC<{
         </div>
       )}
 
-      {/* 1. 4-Column KPI Row */}
+      {/* B. Unified Charcoal-Gradient Financial Overview */}
       <section
-        aria-label="Financial Overview"
+        aria-label="Financial summary"
         data-testid="overview-summary-strip"
-        className="grid grid-cols-1 min-[460px]:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-3.5"
+        className="ig-summary-hero overflow-hidden"
       >
-        {kpiCards.map((kpi) => (
-          <div
-            key={kpi.label}
-            className={`ig-card p-4 xl:p-[22px] min-w-0 flex flex-col justify-between ${
-              kpi.accent ? 'ig-kpi-accent' : ''
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2 text-[var(--mute)] ig-kpi-muted">
-              <small className="text-xs font-normal truncate">{kpi.label}</small>
-              <span
-                className={`ig-kpi-delta inline-flex px-2.5 py-0.5 rounded-full text-[11px] sm:text-xs font-medium font-inter-num shrink-0 ${
-                  kpi.dangerBadge
-                    ? 'bg-[color-mix(in_srgb,var(--bad)_15%,transparent)] text-[var(--bad)]'
-                    : 'bg-[color-mix(in_srgb,var(--ok)_15%,transparent)] text-[var(--ok)]'
-                }`}
-              >
-                {kpi.badge}
-              </span>
+        <div className="grid grid-cols-1 md:grid-cols-12 divide-y md:divide-y-0 md:divide-x divide-[#3A414D]">
+          {/* Primary Emphasis: Collected Revenue */}
+          <div className="md:col-span-6 p-6 sm:p-7 flex items-end justify-between gap-4 min-w-0">
+            <div className="min-w-0 space-y-1.5">
+              <p className="text-[12px] font-medium text-[#B4BDCA]">
+                Collected revenue · {periodLabel}
+              </p>
+              <b className="block font-display font-inter-num text-[32px] sm:text-[36px] font-semibold tracking-[-0.03em] leading-[1.08] text-[#F4F6FA] truncate">
+                <AnimatedNumber
+                  value={activeTotals.received}
+                  format={(val) => formatMoney(val, selectedCurrency)}
+                />
+              </b>
+              <p className="text-[12px] text-[#B4BDCA] font-inter-num">
+                {collectionPct.toFixed(0)}% of {formatMoney(activeTotals.billed, selectedCurrency)} billed
+              </p>
             </div>
-            <b className="block font-inter-num font-bold text-[24px] min-[460px]:text-[22px] sm:text-[25px] lg:text-[18px] xl:text-[27px] leading-[1.15] tracking-[-0.025em] mt-3 mb-1 truncate">
+            {collectedSparkData.some((v) => v > 0) && (
+              <div className="w-[100px] sm:w-[120px] shrink-0 hidden sm:block">
+                <Sparkline data={collectedSparkData} color="#85A2DF" height={44} />
+              </div>
+            )}
+          </div>
+
+          {/* Outstanding Balance */}
+          <div className="md:col-span-3 p-5 sm:p-6 flex flex-col justify-between gap-1.5 min-w-0">
+            <p className="text-[12px] font-medium text-[#B4BDCA]">Outstanding</p>
+            <b className="block font-display font-inter-num text-[24px] sm:text-[26px] font-semibold tracking-[-0.025em] text-[#F4F6FA] truncate">
               <AnimatedNumber
-                value={kpi.raw}
+                value={activeTotals.outstanding}
                 format={(val) => formatMoney(val, selectedCurrency)}
               />
             </b>
-            <span className="text-xs text-[var(--mute)] ig-kpi-muted">{kpi.sub}</span>
+            <p className="text-[12px] text-[#B4BDCA] font-inter-num">
+              {activeTotals.openCount} open {activeTotals.openCount === 1 ? 'invoice' : 'invoices'}
+            </p>
           </div>
-        ))}
+
+          {/* Overdue Balance */}
+          <div className="md:col-span-3 p-5 sm:p-6 flex flex-col justify-between gap-1.5 min-w-0">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[12px] font-medium text-[#B4BDCA] inline-flex items-center gap-1.5">
+                {activeTotals.overdueCount > 0 && (
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#F87171] shrink-0" />
+                )}
+                Overdue
+              </p>
+              {activeTotals.overdueCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setWorkspaceFilter('overdue')}
+                  className="text-[11.5px] font-medium text-[#9EB6EE] hover:text-white cursor-pointer shrink-0"
+                >
+                  Review
+                </button>
+              )}
+            </div>
+            <b
+              className={`block font-display font-inter-num text-[24px] sm:text-[26px] font-semibold tracking-[-0.025em] truncate ${
+                activeTotals.overdueCount > 0 ? 'text-[#FCA5A5]' : 'text-[#F4F6FA]'
+              }`}
+            >
+              <AnimatedNumber
+                value={activeTotals.overdue}
+                format={(val) => formatMoney(val, selectedCurrency)}
+              />
+            </b>
+            <p className="text-[12px] text-[#B4BDCA] font-inter-num">
+              {activeTotals.overdueCount > 0
+                ? `${activeTotals.overdueCount} past due`
+                : 'None past due'}
+            </p>
+          </div>
+        </div>
       </section>
 
-      {/* 2. Revenue Overview Chart (2/3) + Quick Actions & Meter (1/3) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-stretch">
-        <section className="lg:col-span-8 ig-card p-4 xl:p-[22px] min-w-0 h-full flex flex-col justify-between">
-            <div className="flex items-center justify-between gap-3 mb-4 sm:mb-[18px]">
-              <h2 className="font-display text-[17px] sm:text-[18px] font-semibold tracking-[-0.015em] text-[var(--ink)]">
-                Revenue overview
-              </h2>
+      {/* C. Actionable Invoice Workspace — Clean Table + Neutral Side Detail Panel */}
+      <section
+        aria-label="Invoice workspace"
+        data-testid="overview-recent-invoices"
+        className="ig-card p-5 sm:p-6 space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-display text-[17px] font-semibold tracking-[-0.015em] text-[var(--ink)]">
+              Invoices needing attention
+            </h2>
+            <p className="text-[12.5px] text-[var(--mute)] mt-0.5">
+              Select any row to inspect details, record a payment, or edit.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <FilterSegment
+              options={FILTER_OPTIONS}
+              value={workspaceFilter}
+              onChange={setWorkspaceFilter}
+              ariaLabel="Filter dashboard invoices"
+            />
+            <button
+              type="button"
+              onClick={() => onNavigate({ page: 'invoices' })}
+              className="text-[12.5px] font-medium text-[var(--pri)] hover:underline inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+            >
+              All invoices
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {workspaceInvoices.length === 0 ? (
+          <div className="rounded-[12px] border border-dashed border-[var(--line)] bg-[var(--surface-soft)]/50 py-12 px-6 text-center space-y-3">
+            <p className="text-[14px] font-medium text-[var(--ink)]">
+              {nonQuoteInvoices.length === 0
+                ? 'No invoices created yet'
+                : workspaceFilter === 'attention'
+                  ? 'All caught up — no unpaid invoices need attention'
+                  : 'No invoices match this filter'}
+            </p>
+            <p className="text-[12.5px] text-[var(--mute)] max-w-md mx-auto">
+              {nonQuoteInvoices.length === 0
+                ? 'Create your first invoice to start tracking collections and cash flow.'
+                : 'Switch filters or open the full invoice ledger to view everything.'}
+            </p>
+            {workspaceFilter !== 'all' && nonQuoteInvoices.length > 0 && (
               <button
                 type="button"
-                onClick={() => {
-                  setActiveChartIdx(null);
-                  setChartMonths((m) => (m === 6 ? 12 : 6));
-                }}
-                className="px-3 py-1.5 sm:py-1 text-xs font-medium rounded-full bg-[color-mix(in_srgb,var(--pri)_14%,transparent)] text-[var(--pri)] hover:opacity-85 transition-opacity"
+                onClick={() => setWorkspaceFilter('all')}
+                className="ig-btn-secondary"
               >
-                {chartMonths} months
+                Show all invoices
               </button>
-            </div>
-
-            <div className="pl-[40px] sm:pl-[44px] pr-2 sm:pr-5">
-              <div
-                className="relative h-[210px] sm:h-[250px] cursor-crosshair select-none touch-pan-y"
-                onPointerDown={(e) => handleChartPointer(e.clientX, e.currentTarget.getBoundingClientRect())}
-                onPointerMove={(e) => handleChartPointer(e.clientX, e.currentTarget.getBoundingClientRect())}
-                onClick={(e) => handleChartPointer(e.clientX, e.currentTarget.getBoundingClientRect())}
-              >
-                {/* 5 horizontal dashed gridlines */}
-                {[0, 1, 2, 3, 4].map((k) => (
-                  <div
-                    key={k}
-                    className="absolute left-0 right-0 border-t border-dashed border-[var(--line)] pointer-events-none"
-                    style={{ top: `${k * 25}%` }}
-                  >
-                    <span className="absolute -left-[44px] -top-[9px] text-[11px] font-inter-num text-[var(--mute)]">
-                      {formatAxisTick((chartMeta.top * (4 - k)) / 4, selectedCurrency)}
-                    </span>
-                  </div>
-                ))}
-
-                {/* Smooth Bezier Area + Line SVG */}
-                <svg
-                  key={`${selectedCurrency}-${chartMonths}`}
-                  viewBox="0 0 100 100"
-                  preserveAspectRatio="none"
-                  className="ig-chart-flow absolute inset-0 w-full h-full overflow-visible"
-                  aria-hidden="true"
-                >
-                  <defs>
-                    <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="var(--pri)" stopOpacity="0.28" />
-                      <stop offset="100%" stopColor="var(--pri)" stopOpacity="0" />
-                    </linearGradient>
-                  </defs>
-                  <path
-                    className="ig-chart-ar"
-                    d={`${chartMeta.path} L100 100 L0 100 Z`}
-                    fill={`url(#${gradId})`}
-                  />
-                  <path
-                    className="ig-chart-ln"
-                    d={chartMeta.path}
-                    vectorEffect="non-scaling-stroke"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-
-                {/* Crosshair, Active Dot & Floating Tooltip */}
-                {activePoint && (
-                  <div
-                    key={`marker-${selectedCurrency}-${chartMonths}`}
-                    className="ig-chart-marker pointer-events-none"
-                  >
-                    <div
-                      className="absolute top-0 bottom-0 w-px bg-gradient-to-b from-[var(--ink)] to-transparent opacity-35 pointer-events-none transition-[left] duration-200 ease-out"
-                      style={{ left: `${activeCoord[0]}%` }}
-                    />
-                    <i
-                      aria-hidden="true"
-                      className="absolute w-3 h-3 -ml-1.5 -mt-1.5 rounded-full bg-[var(--card)] border-[3px] border-[var(--pri)] shadow-[0_0_0_5px_rgba(var(--g),0.18)] pointer-events-none transition-[left,top] duration-200 ease-out"
-                      style={{ left: `${activeCoord[0]}%`, top: `${clampedY}%` }}
-                    />
-                    <div
-                      className={`absolute px-2.5 sm:px-3 py-1.5 rounded-[12px] bg-[var(--c2)] border border-[var(--line)] text-xs text-[var(--mute)] whitespace-nowrap pointer-events-none shadow-[var(--sh)] transition-[left,top] duration-200 ease-out z-10 ${
-                        activeCoord[0] > 66
-                          ? '-translate-x-[88%]'
-                          : activeCoord[0] < 24
-                            ? '-translate-x-[12%]'
-                            : '-translate-x-1/2'
-                      } ${clampedY < 34 ? 'translate-y-4' : '-translate-y-[145%]'}`}
-                      style={{ left: `${activeCoord[0]}%`, top: `${clampedY}%` }}
-                    >
-                      <span>{activePoint.label}</span>
-                      <b className="block text-sm font-medium text-[var(--ink)] font-inter-num">
-                        {formatMoney(Math.max(activePoint.billed, activePoint.collected), selectedCurrency)}
-                      </b>
-                      <span className="text-[11px] font-inter-num text-[var(--pri)]">
-                        Collected: {formatMoney(activePoint.collected, selectedCurrency)}
-                      </span>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* X-Axis Labels */}
-              <div className="flex justify-between mt-3.5">
-                {monthlySeries.map((pt, idx) => {
-                  const isActive = idx === selectedPointIdx;
-                  const hideOnPhone = chartMonths === 12 && idx % 2 === 1 && !isActive;
+            )}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+            {/* Left: Clean Invoice Table */}
+            <div className="lg:col-span-7 xl:col-span-8 min-w-0 overflow-x-auto">
+              <div className="divide-y divide-[var(--line)] border border-[var(--line)] rounded-[12px] overflow-hidden">
+                <div className="hidden sm:grid grid-cols-12 gap-3 px-4 py-2.5 bg-[var(--surface-soft)] text-[11px] font-semibold uppercase tracking-[0.05em] text-[var(--mute)]">
+                  <span className="col-span-5">Client / Invoice</span>
+                  <span className="col-span-2">Due</span>
+                  <span className="col-span-3 text-right">Amount</span>
+                  <span className="col-span-2 text-right">Status</span>
+                </div>
+                {workspaceInvoices.map((inv) => {
+                  const isSelected = activeInvoice?.id === inv.id;
+                  const status = getEffectiveInvoiceStatus(inv);
+                  const clientLabel = formatClientPrimaryLabel(inv.clientSnapshot);
                   return (
-                    <span
-                      key={pt.key}
-                      className={`w-0 justify-center ${
-                        hideOnPhone ? 'hidden sm:flex' : 'flex'
+                    <button
+                      key={inv.id}
+                      type="button"
+                      aria-selected={isSelected}
+                      onClick={() => {
+                        setSelectedInvId(inv.id);
+                        if (window.innerWidth < 1024) {
+                          setMobileDetailOpen(true);
+                        }
+                      }}
+                      className={`w-full text-left px-4 py-3 grid grid-cols-12 gap-3 items-center transition-colors cursor-pointer ${
+                        isSelected
+                          ? 'bg-[var(--pri-soft)]'
+                          : 'bg-[var(--card)] hover:bg-[var(--surface-soft)]/70'
                       }`}
                     >
-                      <button
-                        type="button"
-                        onClick={() => setActiveChartIdx(idx)}
-                        className={`px-1.5 sm:px-2.5 py-1 rounded-full text-[11px] sm:text-xs whitespace-nowrap transition-colors ${
-                          isActive
-                            ? 'bg-[var(--ink)] text-[var(--bg)] font-medium'
-                            : 'text-[var(--mute)] hover:text-[var(--ink)]'
-                        }`}
-                      >
-                        {pt.label}
-                      </button>
-                    </span>
+                      <div className="col-span-7 sm:col-span-5 flex items-center gap-3 min-w-0">
+                        <ClientAvatar name={clientLabel} className="!w-8 !h-8 text-[11px]" />
+                        <div className="min-w-0">
+                          <p className="text-[13px] font-medium text-[var(--ink)] truncate">
+                            {clientLabel}
+                          </p>
+                          <p className="font-inter-num text-[11.5px] text-[var(--mute)] truncate">
+                            {inv.invoiceNumber}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="hidden sm:block col-span-2">
+                        <span
+                          className={`font-inter-num text-[12px] ${
+                            status === 'Overdue' ? 'text-[var(--bad)] font-medium' : 'text-[var(--mute)]'
+                          }`}
+                        >
+                          {formatShortDate(inv.dueDate)}
+                        </span>
+                      </div>
+                      <div className="col-span-5 sm:col-span-3 text-right">
+                        <b className="font-inter-num text-[13px] font-semibold text-[var(--ink)] block">
+                          {formatMoney(inv.grandTotal, inv.currency)}
+                        </b>
+                        {inv.outstandingBalance > 0 && inv.amountPaid > 0 && (
+                          <span className="font-inter-num text-[10.5px] text-[var(--mute)] block">
+                            Due {formatMoney(inv.outstandingBalance, inv.currency)}
+                          </span>
+                        )}
+                      </div>
+                      <div className="col-span-12 sm:col-span-2 flex sm:justify-end">
+                        <StatusBadge status={status} />
+                      </div>
+                    </button>
                   );
                 })}
               </div>
             </div>
-          </section>
 
-        <section className="lg:col-span-4 ig-card p-4 xl:p-[22px] min-w-0 h-full flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between gap-3 mb-4 sm:mb-[18px]">
-              <h2 className="font-display text-[17px] sm:text-[18px] font-semibold tracking-[-0.015em] text-[var(--ink)]">
-                Quick actions
-              </h2>
-            </div>
-
-            <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => onNavigate({ page: 'invoices', action: 'new' })}
-                className="p-3 xl:p-3.5 rounded-[16px] border border-[var(--pri)] bg-[var(--pri)] text-[var(--on)] text-left grid gap-2.5 xl:gap-3 font-medium text-[13px] xl:text-[13.5px] transition-all hover:-translate-y-[3px]"
+            {/* Right: Neutral Side Detail Panel (Desktop) */}
+            {activeInvoice && (
+              <aside
+                aria-label="Selected invoice details"
+                className="hidden lg:block lg:col-span-5 xl:col-span-4 min-w-0"
               >
-                  <i className="w-[30px] h-[30px] rounded-[10px] grid place-items-center bg-white/20 dark:bg-black/15">
-                    <FileText className="w-4 h-4" />
-                  </i>
-                  Create invoice
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onNavigate({ page: 'invoices', action: 'new-quote' })}
-                  className="p-3.5 rounded-[16px] border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] text-left grid gap-2.5 sm:gap-3 font-medium text-[13px] sm:text-[13.5px] transition-all hover:-translate-y-[3px] hover:border-[var(--pri)]"
-                >
-                  <i className="w-[30px] h-[30px] rounded-[10px] grid place-items-center bg-black/5 dark:bg-white/10">
-                    <BarChart3 className="w-4 h-4" />
-                  </i>
-                  Create quote
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onNavigate({ page: 'payments', action: 'new' })}
-                  className="p-3 xl:p-3.5 rounded-[16px] border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] text-left grid gap-2.5 xl:gap-3 font-medium text-[13px] xl:text-[13.5px] transition-all hover:-translate-y-[3px] hover:border-[var(--pri)]"
-                >
-                  <i className="w-[30px] h-[30px] rounded-[10px] grid place-items-center bg-black/5 dark:bg-white/10">
-                    <CreditCard className="w-4 h-4" />
-                  </i>
-                  Record payment
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onNavigate({ page: 'clients', action: 'new' })}
-                  className="p-3 xl:p-3.5 rounded-[16px] border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] text-left grid gap-2.5 xl:gap-3 font-medium text-[13px] xl:text-[13.5px] transition-all hover:-translate-y-[3px] hover:border-[var(--pri)]"
-                >
-                  <i className="w-[30px] h-[30px] rounded-[10px] grid place-items-center bg-black/5 dark:bg-white/10">
-                    <Users className="w-4 h-4" />
-                  </i>
-                  Add client
-                </button>
-              </div>
-            </div>
+                {renderDetailCard(activeInvoice, false)}
+              </aside>
+            )}
+          </div>
+        )}
+      </section>
 
-            {/* Collected So Far Meter */}
-            <div className="mt-6 grid gap-2.5 text-[var(--mute)] text-sm">
-              <div className="flex items-baseline">
-                <span>Collected so far</span>
-                <b className="font-inter-num font-bold text-2xl text-[var(--ink)] ml-2">
-                  <AnimatedNumber
-                    value={collectionPct}
-                    format={(val) => `${val.toFixed(1)}%`}
-                  />
-                </b>
-              </div>
-              <div className="h-[7px] rounded-full bg-[var(--c2)] overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-[var(--pri)] ig-meter-bar transition-[width] duration-700 ease-out"
-                  style={{ width: `${collectionPct}%` }}
+      {/* Mobile / Tablet Detail Drawer */}
+      <AnimatePresence>
+        {mobileDetailOpen && activeInvoice && (
+          <ModalPortal>
+            <div className="lg:hidden fixed inset-0 z-50 flex justify-end">
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.16 }}
+                className="fixed inset-0 bg-[#182235]/45 backdrop-blur-[2px]"
+                onClick={() => setMobileDetailOpen(false)}
+              />
+              <motion.aside
+                role="dialog"
+                aria-modal="true"
+                aria-label={`Details for ${activeInvoice.invoiceNumber}`}
+                initial={{ x: '100%' }}
+                animate={{ x: 0 }}
+                exit={{ x: '100%' }}
+                transition={{ duration: 0.22, ease: [0.2, 0.8, 0.2, 1] }}
+                className="relative w-full max-w-[390px] h-full max-h-[100dvh] bg-[var(--card)] border-l border-[var(--line)] p-4 overflow-y-auto z-10 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))]"
+              >
+                {renderDetailCard(activeInvoice, true)}
+              </motion.aside>
+            </div>
+          </ModalPortal>
+        )}
+      </AnimatePresence>
+
+      {/* D. Focused Dashboard Analytics — One Dominant Revenue Trend + Supporting Status Breakdown */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+        <section className="lg:col-span-8 ig-card p-5 sm:p-6 min-w-0 flex flex-col gap-4">
+          <SectionHeader
+            title="Revenue trend"
+            subtitle={`Billed vs. collected (${selectedCurrency}${
+              useFx ? ' · consolidated' : ''
+            }).`}
+            action={
+              <div className="flex items-center gap-3">
+                <div className="hidden sm:flex items-center gap-3 text-[11.5px] text-[var(--mute)]">
+                  <span className="inline-flex items-center gap-1.5">
+                    <i className="w-2 h-2 rounded-full bg-[#4869B2]" />
+                    Billed
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <i className="w-2 h-2 rounded-full bg-[#157347]" />
+                    Collected
+                  </span>
+                </div>
+                <FilterSegment
+                  options={[
+                    { id: '6', label: '6M' },
+                    { id: '12', label: '12M' },
+                  ]}
+                  value={String(chartMonths)}
+                  onChange={(val) => setChartMonths(val === '12' ? 12 : 6)}
+                  ariaLabel="Revenue trend timeframe"
                 />
               </div>
-            </div>
-          </section>
-      </div>
+            }
+          />
 
-      {/* 3. Recent Invoices (2/3) + Recent Payments (1/3) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
-        <section className="lg:col-span-8 ig-card p-4 xl:p-[22px] min-w-0" data-testid="overview-recent-invoices">
-            <div className="flex items-center justify-between gap-3 mb-4 sm:mb-[18px]">
-              <h2 className="font-display text-[17px] sm:text-[18px] font-semibold tracking-[-0.015em] text-[var(--ink)]">
-                Recent invoices
-              </h2>
-              <button
-                type="button"
-                onClick={() => onNavigate({ page: 'invoices' })}
-                className="text-[13px] text-[var(--pri)] inline-flex items-center gap-1.5 hover:underline"
-              >
-                View all <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            {recentInvoices.length === 0 ? (
-              <p className="text-xs text-[var(--mute)] py-8 text-center">No invoices created yet.</p>
+          <div className="h-[250px] w-full min-w-0">
+            {hasChartData ? (
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={monthlySeries} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id={areaGradId} x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#4869B2" stopOpacity={isDark ? 0.34 : 0.22} />
+                      <stop offset="100%" stopColor="#4869B2" stopOpacity={0} />
+                    </linearGradient>
+                    <linearGradient id={collectedGradId} x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#157347" stopOpacity={isDark ? 0.22 : 0.14} />
+                      <stop offset="100%" stopColor="#157347" stopOpacity={0} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={gridStroke} />
+                  <XAxis
+                    dataKey="label"
+                    axisLine={false}
+                    tickLine={false}
+                    tick={{ fill: axisTickColor, fontSize: 11.5 }}
+                    dy={8}
+                  />
+                  <YAxis
+                    axisLine={false}
+                    tickLine={false}
+                    width={54}
+                    tick={{ fill: axisTickColor, fontSize: 11 }}
+                    tickFormatter={(v) => formatAxisTick(Number(v), selectedCurrency)}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: tooltipBg,
+                      border: '1px solid #3A414D',
+                      borderRadius: '10px',
+                      color: '#F4F6FA',
+                      fontSize: '12px',
+                      boxShadow: '0 10px 24px -10px rgba(24,34,53,0.45)',
+                    }}
+                    labelStyle={{ color: '#B4BDCA', marginBottom: 4, fontWeight: 500 }}
+                    formatter={(val: unknown, name: unknown) => [
+                      formatMoney(Number(val) || 0, selectedCurrency),
+                      name === 'billed' ? 'Billed' : 'Collected',
+                    ]}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="billed"
+                    stroke="#4869B2"
+                    strokeWidth={2.25}
+                    fill={`url(#${areaGradId})`}
+                    animationDuration={680}
+                    activeDot={{ r: 4.5, fill: '#4869B2', stroke: isDark ? '#181D26' : '#FFFFFF', strokeWidth: 2 }}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="collected"
+                    stroke="#157347"
+                    strokeWidth={1.85}
+                    fill={`url(#${collectedGradId})`}
+                    animationDuration={720}
+                    activeDot={{ r: 4, fill: '#157347', stroke: isDark ? '#181D26' : '#FFFFFF', strokeWidth: 2 }}
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
             ) : (
-              <>
-                {/* Mobile Cards */}
-                <div className="md:hidden divide-y divide-[var(--line)]">
-                  {recentInvoices.map((inv) => (
-                    <button
-                      key={inv.id}
-                      type="button"
-                      onClick={() => onNavigate({ page: 'invoices', invoiceId: inv.id })}
-                      className="w-full py-3 text-left flex items-center justify-between gap-3 hover:opacity-85 transition-opacity"
-                    >
-                      <div className="min-w-0">
-                        <p className="font-inter-num text-sm font-semibold text-[var(--ink)]">
-                          {inv.invoiceNumber}
-                        </p>
-                        <p className="text-xs text-[var(--mute)] truncate mt-0.5">
-                          {inv.clientSnapshot.company || inv.clientSnapshot.name}
-                        </p>
-                      </div>
-                      <div className="text-right shrink-0 space-y-1">
-                        <p className="font-inter-num text-sm font-semibold text-[var(--ink)]">
-                          {formatMoney(inv.grandTotal, inv.currency)}
-                        </p>
-                        <StatusBadge status={getEffectiveInvoiceStatus(inv)} />
-                      </div>
-                    </button>
-                  ))}
-                </div>
-
-                {/* Desktop & Tablet Table */}
-                <div className="hidden md:block overflow-x-auto">
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="text-xs font-medium text-[var(--mute)]">
-                        <th className="px-2.5 sm:px-3 pb-3 font-medium">Invoice</th>
-                        <th className="px-2.5 sm:px-3 pb-3 font-medium">Client</th>
-                        <th className="px-2.5 sm:px-3 pb-3 text-right font-medium">Amount</th>
-                        <th className="px-2.5 sm:px-3 pb-3 text-right font-medium">Status</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {recentInvoices.map((inv) => (
-                        <tr
-                          key={inv.id}
-                          tabIndex={0}
-                          onClick={() => onNavigate({ page: 'invoices', invoiceId: inv.id })}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              onNavigate({ page: 'invoices', invoiceId: inv.id });
-                            }
-                          }}
-                          className="cursor-pointer hover:bg-[color-mix(in_srgb,var(--c2)_75%,transparent)] transition-colors"
-                        >
-                          <td className="px-2.5 sm:px-3 py-3.5 border-t border-[var(--line)] font-inter-num font-semibold text-[var(--ink)] whitespace-nowrap">
-                            {inv.invoiceNumber}
-                          </td>
-                          <td className="px-2.5 sm:px-3 py-3.5 border-t border-[var(--line)] text-[var(--ink)] truncate max-w-[200px]">
-                            {inv.clientSnapshot.company || inv.clientSnapshot.name}
-                          </td>
-                          <td className="px-2.5 sm:px-3 py-3.5 border-t border-[var(--line)] text-right font-inter-num font-medium text-[var(--ink)] whitespace-nowrap">
-                            {formatMoney(inv.grandTotal, inv.currency)}
-                          </td>
-                          <td className="px-2.5 sm:px-3 py-3.5 border-t border-[var(--line)] text-right whitespace-nowrap">
-                            <StatusBadge status={getEffectiveInvoiceStatus(inv)} />
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </>
+              <div className="h-full rounded-[12px] border border-dashed border-[var(--line)] flex flex-col items-center justify-center text-center px-6">
+                <p className="text-[13px] font-medium text-[var(--ink)]">No revenue trend yet</p>
+                <p className="text-[12px] text-[var(--mute)] mt-1">
+                  Revenue and collection trends appear once invoices are created in {selectedCurrency}.
+                </p>
+              </div>
             )}
-          </section>
-
-        <section className="lg:col-span-4 ig-card p-4 xl:p-[22px] min-w-0" data-testid="overview-recent-payments">
-          <div className="flex items-center justify-between gap-3 mb-4 sm:mb-[18px]">
-            <h2 className="font-display text-[17px] sm:text-[18px] font-semibold tracking-[-0.015em] text-[var(--ink)]">
-              Recent payments
-            </h2>
-            <button
-              type="button"
-              onClick={() => onNavigate({ page: 'payments' })}
-              className="text-[13px] text-[var(--pri)] inline-flex items-center gap-1.5 hover:underline"
-            >
-              View all <ArrowRight className="w-3.5 h-3.5" />
-            </button>
           </div>
+        </section>
 
-          {recentPayments.length === 0 ? (
-            <p className="text-xs text-[var(--mute)] py-8 text-center">No payments recorded yet.</p>
-          ) : (
-            <div>
-              {recentPayments.map((pay, idx) => {
-                const clientName = pay.clientName || pay.invoiceNumber || 'Payment';
-                return (
-                  <div
-                    key={pay.id}
-                    className={`flex items-center gap-2.5 xl:gap-3 ${
-                      idx === 0 ? 'pb-3' : 'py-3 border-t border-[var(--line)]'
-                    } last:pb-0`}
-                  >
-                    <ClientAvatar name={clientName} />
-                    <div className="flex-1 min-w-0">
-                      <b className="block text-[13px] xl:text-sm font-semibold text-[var(--ink)] truncate">{clientName}</b>
-                      <small className="block text-xs text-[var(--mute)] truncate">
-                        {pay.method} · {formatShortDate(pay.paymentDate)}
-                      </small>
-                    </div>
-                    <span className="text-[13px] xl:text-sm font-semibold font-inter-num text-[var(--ink)] whitespace-nowrap shrink-0">
-                      {formatMoney(pay.amount, pay.currency)}
+        <section className="lg:col-span-4 ig-card p-5 sm:p-6 min-w-0 flex flex-col gap-4">
+          <SectionHeader
+            title="Paid vs outstanding"
+            subtitle={useFx ? 'All active invoices' : `${selectedCurrency} active invoices`}
+          />
+
+          {statusDonutTotal > 0 ? (
+            <div className="flex-1 flex flex-col justify-between gap-4">
+              <div className="h-[178px] w-full relative">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={statusDonutData}
+                      dataKey="value"
+                      nameKey="name"
+                      cx="50%"
+                      cy="50%"
+                      innerRadius={54}
+                      outerRadius={76}
+                      paddingAngle={2.5}
+                      cornerRadius={4}
+                      stroke="none"
+                      animationDuration={650}
+                    >
+                      {statusDonutData.map((entry) => (
+                        <Cell key={entry.key} fill={entry.color} />
+                      ))}
+                    </Pie>
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: tooltipBg,
+                        border: '1px solid rgba(255,255,255,0.1)',
+                        borderRadius: '10px',
+                        color: '#F8FAFC',
+                        fontSize: '12px',
+                      }}
+                      formatter={(val: unknown, name: unknown) => [
+                        `${val} invoice${Number(val) === 1 ? '' : 's'}`,
+                        String(name),
+                      ]}
+                    />
+                  </PieChart>
+                </ResponsiveContainer>
+                <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                  <b className="font-display font-inter-num text-[24px] font-semibold text-[var(--ink)] leading-none">
+                    {statusDonutTotal}
+                  </b>
+                  <span className="text-[11px] text-[var(--mute)] mt-1">invoices</span>
+                </div>
+              </div>
+
+              <div className="space-y-2 border-t border-[var(--line)] pt-3">
+                {statusDonutData.map((d) => (
+                  <div key={d.key} className="flex items-center justify-between text-[12.5px]">
+                    <span className="inline-flex items-center gap-2 text-[var(--ink)]">
+                      <i className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: d.color }} />
+                      {d.name}
+                    </span>
+                    <span className="font-inter-num font-medium text-[var(--ink)]">
+                      {d.value}{' '}
+                      <span className="text-[var(--mute)] font-normal">
+                        ({Math.round((d.value / statusDonutTotal) * 100)}%)
+                      </span>
                     </span>
                   </div>
-                );
-              })}
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="flex-1 min-h-[180px] rounded-[14px] border border-dashed border-[var(--line)] flex flex-col items-center justify-center text-center px-6">
+              <AlertCircle className="w-5 h-5 text-[var(--mute)] mb-2" />
+              <p className="text-[13px] font-medium text-[var(--ink)]">No invoices to chart</p>
+              <p className="text-[12px] text-[var(--mute)] mt-1">
+                Status breakdown updates automatically as invoices are issued.
+              </p>
             </div>
           )}
         </section>
       </div>
 
-      {/* 4. Recent Activity Timeline */}
-      <section className="ig-card p-4 xl:p-[22px]" data-testid="overview-recent-activity">
-        <div className="flex items-center justify-between gap-3 mb-4 sm:mb-[18px]">
-          <h2 className="font-display text-[17px] sm:text-[18px] font-semibold tracking-[-0.015em] text-[var(--ink)]">
-            Recent activity
-          </h2>
-          <button
-            type="button"
-            onClick={() => onNavigate({ page: 'transactions' })}
-            className="text-[13px] text-[var(--pri)] inline-flex items-center gap-1.5 hover:underline"
-          >
-            All transactions <ArrowRight className="w-3.5 h-3.5" />
-          </button>
-        </div>
+      {/* Link to deeper analytics in Reports */}
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-[12px] border border-[var(--line)] bg-[var(--card)] text-[12.5px]">
+        <span className="text-[var(--mute)]">
+          Need receivables ageing, top client rankings, or the billing activity heatmap?
+        </span>
+        <button
+          type="button"
+          onClick={() => onNavigate({ page: 'reports' })}
+          className="font-medium text-[var(--pri)] hover:underline inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+        >
+          Open Reports
+          <ArrowRight className="w-3.5 h-3.5" />
+        </button>
+      </div>
 
-        {meaningfulActivity.length === 0 ? (
-          <p className="text-xs text-[var(--mute)] py-6 text-center">No activity logged yet.</p>
-        ) : (
-          <div className="relative pl-6 before:content-[''] before:absolute before:left-[4px] before:top-[8px] before:bottom-[14px] before:w-px before:bg-[var(--line)]">
-            {meaningfulActivity.map((act) => (
-              <div key={act.id} className="relative pb-4 last:pb-0">
-                <span
-                  aria-hidden="true"
-                  className="absolute -left-6 top-1.5 w-[9px] h-[9px] rounded-full bg-[var(--pri)] shadow-[0_0_0_4px_rgba(var(--g),0.14)]"
-                />
-                <p className="text-[14px] text-[var(--ink)] leading-snug">{act.summary}</p>
-                <small className="block text-xs font-inter-num text-[var(--mute)] mt-0.5">
-                  {act.entityLabel || act.entityType}
-                  {act.createdAt ? ` · ${act.createdAt.slice(0, 10)}` : ''}
-                </small>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
+      {/* Cancel Invoice Confirmation Dialog */}
+      <ConfirmDialog
+        open={Boolean(cancelTarget)}
+        title={cancelTarget ? `Cancel ${cancelTarget.invoiceNumber}?` : 'Cancel invoice?'}
+        description={
+          cancelTarget
+            ? cancelTargetPaymentCount > 0
+              ? `This invoice has ${cancelTargetPaymentCount} recorded payment${
+                  cancelTargetPaymentCount === 1 ? '' : 's'
+                }. Cancelling will remove it from active receivables while preserving payment history.`
+              : 'Cancelling marks this invoice as void and removes it from your active outstanding balance.'
+            : ''
+        }
+        confirmLabel="Cancel invoice"
+        destructive
+        busy={cancelling}
+        onCancel={() => {
+          if (!cancelling) setCancelTarget(null);
+        }}
+        onConfirm={async () => {
+          if (!cancelTarget || cancelling) return;
+          setCancelling(true);
+          try {
+            await updateInvoiceStatus(cancelTarget.id, 'Cancelled');
+            pushToast({
+              title: 'Invoice cancelled',
+              description: `${cancelTarget.invoiceNumber} has been marked as cancelled.`,
+              variant: 'success',
+            });
+            setCancelTarget(null);
+            setMobileDetailOpen(false);
+          } catch (err) {
+            pushToast({
+              title: 'Could not cancel invoice',
+              description: extractReadableError(err),
+              variant: 'error',
+            });
+          } finally {
+            setCancelling(false);
+          }
+        }}
+      />
     </div>
   );
 };

@@ -11,6 +11,11 @@ import {
 import { formatMoney } from '../../lib/currencies';
 import { calculateInvoiceTotals, normalizeItemsWithTotals } from '../../lib/finance';
 import { extractReadableError } from '../../lib/firebase';
+import {
+  formatClientName,
+  formatClientPrimaryLabel,
+  stripLeadingSalutation,
+} from '../../lib/salutation';
 import { InlineSpinner } from '../ui/MotionPrimitives';
 import { ModalPortal } from '../ui/SharedUi';
 import type { DocumentType } from '../../types/models';
@@ -24,19 +29,29 @@ export const CsvImportModal: React.FC<{
   const { clients, invoices, settings, importClients, importInvoices } = useAppData();
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const importInFlightRef = useRef(false);
   const [fileName, setFileName] = useState('');
   const [rawText, setRawText] = useState('');
   const [pasteMode, setPasteMode] = useState(false);
   const [skipDuplicates, setSkipDuplicates] = useState(true);
   const [importing, setImporting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [importResult, setImportResult] = useState<{
+    imported: number;
+    skipped: number;
+    clientsCreated: number;
+    invalidCount: number;
+    errors: { rowNumber: number; message: string }[];
+  } | null>(null);
 
   const resetAndClose = () => {
     setFileName('');
     setRawText('');
     setPasteMode(false);
     setErrorMsg('');
+    setImportResult(null);
     setImporting(false);
+    importInFlightRef.current = false;
     onClose();
   };
 
@@ -121,15 +136,25 @@ export const CsvImportModal: React.FC<{
     );
     const knownNames = new Set(
       clients.flatMap((c) =>
-        [c.name.trim().toLowerCase(), (c.company || '').trim().toLowerCase()].filter(Boolean)
+        [
+          c.name.trim().toLowerCase(),
+          stripLeadingSalutation(c.name).toLowerCase(),
+          (c.company || '').trim().toLowerCase(),
+        ].filter(Boolean)
       )
     );
 
     const annotated = parsed.rows.map((row) => {
       const isDuplicate = existingNumbers.has(row.invoiceNumber.trim().toLowerCase());
       const eKey = row.clientEmail.trim().toLowerCase();
-      const nKey = (row.clientCompany || row.clientName).trim().toLowerCase();
-      const clientExists = (Boolean(eKey) && knownEmails.has(eKey)) || knownNames.has(nKey);
+      const rowNameKeys = [
+        row.clientCompany.trim().toLowerCase(),
+        row.clientName.trim().toLowerCase(),
+        stripLeadingSalutation(row.clientName).toLowerCase(),
+      ].filter(Boolean);
+      const clientExists =
+        (Boolean(eKey) && knownEmails.has(eKey)) ||
+        rowNameKeys.some((key) => knownNames.has(key));
       const previewItems = normalizeItemsWithTotals(
         row.items.map((it, idx) => ({
           id: `pv_${idx}`,
@@ -184,19 +209,36 @@ export const CsvImportModal: React.FC<{
   const readyCount = activePreview?.readyCount ?? 0;
 
   const handleImport = async () => {
-    if (importing || !activePreview || readyCount === 0) return;
+    if (importing || importInFlightRef.current || !activePreview || readyCount === 0) return;
+    importInFlightRef.current = true;
     setImporting(true);
     setErrorMsg('');
     try {
       if (mode === 'clients' && clientPreview) {
-        await importClients(clientPreview.rows, { skipDuplicates });
+        const res = await importClients(clientPreview.rows, { skipDuplicates });
+        setImportResult({
+          imported: res.imported,
+          skipped: res.skipped,
+          clientsCreated: 0,
+          invalidCount: clientPreview.errors.length,
+          errors: clientPreview.errors,
+        });
       } else if (mode === 'invoices' && invoicePreview) {
-        await importInvoices(invoicePreview.rows);
+        const res = await importInvoices(invoicePreview.rows);
+        setImportResult({
+          imported: res.imported,
+          skipped: res.skipped,
+          clientsCreated: res.clientsCreated,
+          invalidCount: invoicePreview.errors.length,
+          errors: invoicePreview.errors,
+        });
       }
-      resetAndClose();
+      setImporting(false);
     } catch (err) {
       setErrorMsg(extractReadableError(err, 'Unable to complete CSV import.'));
       setImporting(false);
+    } finally {
+      importInFlightRef.current = false;
     }
   };
 
@@ -208,7 +250,7 @@ export const CsvImportModal: React.FC<{
         aria-modal="true"
         aria-labelledby="csv-import-title"
       >
-        <div className="my-auto w-full max-w-2xl bg-[var(--card)] border border-[var(--line)] rounded-[20px] shadow-[var(--sh)] overflow-hidden text-[var(--ink)]">
+        <div className="my-auto w-full max-w-2xl bg-[var(--card)] border border-[var(--line)] rounded-[16px] shadow-[var(--sh)] overflow-hidden text-[var(--ink)]">
           {/* Header */}
           <div className="px-4 py-3.5 sm:px-6 sm:py-4 border-b border-[var(--line)] flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
@@ -233,13 +275,74 @@ export const CsvImportModal: React.FC<{
               type="button"
               aria-label="Close CSV import modal"
               onClick={resetAndClose}
-              className="p-2 sm:p-1.5 rounded-full text-[var(--mute)] hover:text-[var(--ink)] hover:bg-[var(--c2)] transition-colors shrink-0"
+              className="p-2 sm:p-1.5 rounded-[8px] text-[var(--mute)] hover:text-[var(--ink)] hover:bg-[var(--c2)] transition-colors shrink-0 cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
 
           <div className="p-4 sm:p-6 space-y-4 max-h-[76vh] overflow-y-auto">
+            {importResult ? (
+              <div className="space-y-4">
+                <div className="rounded-[16px] border border-[var(--line)] bg-[var(--c2)] p-4 sm:p-5 space-y-3">
+                  <div className="flex items-center gap-2.5">
+                    <CheckCircle2 className="w-5 h-5 text-[var(--ok)] shrink-0" />
+                    <div>
+                      <p className="font-display text-base font-semibold text-[var(--ink)]">
+                        Import completed
+                      </p>
+                      <p className="text-xs text-[var(--mute)]">
+                        Summary of processed CSV records
+                      </p>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
+                    <div className="rounded-[12px] bg-[var(--card)] border border-[var(--line)] p-3">
+                      <p className="font-inter-num text-lg font-bold text-[var(--ok)]">
+                        {importResult.imported}
+                      </p>
+                      <p className="text-[11px] text-[var(--mute)]">Imported</p>
+                    </div>
+                    {mode === 'invoices' && (
+                      <div className="rounded-[12px] bg-[var(--card)] border border-[var(--line)] p-3">
+                        <p className="font-inter-num text-lg font-bold text-[var(--pri)]">
+                          {importResult.clientsCreated}
+                        </p>
+                        <p className="text-[11px] text-[var(--mute)]">Clients created</p>
+                      </div>
+                    )}
+                    <div className="rounded-[12px] bg-[var(--card)] border border-[var(--line)] p-3">
+                      <p className="font-inter-num text-lg font-bold text-[var(--ink)]">
+                        {importResult.skipped}
+                      </p>
+                      <p className="text-[11px] text-[var(--mute)]">Duplicates skipped</p>
+                    </div>
+                    <div className="rounded-[12px] bg-[var(--card)] border border-[var(--line)] p-3">
+                      <p className={`font-inter-num text-lg font-bold ${importResult.invalidCount > 0 ? 'text-[var(--warn)]' : 'text-[var(--ink)]'}`}>
+                        {importResult.invalidCount}
+                      </p>
+                      <p className="text-[11px] text-[var(--mute)]">Invalid rows</p>
+                    </div>
+                  </div>
+                  {importResult.errors.length > 0 && (
+                    <div className="text-xs text-[var(--warn)] bg-[color-mix(in_srgb,var(--warn)_10%,transparent)] border border-[color-mix(in_srgb,var(--warn)_25%,transparent)] rounded-[12px] p-3 space-y-1 max-h-36 overflow-y-auto">
+                      <p className="font-semibold">Rows not imported due to validation errors:</p>
+                      {importResult.errors.slice(0, 12).map((err, idx) => (
+                        <p key={idx}>
+                          Row {err.rowNumber}: {err.message}
+                        </p>
+                      ))}
+                      {importResult.errors.length > 12 && (
+                        <p className="opacity-75">
+                          +{importResult.errors.length - 12} more row errors
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : (
+            <>
             {/* Sample CSV + Paste Toggle */}
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <button
@@ -398,10 +501,12 @@ export const CsvImportModal: React.FC<{
                             <tr key={idx}>
                               <td className="py-2 px-3">
                                 <p className="font-medium text-[var(--ink)]">
-                                  {r.company || r.name}
+                                  {formatClientPrimaryLabel(r)}
                                 </p>
                                 {r.company && r.name !== r.company && (
-                                  <p className="text-[11px] text-[var(--mute)]">{r.name}</p>
+                                  <p className="text-[11px] text-[var(--mute)]">
+                                    {formatClientName(r.name, r.salutation)}
+                                  </p>
                                 )}
                               </td>
                               <td className="py-2 px-3 text-[var(--mute)]">{r.email || '—'}</td>
@@ -454,7 +559,8 @@ export const CsvImportModal: React.FC<{
                               </td>
                               <td className="py-2 px-3">
                                 <span className="text-[var(--ink)]">
-                                  {r.clientCompany || r.clientName}
+                                  {r.clientCompany ||
+                                    formatClientName(r.clientName, r.clientSalutation)}
                                 </span>
                                 {!r.clientExists && !r.isDuplicate && (
                                   <span className="ml-1.5 text-[10px] text-[var(--pri)]">
@@ -493,31 +599,45 @@ export const CsvImportModal: React.FC<{
                 )}
               </div>
             )}
+            </>
+            )}
           </div>
 
           {/* Footer */}
           <div className="px-4 py-3.5 sm:px-6 sm:py-4 border-t border-[var(--line)] flex items-center justify-end gap-2.5 bg-[var(--c2)]/40">
-            <button
-              type="button"
-              disabled={importing}
-              onClick={resetAndClose}
-              className="min-h-[40px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--card)] hover:border-[var(--pri)] text-[var(--ink)] transition-colors"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              disabled={importing || readyCount === 0}
-              onClick={() => void handleImport()}
-              className="min-h-[40px] sm:min-h-0 px-5 py-2 text-xs font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center gap-1.5 disabled:opacity-50 transition-all duration-200 hover:-translate-y-0.5"
-            >
-              {importing && <InlineSpinner />}
-              {importing
-                ? 'Importing...'
-                : mode === 'clients'
-                  ? `Import ${readyCount} ${readyCount === 1 ? 'Client' : 'Clients'}`
-                  : `Import ${readyCount} ${readyCount === 1 ? 'Document' : 'Documents'}`}
-            </button>
+            {importResult ? (
+              <button
+                type="button"
+                onClick={resetAndClose}
+                className="ig-btn-primary"
+              >
+                Done
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  disabled={importing}
+                  onClick={resetAndClose}
+                  className="ig-btn-secondary"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={importing || readyCount === 0}
+                  onClick={() => void handleImport()}
+                  className="ig-btn-primary"
+                >
+                  {importing && <InlineSpinner />}
+                  {importing
+                    ? 'Importing...'
+                    : mode === 'clients'
+                      ? `Import ${readyCount} ${readyCount === 1 ? 'Client' : 'Clients'}`
+                      : `Import ${readyCount} ${readyCount === 1 ? 'Document' : 'Documents'}`}
+                </button>
+              </>
+            )}
           </div>
         </div>
       </div>

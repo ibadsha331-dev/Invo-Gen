@@ -1,4 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import { Download, FileSpreadsheet, Globe2 } from 'lucide-react';
 import { useAppData } from '../../context/AppDataContext';
 import { formatMoney } from '../../lib/currencies';
@@ -17,17 +29,20 @@ import {
   formatRateDateLabel,
   type ExchangeRatesResponse,
 } from '../../lib/exchangeRates';
-import { toLocalIsoDate } from '../../lib/finance';
-import { isQuoteDocument, roundCurrency } from '../../lib/finance';
+import { getEffectiveInvoiceStatus, isQuoteDocument, roundCurrency, toLocalIsoDate } from '../../lib/finance';
 import { extractReadableError } from '../../lib/firebase';
 import { exportFinancialReportPdf } from '../../lib/pdfGenerator';
-import { ClientAvatar, DonutChart, type DonutSegment } from '../ui/DataViz';
+import { formatClientPrimaryLabel } from '../../lib/salutation';
+import { useIsDarkTheme } from '../../lib/useIsDarkTheme';
+import { ClientAvatar, type DonutSegment } from '../ui/DataViz';
+import { ActivityHeatmap } from '../ui/FinancialCharts';
 import { AnimatedNumber, InlineSpinner, SubtleProgressBar } from '../ui/MotionPrimitives';
 import type { CurrencyCode } from '../../types/models';
 
 export const ReportsView: React.FC = () => {
   const { businessProfile, invoices, payments, transactions, clients, settings, pushToast } =
     useAppData();
+  const isDark = useIsDarkTheme();
 
   const [selectedCurrency, setSelectedCurrency] = useState<CurrencyCode>(settings.defaultCurrency);
   const hasCustomCurrency = useRef(false);
@@ -35,7 +50,6 @@ export const ReportsView: React.FC = () => {
   const [preset, setPreset] = useState<DatePreset>('all');
   const [customStart, setCustomStart] = useState('');
   const [customEnd, setCustomEnd] = useState('');
-  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [consolidateAll, setConsolidateAll] = useState(false);
   const [ratesData, setRatesData] = useState<ExchangeRatesResponse | null>(null);
@@ -159,7 +173,7 @@ export const ReportsView: React.FC = () => {
       ) {
         continue;
       }
-      const name = inv.clientSnapshot.company || inv.clientSnapshot.name;
+      const name = formatClientPrimaryLabel(inv.clientSnapshot);
       const entry = map.get(inv.clientId) ?? { name, collected: 0, billed: 0 };
       entry.billed += inv.grandTotal;
       entry.collected += inv.amountPaid;
@@ -170,11 +184,6 @@ export const ReportsView: React.FC = () => {
       .sort((a, b) => b.billed - a.billed)
       .slice(0, 6);
   }, [invoices, selectedCurrency, dateRange]);
-
-  const maxChartVal = useMemo(() => {
-    const m = Math.max(...timeSeries.map((pt) => Math.max(pt.billed, pt.collected)), 0);
-    return m > 0 ? m : 1000;
-  }, [timeSeries]);
 
   const maxClientBilled = useMemo(
     () => Math.max(...revenueByClient.map((c) => c.billed), 1),
@@ -196,30 +205,60 @@ export const ReportsView: React.FC = () => {
       ? Math.round((metrics.primaryTotals.totalReceived / metrics.primaryTotals.totalBilled) * 100)
       : 0;
 
-  const billedCountInCurrency = useMemo(
-    () =>
-      invoices.filter(
-        (inv) =>
-          !isQuoteDocument(inv) &&
-          inv.currency === selectedCurrency &&
-          inv.status !== 'Draft' &&
-          inv.status !== 'Cancelled' &&
-          isDateInRange(inv.issueDate, dateRange)
-      ).length,
-    [invoices, selectedCurrency, dateRange]
+  const scopedInvoices = useMemo(() => {
+    const isConsolidated = Boolean(consolidatedBreakdownTotals);
+    return invoices.filter(
+      (inv) =>
+        !isQuoteDocument(inv) &&
+        inv.status !== 'Cancelled' &&
+        (isConsolidated || inv.currency === selectedCurrency) &&
+        isDateInRange(inv.issueDate, dateRange)
+    );
+  }, [invoices, selectedCurrency, dateRange, consolidatedBreakdownTotals]);
+
+  const billedCountInScope = useMemo(
+    () => scopedInvoices.filter((inv) => inv.status !== 'Draft').length,
+    [scopedInvoices]
   );
 
+  const scopedTotalBilled = consolidatedBreakdownTotals
+    ? consolidatedBreakdownTotals.totalBilled
+    : metrics.primaryTotals.totalBilled;
+
   const averageInvoice =
-    billedCountInCurrency > 0 ? metrics.primaryTotals.totalBilled / billedCountInCurrency : 0;
+    billedCountInScope > 0 ? scopedTotalBilled / billedCountInScope : 0;
+
+  const scopedStatusCounts = useMemo(() => {
+    let paid = 0;
+    let unpaid = 0;
+    let partial = 0;
+    let overdue = 0;
+    let draft = 0;
+    for (const inv of scopedInvoices) {
+      const st = getEffectiveInvoiceStatus(inv);
+      if (st === 'Paid') paid += 1;
+      else if (st === 'Partially Paid') partial += 1;
+      else if (st === 'Overdue') overdue += 1;
+      else if (st === 'Draft') draft += 1;
+      else unpaid += 1;
+    }
+    return {
+      paid,
+      unpaid,
+      partial,
+      overdue,
+      draft,
+      total: scopedInvoices.length,
+    };
+  }, [scopedInvoices]);
 
   const statusSegments: DonutSegment[] = useMemo(() => {
-    const sentOnly = Math.max(0, metrics.unpaidInvoices);
     const items: { label: string; count: number; color: string }[] = [
-      { label: 'Paid', count: metrics.paidInvoices, color: 'var(--ok)' },
-      { label: 'Sent / Viewed', count: sentOnly, color: 'var(--pri)' },
-      { label: 'Partially Paid', count: metrics.partiallyPaidInvoices, color: 'var(--warn)' },
-      { label: 'Overdue', count: metrics.overdueInvoices, color: 'var(--bad)' },
-      { label: 'Draft', count: metrics.draftInvoices, color: 'var(--mute)' },
+      { label: 'Paid', count: scopedStatusCounts.paid, color: 'var(--ok)' },
+      { label: 'Sent / Viewed', count: scopedStatusCounts.unpaid, color: 'var(--pri)' },
+      { label: 'Partially Paid', count: scopedStatusCounts.partial, color: 'var(--warn)' },
+      { label: 'Overdue', count: scopedStatusCounts.overdue, color: 'var(--bad)' },
+      { label: 'Draft', count: scopedStatusCounts.draft, color: 'var(--mute)' },
     ];
     return items
       .filter((item) => item.count > 0)
@@ -229,7 +268,7 @@ export const ReportsView: React.FC = () => {
         displayValue: String(item.count),
         color: item.color,
       }));
-  }, [metrics]);
+  }, [scopedStatusCounts]);
 
   const handleExportCsv = () => {
     const csv = buildCsv(
@@ -277,26 +316,46 @@ export const ReportsView: React.FC = () => {
   };
 
   return (
-    <div className="space-y-4 font-sans">
+    <div className="space-y-6 font-sans">
       <SubtleProgressBar active={pdfBusy} label="Generating financial report PDF..." />
 
-      {/* Page Header (.ph) */}
-      <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
+      {/* Page Header */}
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="font-display font-bold text-[30px] sm:text-[36px] leading-[1.1] tracking-[-0.025em] text-[var(--ink)]">
-            Reports
-          </h1>
-          <p className="text-[var(--mute)] mt-1.5 text-sm">
+          <h1 className="ig-page-title">Reports</h1>
+          <p className="ig-page-subtitle">
             How your billing &amp; collections are performing
           </p>
         </div>
 
-        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto">
+        <div className="flex items-center gap-2 w-full sm:w-auto">
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="ig-btn-secondary flex-1 sm:flex-initial"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5 text-[var(--mute)]" /> Export CSV
+          </button>
+          <button
+            type="button"
+            disabled={pdfBusy}
+            onClick={() => void handleExportPdf()}
+            className="ig-btn-primary flex-1 sm:flex-initial"
+          >
+            {pdfBusy ? <InlineSpinner className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5" />}
+            {pdfBusy ? 'Generating...' : 'Export PDF'}
+          </button>
+        </div>
+      </div>
+
+      {/* Connected Filter Toolbar */}
+      <div className="ig-card p-3 sm:p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <select
             aria-label="Report period"
             value={preset}
             onChange={(e) => setPreset(e.target.value as DatePreset)}
-            className="col-span-2 sm:col-span-1 px-3.5 py-2 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] focus:outline-none focus:border-[var(--pri)]"
+            className="h-[38px] px-3 text-xs font-medium rounded-[10px] border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] focus:outline-none focus:border-[var(--pri)]"
           >
             <option value="all">All Time</option>
             <option value="this_week">This Week</option>
@@ -307,87 +366,69 @@ export const ReportsView: React.FC = () => {
             <option value="custom">Custom</option>
           </select>
 
-          {availableCurrencies.length > 1 && (
-            <>
-              <div className="col-span-2 sm:col-span-1 inline-flex items-center p-1 rounded-full bg-[var(--c2)] border border-[var(--line)] overflow-x-auto">
-                {availableCurrencies.map((code) => (
-                  <button
-                    key={code}
-                    type="button"
-                    onClick={() => {
-                      hasCustomCurrency.current = true;
-                      setSelectedCurrency(code);
-                    }}
-                    className={`flex-1 sm:flex-initial px-3 py-1 text-xs font-medium rounded-full transition-colors whitespace-nowrap ${
-                      selectedCurrency === code
-                        ? 'bg-[var(--ink)] text-[var(--bg)]'
-                        : 'text-[var(--mute)] hover:text-[var(--ink)]'
-                    }`}
-                  >
-                    {code}
-                  </button>
-                ))}
-              </div>
-              <button
-                type="button"
-                aria-pressed={consolidateAll}
-                disabled={ratesLoading}
-                onClick={() => setConsolidateAll((v) => !v)}
-                className={`col-span-2 sm:col-span-1 min-h-[42px] sm:min-h-0 justify-center px-3.5 py-2 text-xs font-medium rounded-full border inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                  consolidateAll
-                    ? 'border-[var(--pri)] bg-[color-mix(in_srgb,var(--pri)_14%,transparent)] text-[var(--pri)]'
-                    : 'border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)]'
-                }`}
-              >
-                {ratesLoading ? (
-                  <InlineSpinner className="w-3.5 h-3.5" />
-                ) : (
-                  <Globe2 className="w-3.5 h-3.5" />
-                )}
-                {consolidateAll ? `Showing All → ${selectedCurrency}` : `Convert all → ${selectedCurrency}`}
-              </button>
-            </>
+          {preset === 'custom' && (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <input
+                type="date"
+                aria-label="Report start date"
+                value={customStart}
+                onChange={(e) => setCustomStart(e.target.value)}
+                className="h-[38px] px-3 text-xs rounded-[10px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] focus:outline-none focus:border-[var(--pri)]"
+              />
+              <span className="text-[var(--mute)]">to</span>
+              <input
+                type="date"
+                aria-label="Report end date"
+                value={customEnd}
+                onChange={(e) => setCustomEnd(e.target.value)}
+                className="h-[38px] px-3 text-xs rounded-[10px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] focus:outline-none focus:border-[var(--pri)]"
+              />
+            </div>
           )}
-
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            className="min-h-[42px] sm:min-h-0 justify-center px-4 py-2 text-[13px] font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-1.5 transition-all hover:-translate-y-0.5 whitespace-nowrap"
-          >
-            <FileSpreadsheet className="w-3.5 h-3.5 text-[var(--mute)]" /> Export CSV
-          </button>
-          <button
-            type="button"
-            disabled={pdfBusy}
-            onClick={() => void handleExportPdf()}
-            className="min-h-[42px] sm:min-h-0 justify-center px-4 py-2 text-[13px] font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center gap-1.5 disabled:opacity-60 transition-all hover:-translate-y-0.5 whitespace-nowrap"
-          >
-            {pdfBusy ? <InlineSpinner className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5" />}
-            {pdfBusy ? 'Generating...' : 'Export PDF'}
-          </button>
         </div>
+
+        {availableCurrencies.length > 1 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center gap-0.5 p-0.5 rounded-[10px] bg-[var(--c2)] border border-[var(--line)] overflow-x-auto">
+              {availableCurrencies.map((code) => (
+                <button
+                  key={code}
+                  type="button"
+                  onClick={() => {
+                    hasCustomCurrency.current = true;
+                    setSelectedCurrency(code);
+                  }}
+                  className={`px-3 h-[34px] text-xs font-medium rounded-[8px] transition-colors whitespace-nowrap cursor-pointer ${
+                    selectedCurrency === code
+                      ? 'bg-[var(--nav-bg)] text-white dark:bg-white dark:text-[#17212d]'
+                      : 'text-[var(--mute)] hover:text-[var(--ink)]'
+                  }`}
+                >
+                  {code}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              aria-pressed={consolidateAll}
+              disabled={ratesLoading}
+              onClick={() => setConsolidateAll((v) => !v)}
+              className={`h-[38px] px-3 text-xs font-medium rounded-[10px] border inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                consolidateAll
+                  ? 'border-[var(--pri)] bg-[color-mix(in_srgb,var(--pri)_12%,transparent)] text-[var(--pri)]'
+                  : 'border-[var(--line)] bg-[var(--card)] text-[var(--mute)] hover:text-[var(--ink)] hover:border-[var(--pri-bright)]'
+              }`}
+            >
+              {ratesLoading ? (
+                <InlineSpinner className="w-3.5 h-3.5" />
+              ) : (
+                <Globe2 className="w-3.5 h-3.5" />
+              )}
+              {consolidateAll ? `All → ${selectedCurrency}` : `Convert all → ${selectedCurrency}`}
+            </button>
+          </div>
+        )}
       </div>
-
-      {preset === 'custom' && (
-        <div className="ig-card px-5 py-3.5 grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2.5 sm:gap-3 text-xs">
-          <span className="col-span-2 text-[var(--mute)] font-medium">Custom range:</span>
-          <input
-            type="date"
-            aria-label="Report start date"
-            value={customStart}
-            onChange={(e) => setCustomStart(e.target.value)}
-            className="w-full sm:w-auto px-3 py-1.5 text-xs rounded-[12px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)]"
-          />
-          <span className="hidden sm:inline text-[var(--mute)]">to</span>
-          <input
-            type="date"
-            aria-label="Report end date"
-            value={customEnd}
-            onChange={(e) => setCustomEnd(e.target.value)}
-            className="w-full sm:w-auto px-3 py-1.5 text-xs rounded-[12px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)]"
-          />
-        </div>
-      )}
 
       {ratesError && (
         <div className="text-xs px-3.5 py-2.5 rounded-[12px] bg-[color-mix(in_srgb,var(--bad)_10%,transparent)] border border-[color-mix(in_srgb,var(--bad)_25%,transparent)] text-[var(--bad)]">
@@ -396,15 +437,15 @@ export const ReportsView: React.FC = () => {
       )}
 
       {/* 4 KPI Summary Cards */}
-      <div className="grid grid-cols-1 min-[460px]:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-3.5">
-        <div className="ig-card ig-kpi-accent p-4 xl:p-[22px] min-w-0">
+      <div className="grid grid-cols-1 min-[460px]:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="ig-card ig-kpi-accent p-5 sm:p-6 min-w-0">
           <div className="flex items-center justify-between gap-2 ig-kpi-muted">
-            <span className="text-[13px] truncate">Collection rate</span>
-            <span className="ig-kpi-delta px-2.5 py-0.5 rounded-full text-xs font-medium font-inter-num shrink-0">
+            <span className="text-[12px] font-medium truncate">Collection rate</span>
+            <span className="ig-kpi-delta px-2 py-0.5 rounded-[6px] text-[11px] font-semibold font-inter-num shrink-0">
               {selectedCurrency}
             </span>
           </div>
-          <b className="block font-inter-num font-bold text-[25px] sm:text-[24px] lg:text-[18px] xl:text-[27px] leading-[1.15] tracking-[-0.025em] mt-3 sm:mt-3.5 mb-1.5 truncate">
+          <b className="block font-inter-num font-bold text-[24px] xl:text-[26px] leading-[1.15] tracking-[-0.025em] mt-3 mb-1.5 truncate">
             <AnimatedNumber
               value={
                 consolidatedBreakdownTotals
@@ -425,32 +466,28 @@ export const ReportsView: React.FC = () => {
           </span>
         </div>
 
-        <div className="ig-card p-4 xl:p-[22px] min-w-0">
-          <div className="flex items-center justify-between gap-2 text-[var(--mute)]">
-            <span className="text-[13px] truncate">Average invoice</span>
-            <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-[color-mix(in_srgb,var(--pri)_15%,transparent)] text-[var(--pri)] font-inter-num shrink-0">
-              Avg
-            </span>
-          </div>
-          <b className="block font-inter-num font-bold text-[25px] sm:text-[24px] lg:text-[18px] xl:text-[27px] leading-[1.15] tracking-[-0.025em] mt-3 sm:mt-3.5 mb-1.5 text-[var(--ink)] truncate">
+        <div className="ig-card p-5 sm:p-6 min-w-0">
+          <span className="block text-[12px] font-medium text-[var(--mute)] truncate">
+            Average invoice
+          </span>
+          <b className="block font-inter-num font-bold text-[24px] xl:text-[26px] leading-[1.15] tracking-[-0.025em] mt-3 mb-1.5 text-[var(--ink)] truncate">
             <AnimatedNumber
               value={averageInvoice}
               format={(val) => formatMoney(val, selectedCurrency)}
             />
           </b>
           <span className="text-xs text-[var(--mute)] font-inter-num">
-            Across {billedCountInCurrency} {selectedCurrency} invoices
+            {consolidatedBreakdownTotals
+              ? `Across ${billedCountInScope} invoices (consolidated)`
+              : `Across ${billedCountInScope} ${selectedCurrency} invoices`}
           </span>
         </div>
 
-        <div className="ig-card p-4 xl:p-[22px] min-w-0">
-          <div className="flex items-center justify-between gap-2 text-[var(--mute)]">
-            <span className="text-[13px] truncate">Collected</span>
-            <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-[color-mix(in_srgb,var(--ok)_15%,transparent)] text-[var(--ok)] font-inter-num shrink-0">
-              {consolidatedBreakdownTotals ? 'FX Net' : 'Net'}
-            </span>
-          </div>
-          <b className="block font-inter-num font-bold text-[25px] sm:text-[24px] lg:text-[18px] xl:text-[27px] leading-[1.15] tracking-[-0.025em] mt-3 sm:mt-3.5 mb-1.5 text-[var(--ink)] truncate">
+        <div className="ig-card p-5 sm:p-6 min-w-0">
+          <span className="block text-[12px] font-medium text-[var(--mute)] truncate">
+            Collected
+          </span>
+          <b className="block font-inter-num font-bold text-[24px] xl:text-[26px] leading-[1.15] tracking-[-0.025em] mt-3 mb-1.5 text-[var(--ink)] truncate">
             <AnimatedNumber
               value={
                 consolidatedBreakdownTotals
@@ -463,14 +500,15 @@ export const ReportsView: React.FC = () => {
           <span className="text-xs text-[var(--mute)]">{periodLabels[preset]}</span>
         </div>
 
-        <div className="ig-card p-4 xl:p-[22px] min-w-0">
-          <div className="flex items-center justify-between gap-2 text-[var(--mute)]">
-            <span className="text-[13px] truncate">Overdue</span>
-            <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-[color-mix(in_srgb,var(--bad)_15%,transparent)] text-[var(--bad)] font-inter-num shrink-0">
-              {metrics.overdueInvoices} open
-            </span>
-          </div>
-          <b className="block font-inter-num font-bold text-[25px] sm:text-[24px] lg:text-[18px] xl:text-[27px] leading-[1.15] tracking-[-0.025em] mt-3 sm:mt-3.5 mb-1.5 text-[var(--ink)] truncate">
+        <div className="ig-card p-5 sm:p-6 min-w-0">
+          <span className="block text-[12px] font-medium text-[var(--mute)] truncate">
+            Overdue
+          </span>
+          <b
+            className={`block font-inter-num font-bold text-[24px] xl:text-[26px] leading-[1.15] tracking-[-0.025em] mt-3 mb-1.5 truncate ${
+              scopedStatusCounts.overdue > 0 ? 'text-[var(--bad)]' : 'text-[var(--ink)]'
+            }`}
+          >
             <AnimatedNumber
               value={
                 consolidatedBreakdownTotals
@@ -481,17 +519,17 @@ export const ReportsView: React.FC = () => {
             />
           </b>
           <span className="text-xs text-[var(--mute)] font-inter-num">
-            {metrics.overdueInvoices} {metrics.overdueInvoices === 1 ? 'invoice' : 'invoices'}
+            {scopedStatusCounts.overdue} {scopedStatusCounts.overdue === 1 ? 'invoice' : 'invoices'}
           </span>
         </div>
       </div>
 
-      {/* Billed vs Collected Bar Chart + Invoice Status Donut */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
-        <div className="lg:col-span-8 ig-card p-4 sm:p-[22px] space-y-4 min-w-0">
+      {/* Billed vs Collected Recharts BarChart + Invoice Status Recharts Donut */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div className="lg:col-span-8 ig-card p-5 sm:p-6 space-y-4 min-w-0">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="font-display text-[18px] font-semibold tracking-[-0.015em] text-[var(--ink)]">
+              <h3 className="ig-section-title">
                 Billed vs collected ({selectedCurrency})
               </h3>
               <p className="text-xs text-[var(--mute)] mt-0.5">
@@ -501,22 +539,22 @@ export const ReportsView: React.FC = () => {
             <div className="flex items-center gap-3 flex-wrap">
               <div className="flex items-center gap-4 text-xs text-[var(--mute)]">
                 <span className="inline-flex items-center gap-1.5">
-                  <i className="w-2.5 h-2.5 rounded-full bg-[rgba(var(--g),0.4)]" /> Billed
+                  <i className="w-2.5 h-2.5 rounded-full bg-[#9EB3DC]" /> Billed
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <i className="w-2.5 h-2.5 rounded-full bg-[var(--pri)]" /> Collected
+                  <i className="w-2.5 h-2.5 rounded-full bg-[#4869B2]" /> Collected
                 </span>
               </div>
-              <div className="flex items-center gap-1 p-1 rounded-full bg-[var(--c2)] border border-[var(--line)]">
+              <div className="flex items-center gap-0.5 p-0.5 rounded-[10px] bg-[var(--c2)] border border-[var(--line)]">
                 {(['weekly', 'monthly', 'yearly'] as const).map((g) => (
                   <button
                     key={g}
                     type="button"
                     onClick={() => setGranularity(g)}
-                    className={`px-2.5 py-1 text-xs font-medium rounded-full capitalize transition-colors ${
+                    className={`px-2.5 h-[30px] text-xs font-medium rounded-[7px] capitalize transition-colors cursor-pointer ${
                       granularity === g
-                        ? 'bg-[var(--ink)] text-[var(--bg)]'
-                        : 'text-[var(--mute)] hover:text-[var(--ink)]'
+                        ? 'bg-[var(--card)] text-[var(--ink)] border border-[var(--line)]'
+                        : 'text-[var(--mute)] hover:text-[var(--ink)] border border-transparent'
                     }`}
                   >
                     {g}
@@ -527,84 +565,139 @@ export const ReportsView: React.FC = () => {
           </div>
 
           {timeSeries.length === 0 ? (
-            <div className="h-[240px] flex items-center justify-center text-xs text-[var(--mute)] border border-dashed border-[var(--line)] rounded-[16px]">
+            <div className="h-[250px] flex items-center justify-center text-xs text-[var(--mute)] border border-dashed border-[var(--line)] rounded-[14px]">
               No {selectedCurrency} activity in the selected period.
             </div>
           ) : (
-            <div className="overflow-x-auto pb-1">
-              <div
-                className={`flex items-end gap-1.5 sm:gap-3.5 h-[235px] sm:h-[255px] pt-14 ${
-                  timeSeries.length > 6 ? 'min-w-[440px] sm:min-w-0' : ''
-                }`}
-              >
-                {timeSeries.map((pt, idx) => {
-                  const billedPct = Math.max(4, Math.round((pt.billed / maxChartVal) * 100));
-                  const collectedPctBar = Math.max(
-                    pt.collected > 0 ? 4 : 0,
-                    Math.round((pt.collected / maxChartVal) * 100)
-                  );
-                  const tooltipAlign =
-                    idx <= 1
-                      ? 'left-0'
-                      : idx >= timeSeries.length - 2
-                        ? 'right-0'
-                        : 'left-1/2 -translate-x-1/2';
-                  return (
-                      <div
-                        key={`${selectedCurrency}-${granularity}-${preset}-${pt.key}`}
-                        onMouseEnter={() => setHoveredIdx(idx)}
-                        onMouseLeave={() => setHoveredIdx(null)}
-                        onClick={() => setHoveredIdx((prev) => (prev === idx ? null : idx))}
-                        className="flex-1 min-w-[36px] sm:min-w-[42px] h-full flex flex-col gap-2.5 text-center relative cursor-pointer"
-                      >
-                        {hoveredIdx === idx && (
-                          <div
-                            className={`absolute top-1 z-10 ${tooltipAlign} bg-[var(--c2)] text-[var(--ink)] border border-[var(--line)] rounded-[12px] px-3 py-1.5 text-[11px] shadow-[var(--sh)] whitespace-nowrap pointer-events-none text-left`}
-                          >
-                            <p className="font-medium">{pt.label}</p>
-                            <p className="font-inter-num text-[var(--mute)]">
-                              Billed: {formatMoney(pt.billed, selectedCurrency)}
-                            </p>
-                            <p className="font-inter-num text-[var(--pri)]">
-                              Collected: {formatMoney(pt.collected, selectedCurrency)}
-                            </p>
+            <div className="w-full h-[265px]">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={timeSeries} margin={{ top: 10, right: 8, left: 4, bottom: 0 }} barGap={4}>
+                  <CartesianGrid
+                    strokeDasharray="3 3"
+                    stroke={isDark ? 'rgba(255,255,255,0.08)' : '#E8EDF3'}
+                    vertical={false}
+                  />
+                  <XAxis
+                    dataKey="label"
+                    tick={{ fill: isDark ? '#98A2B3' : '#667085', fontSize: 11.5 }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <YAxis
+                    tickFormatter={(v) => {
+                      const n = Number(v);
+                      if (n >= 1e5) return `${(n / 1e5).toFixed(1)}L`;
+                      if (n >= 1e3) return `${Math.round(n / 1e3)}k`;
+                      return String(Math.round(n));
+                    }}
+                    tick={{ fill: isDark ? '#98A2B3' : '#667085', fontSize: 11 }}
+                    axisLine={false}
+                    tickLine={false}
+                    width={46}
+                  />
+                  <Tooltip
+                    cursor={{ fill: 'rgba(72, 105, 178, 0.08)' }}
+                    content={({ active, payload, label }) => {
+                      if (!active || !payload?.length) return null;
+                      const billed = Number(payload.find((p) => p.dataKey === 'billed')?.value ?? 0);
+                      const collected = Number(payload.find((p) => p.dataKey === 'collected')?.value ?? 0);
+                      return (
+                        <div className="rounded-[10px] bg-[#20242C] text-[#F4F6FA] border border-[#3A414D] px-3.5 py-2.5 shadow-xl text-xs space-y-1 font-inter-num">
+                          <p className="text-[#B4BDCA] font-medium">{label}</p>
+                          <div className="flex justify-between gap-4">
+                            <span className="text-[#B8CCF0]">Billed</span>
+                            <b>{formatMoney(billed, selectedCurrency)}</b>
                           </div>
-                        )}
-                        <div className="flex-1 flex gap-1.5 items-end px-0.5">
-                          <i
-                            style={{ height: `${billedPct}%` }}
-                            className="flex-1 rounded-t-[8px] rounded-b-[3px] bg-[rgba(var(--g),0.28)] ig-bar-rise transition-[height] duration-500 ease-out"
-                          />
-                          <i
-                            style={{ height: `${collectedPctBar}%`, animationDelay: '120ms' }}
-                            className="flex-1 rounded-t-[8px] rounded-b-[3px] bg-[var(--pri)] ig-bar-rise transition-[height] duration-500 ease-out"
-                          />
+                          <div className="flex justify-between gap-4">
+                            <span className="text-[#6EE7B7]">Collected</span>
+                            <b>{formatMoney(collected, selectedCurrency)}</b>
+                          </div>
                         </div>
-                        <span className="text-[11px] font-inter-num text-[var(--mute)] whitespace-nowrap">
-                          {pt.label}
-                        </span>
-                      </div>
-                  );
-                })}
-              </div>
+                      );
+                    }}
+                  />
+                  <Bar dataKey="billed" fill="#9EB3DC" radius={[6, 6, 0, 0]} maxBarSize={24} animationDuration={620} />
+                  <Bar dataKey="collected" fill="#4869B2" radius={[6, 6, 0, 0]} maxBarSize={24} animationDuration={700} />
+                </BarChart>
+              </ResponsiveContainer>
             </div>
           )}
         </div>
 
-        {/* Invoice Status Donut */}
-        <div className="lg:col-span-4 ig-card p-4 sm:p-[22px] min-w-0">
-          <div className="flex items-center justify-between gap-2 mb-[18px]">
-            <h3 className="font-display text-[18px] font-semibold tracking-[-0.015em] text-[var(--ink)]">
-              Invoice status
-            </h3>
-            <span className="text-xs font-inter-num text-[var(--mute)]">
-              {metrics.totalInvoices} total
+        {/* Invoice Status Donut (Recharts) */}
+        <div className="lg:col-span-4 ig-card p-5 sm:p-6 min-w-0 flex flex-col justify-between gap-4">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="ig-section-title">Invoice status</h3>
+              <p className="text-[12px] text-[var(--mute)] mt-0.5">Lifecycle distribution</p>
+            </div>
+            <span className="text-xs font-inter-num text-[var(--mute)] px-2 py-0.5 rounded-[6px] bg-[var(--c2)]">
+              {scopedStatusCounts.total} total
             </span>
           </div>
-          <DonutChart
-            segments={statusSegments}
-            emptyText="Create invoices to see status distribution."
-          />
+          {statusSegments.length === 0 ? (
+            <p className="text-xs text-[var(--mute)] py-12 text-center">
+              Create invoices to see status distribution.
+            </p>
+          ) : (
+            <div className="space-y-4">
+              <div className="relative w-full h-[185px]">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={statusSegments}
+                      dataKey="value"
+                      nameKey="label"
+                      cx="50%"
+                      cy="50%"
+                      innerRadius={56}
+                      outerRadius={78}
+                      paddingAngle={3}
+                      cornerRadius={5}
+                      stroke="none"
+                      animationDuration={620}
+                    >
+                      {statusSegments.map((seg) => (
+                        <Cell key={seg.label} fill={seg.color} />
+                      ))}
+                    </Pie>
+                    <Tooltip
+                      content={({ active, payload }) => {
+                        if (!active || !payload?.length) return null;
+                        const seg = payload[0].payload as DonutSegment;
+                        return (
+                          <div className="rounded-[10px] bg-[#20242C] text-[#F4F6FA] border border-[#3A414D] px-3 py-1.5 text-xs shadow-lg font-inter-num">
+                            <span className="text-[#94A3B8] mr-2">{seg.label}</span>
+                            <strong>{seg.displayValue}</strong>
+                          </div>
+                        );
+                      }}
+                    />
+                  </PieChart>
+                </ResponsiveContainer>
+                <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
+                  <span className="font-inter-num text-[22px] font-bold text-[var(--ink)] leading-none">
+                    {scopedStatusCounts.total}
+                  </span>
+                  <span className="text-[11px] text-[var(--mute)] mt-1">invoices</span>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-x-4 gap-y-2 pt-3 border-t border-[var(--line)]">
+                {statusSegments.map((seg) => (
+                  <div key={seg.label} className="flex items-center justify-between gap-2 text-xs">
+                    <span className="inline-flex items-center gap-1.5 text-[var(--mute)] truncate">
+                      <i
+                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                        style={{ backgroundColor: seg.color }}
+                      />
+                      {seg.label}
+                    </span>
+                    <b className="font-inter-num font-semibold text-[var(--ink)]">{seg.displayValue}</b>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
@@ -820,6 +913,21 @@ export const ReportsView: React.FC = () => {
             </tbody>
           </table>
         </div>
+      </div>
+
+      {/* Billing Activity Heatmap */}
+      <div className="ig-card p-5 sm:p-6 space-y-3">
+        <div>
+          <h3 className="ig-section-title">Activity heatmap</h3>
+          <p className="text-xs text-[var(--mute)] mt-0.5">
+            Invoice issuance and payment recording cadence across the year.
+          </p>
+        </div>
+        <ActivityHeatmap
+          invoices={invoices}
+          payments={payments}
+          currency={selectedCurrency}
+        />
       </div>
     </div>
   );

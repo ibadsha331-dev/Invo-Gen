@@ -891,20 +891,27 @@ export const LandingPage: React.FC = () => {
                   onClick={handleContinueToDashboard}
                   className="btn p"
                 >
-                  Continue to Dashboard <ArrowRight className="w-4 h-4" />
+                  Continue to Overview <ArrowRight className="w-4 h-4" />
                 </button>
               ) : (
-                <button
-                  type="button"
-                  onClick={() => setEntryChoiceOpen(true)}
-                  className="btn p"
-                >
-                  Create Your Invoice
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setEntryChoiceOpen(true)}
+                    className="btn p"
+                  >
+                    Get Started Free <ArrowRight className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleEnterDemo()}
+                    className="btn"
+                  >
+                    {busy ? 'Opening demo...' : 'Try Demo Account'}
+                  </button>
+                </>
               )}
-              <a className="btn" href="#features">
-                Explore Features
-              </a>
             </div>
             {isSignedInCloud && (
               <p className="signin-row rv text-xs text-[var(--mute)]">
@@ -915,17 +922,24 @@ export const LandingPage: React.FC = () => {
 
           <div className="dw rv" ref={dwRef}>
             <div className="dash" ref={dashRef}>
-              <div className="side">
-                <b>
+              <div className="side" style={{ background: 'linear-gradient(135deg, #292D35 0%, #20242C 55%, #303641 100%)', color: '#E2E8F0' }}>
+                <b style={{ color: '#FFFFFF' }}>
                   <span className="brand-logo-mark w-3.5 h-3.5" aria-hidden="true" />
                   INVO GEN
                 </b>
-                <span className="on">Overview</span>
+                <span
+                  className="on"
+                  style={{
+                    backgroundColor: '#4869B2',
+                    color: '#FFFFFF',
+                    borderRadius: '8px',
+                  }}
+                >
+                  Dashboard
+                </span>
                 <span>Invoices</span>
                 <span>Clients</span>
-                <span>Quotes</span>
                 <span>Payments</span>
-                <span>Transactions</span>
                 <span>Reports</span>
                 <span>Settings</span>
               </div>

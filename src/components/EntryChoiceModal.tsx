@@ -46,14 +46,17 @@ export const EntryChoiceModal: React.FC<EntryChoiceModalProps> = ({
           }
         }}
       >
-        <div className="my-auto w-full max-w-[380px] rounded-[22px] border border-[var(--line)] bg-[var(--card)] p-6 shadow-[var(--sh)] text-[var(--ink)] animate-[igModalPopIn_260ms_cubic-bezier(0.16,1,0.3,1)]">
+        <div className="my-auto w-full max-w-[380px] rounded-[16px] border border-[var(--line)] bg-[var(--card)] p-6 shadow-[var(--sh)] text-[var(--ink)] animate-[igModalPopIn_260ms_cubic-bezier(0.16,1,0.3,1)]">
           <div className="flex items-center justify-between gap-3 mb-5">
-            <div className="inline-flex items-center gap-2 font-display text-[13px] font-semibold tracking-[0.06em] text-[var(--ink)]">
-              <span className="w-[26px] h-[26px] rounded-[8px] bg-[var(--pri)] text-[var(--on)] grid place-items-center shrink-0">
+            <div className="inline-flex items-center gap-2 font-display text-[13.5px] font-semibold tracking-[-0.01em] text-[var(--ink)]">
+              <span
+                className="w-[28px] h-[28px] rounded-[9px] text-white grid place-items-center shrink-0"
+                style={{ backgroundColor: '#4869B2' }}
+              >
                 <span
                   role="img"
                   aria-label="INVO GEN logo"
-                  className="brand-logo-mark w-3.5 h-3.5 !bg-current"
+                  className="brand-logo-mark w-3.5 h-3.5"
                 />
               </span>
               <span>INVO GEN</span>
@@ -64,7 +67,7 @@ export const EntryChoiceModal: React.FC<EntryChoiceModalProps> = ({
               disabled={demoBusy}
               aria-label="Close"
               onClick={onClose}
-              className="w-9 h-9 grid place-items-center rounded-full text-[var(--mute)] hover:text-[var(--ink)] hover:bg-[var(--c2)] transition-colors shrink-0 disabled:opacity-50"
+              className="w-8 h-8 grid place-items-center rounded-[8px] text-[var(--mute)] hover:text-[var(--ink)] hover:bg-[var(--c2)] transition-colors shrink-0 disabled:opacity-50 cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -99,7 +102,7 @@ export const EntryChoiceModal: React.FC<EntryChoiceModalProps> = ({
               disabled={demoBusy}
               onClick={onSelectCreateAccount}
               style={{ animationDelay: '70ms' }}
-              className="group w-full min-h-[50px] px-4 py-3 rounded-[14px] border border-[var(--pri)] bg-[var(--pri)] hover:bg-[var(--pri-h)] hover:border-[var(--pri-h)] text-[var(--on)] hover:-translate-y-0.5 shadow-[0_8px_24px_-10px_rgba(var(--g),0.65)] transition-all duration-200 flex items-center justify-between gap-3 disabled:opacity-60 animate-[igChoiceRise_280ms_cubic-bezier(0.16,1,0.3,1)_both]"
+              className="group w-full min-h-[50px] px-4 py-3 ig-btn-primary flex items-center justify-between gap-3 disabled:opacity-60 animate-[igChoiceRise_280ms_cubic-bezier(0.16,1,0.3,1)_both] cursor-pointer"
             >
               <span className="flex items-center gap-3">
                 <UserPlus className="w-[18px] h-[18px] shrink-0" />

@@ -30,8 +30,7 @@ import {
   addLocalDaysIso,
   calculateInvoiceTotals,
   calculateLineItem,
-  computeNextInvoiceNumber,
-  computeNextQuoteNumber,
+  computeNextAvailableDocNumber,
   isInvoiceTaxEnabled,
   isQuoteDocument,
   toLocalIsoDate,
@@ -50,14 +49,22 @@ import {
   resolveInvoiceTheme,
 } from '../../lib/invoiceColors';
 import { generateInvoicePdf } from '../../lib/pdfGenerator';
+import {
+  CLIENT_SALUTATIONS,
+  DEFAULT_CLIENT_SALUTATION,
+  extractLeadingSalutation,
+  formatClientPrimaryLabel,
+  formatClientSelectLabel,
+  normalizeSalutation,
+} from '../../lib/salutation';
 import { validateUpiId } from '../../lib/upi';
 import { type OcrReviewedDraft } from '../invoices/DocumentScannerModal';
 import { InvoiceTemplateRenderer, TEMPLATE_CATALOG } from '../invoices/InvoiceTemplateRenderer';
-import { TemplateGalleryCards } from '../invoices/TemplateGalleryCards';
 import { InlineSpinner } from '../ui/MotionPrimitives';
 import { ConfirmDialog, ModalPortal } from '../ui/SharedUi';
 import type {
   Client,
+  ClientSalutation,
   CurrencyCode,
   DiscountType,
   DocumentType,
@@ -94,6 +101,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
     businessProfile,
     settings,
     clients,
+    invoices,
     saveClient,
     saveInvoice,
     updateSettings,
@@ -127,7 +135,8 @@ export const InvoiceEditorModal: React.FC<Props> = ({
     if (ocrDraft) {
       return matchedOcrClient;
     }
-    const cid = prefillClientId || clients[0]?.id || '';
+    const firstActive = clients.find((c) => !c.archived) || clients[0];
+    const cid = prefillClientId || firstActive?.id || '';
     return clients.find((c) => c.id === cid);
   }, [editingInvoice, ocrDraft, matchedOcrClient, prefillClientId, clients]);
 
@@ -142,9 +151,12 @@ export const InvoiceEditorModal: React.FC<Props> = ({
   );
 
   const getDefaultNumber = (docType: DocumentType) =>
-    docType === 'quote'
-      ? computeNextQuoteNumber(settings.quotePrefix || 'QT', settings.nextQuoteNumber ?? 1001)
-      : computeNextInvoiceNumber(settings.invoicePrefix, settings.nextInvoiceNumber);
+    computeNextAvailableDocNumber(
+      docType === 'quote' ? settings.quotePrefix || 'QT' : settings.invoicePrefix,
+      docType === 'quote' ? settings.nextQuoteNumber ?? 1001 : settings.nextInvoiceNumber,
+      invoices.map((i) => i.invoiceNumber),
+      docType === 'quote' ? 'QT' : 'INV'
+    ).number;
 
   const [invoiceNumber, setInvoiceNumber] = useState(
     () =>
@@ -290,6 +302,11 @@ export const InvoiceEditorModal: React.FC<Props> = ({
   // Inline Quick Client Create
   const [justCreatedClient, setJustCreatedClient] = useState<Client | null>(null);
   const [newClientOpen, setNewClientOpen] = useState(hasUnmatchedOcrClientInfo);
+  const [newClientSalutation, setNewClientSalutation] = useState<ClientSalutation>(() =>
+    hasUnmatchedOcrClientInfo
+      ? extractLeadingSalutation(ocrDraft?.clientName || '') ?? DEFAULT_CLIENT_SALUTATION
+      : DEFAULT_CLIENT_SALUTATION
+  );
   const [newClientName, setNewClientName] = useState(
     hasUnmatchedOcrClientInfo
       ? ocrDraft?.clientName || ocrDraft?.clientCompany || ''
@@ -331,19 +348,21 @@ export const InvoiceEditorModal: React.FC<Props> = ({
       {
         id: generateId('item'),
         sortOrder: 0,
-        description: 'Design & Consulting Services',
+        description: '',
         quantity: 1,
         unit: 'Item',
-        unitPrice: 5000,
+        unitPrice: 0,
         discountType: 'fixed',
         discountValue: 0,
-        taxRate: settings.defaultTaxRate,
-        lineTotal: 5000,
+        taxRate: settings.defaultTaxEnabled ? settings.defaultTaxRate : 0,
+        lineTotal: 0,
       },
     ];
   });
 
   const [saving, setSaving] = useState(false);
+  const saveInFlightRef = useRef(false);
+  const quickCreateInFlightRef = useRef(false);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [error, setError] = useState('');
   const [mobileTab, setMobileTab] = useState<'edit' | 'preview'>('edit');
@@ -495,9 +514,11 @@ export const InvoiceEditorModal: React.FC<Props> = ({
       clientSnapshot: usingEditedOriginalClient
         ? {
             ...editingInvoice.clientSnapshot,
+            salutation: normalizeSalutation(editingInvoice.clientSnapshot.salutation),
             billingAddress: clientAddressOverride,
           }
         : {
+            salutation: normalizeSalutation(selectedClient?.salutation),
             name: selectedClient?.name || 'Client Contact',
             company: selectedClient?.company || '',
             email: selectedClient?.email || '',
@@ -568,14 +589,6 @@ export const InvoiceEditorModal: React.FC<Props> = ({
     colorTheme.tableHeader === templateDefaultTheme.tableHeader &&
     colorTheme.totalHighlight === templateDefaultTheme.totalHighlight &&
     colorTheme.lightBg === templateDefaultTheme.lightBg;
-
-  const handleTemplateSwitch = (nextTemplate: InvoiceTemplateId) => {
-    const safeNext = normalizeTemplateId(nextTemplate);
-    setTemplateId(safeNext);
-    if (!hasCustomThemeOverride) {
-      setColorTheme(TEMPLATE_DEFAULT_THEMES[safeNext]);
-    }
-  };
 
   const handlePrimaryColorPick = (hex: string) => {
     const clean = normalizeHexColor(hex, colorTheme.primary);
@@ -652,7 +665,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
   };
 
   const handleQuickCreateClient = async () => {
-    if (creatingClient) return;
+    if (creatingClient || quickCreateInFlightRef.current) return;
     const trimmedName = newClientName.trim();
     const trimmedCompany = newClientCompany.trim();
     const trimmedEmail = newClientEmail.trim();
@@ -680,25 +693,28 @@ export const InvoiceEditorModal: React.FC<Props> = ({
       setError('');
       pushToast({
         title: 'Existing client selected',
-        description: `Matched "${existingMatch.company || existingMatch.name}" without creating a duplicate.`,
+        description: `Matched "${formatClientPrimaryLabel(existingMatch)}" without creating a duplicate.`,
         variant: 'info',
       });
       return;
     }
     setError('');
+    quickCreateInFlightRef.current = true;
     setCreatingClient(true);
     try {
       const created = await saveClient({
+        salutation: normalizeSalutation(newClientSalutation),
         name: trimmedName,
         company: trimmedCompany,
         email: trimmedEmail,
         billingAddress: newClientAddress.trim(),
-        country: 'India',
+        country: businessProfile.country || '',
         archived: false,
       });
       setJustCreatedClient(created);
       setClientId(created.id);
       setClientAddressOverride(created.billingAddress || '');
+      setNewClientSalutation(DEFAULT_CLIENT_SALUTATION);
       setNewClientName('');
       setNewClientCompany('');
       setNewClientEmail('');
@@ -707,6 +723,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
     } catch (err) {
       setError(extractReadableError(err, 'Unable to create client.'));
     } finally {
+      quickCreateInFlightRef.current = false;
       setCreatingClient(false);
     }
   };
@@ -791,7 +808,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
   };
 
   const handlePersist = async (targetStatus: InvoiceStatus) => {
-    if (saving) return;
+    if (saving || saveInFlightRef.current) return;
     setError('');
     if (!clientId || !selectedClient) {
       showValidationError('Please select or create an active client.');
@@ -844,6 +861,30 @@ export const InvoiceEditorModal: React.FC<Props> = ({
       showValidationError('Percentage discount cannot exceed 100%.');
       return;
     }
+    if (
+      items.some((it) => {
+        const dv = Number(it.discountValue ?? 0);
+        if (it.discountType === 'percentage') return dv > 100;
+        return dv > (Number(it.quantity) || 0) * (Number(it.unitPrice) || 0) + 0.009;
+      })
+    ) {
+      showValidationError(
+        'Each line item discount cannot exceed 100% (or the line subtotal for fixed discounts).'
+      );
+      return;
+    }
+    if (
+      editingInvoice &&
+      !isQuote &&
+      editingInvoice.amountPaid > 0 &&
+      liveTotals.grandTotal + 0.009 < editingInvoice.amountPaid
+    ) {
+      showValidationError(
+        `Invoice total (${formatMoney(liveTotals.grandTotal, currency)}) cannot be less than the amount already paid (${formatMoney(editingInvoice.amountPaid, currency)}).`
+      );
+      return;
+    }
+    saveInFlightRef.current = true;
     setSaving(true);
     try {
       const saved = await saveInvoice(
@@ -862,6 +903,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
         extractReadableError(err, `Failed to save ${isQuote ? 'quote' : 'invoice'}.`)
       );
     } finally {
+      saveInFlightRef.current = false;
       setSaving(false);
     }
   };
@@ -891,6 +933,19 @@ export const InvoiceEditorModal: React.FC<Props> = ({
         signatureName,
         includeUpiQr,
         templateId,
+        colorTheme: {
+          p: colorTheme.primary,
+          s: colorTheme.secondary,
+          l: colorTheme.lightBg,
+          th: colorTheme.tableHeader,
+          tot: colorTheme.totalHighlight,
+          n: colorTheme.name,
+        },
+        bizName,
+        bizEmail,
+        bizAddress,
+        bizTax,
+        clientAddressOverride,
         customFields: customFields.map((c) => ({ l: c.label, v: c.value })),
         items: items.map((it) => ({
           d: it.description,
@@ -924,6 +979,12 @@ export const InvoiceEditorModal: React.FC<Props> = ({
       signatureName,
       includeUpiQr,
       templateId,
+      colorTheme,
+      bizName,
+      bizEmail,
+      bizAddress,
+      bizTax,
+      clientAddressOverride,
       customFields,
       items,
     ]
@@ -1166,7 +1227,7 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                   <option value="">Select client...</option>
                   {selectableClients.map((c) => (
                     <option key={c.id} value={c.id}>
-                      {c.company ? `${c.company} (${c.name})` : c.name}
+                      {formatClientSelectLabel(c)}
                     </option>
                   ))}
                 </select>
@@ -1202,13 +1263,27 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                     Quick create client
                   </p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <input
-                      aria-label="New client contact name"
-                      placeholder="Contact name *"
-                      value={newClientName}
-                      onChange={(e) => setNewClientName(e.target.value)}
-                      className="w-full px-3.5 py-2 text-sm rounded-[12px] bg-[var(--card)] border border-[var(--line)] text-[var(--ink)] placeholder-[var(--mute)] focus:outline-none focus:border-[var(--pri)] transition-colors"
-                    />
+                    <div className="sm:col-span-2 grid grid-cols-[100px_1fr] gap-2">
+                      <select
+                        aria-label="New client salutation"
+                        value={newClientSalutation}
+                        onChange={(e) => setNewClientSalutation(e.target.value as ClientSalutation)}
+                        className="w-full px-2.5 py-2 text-sm rounded-[12px] bg-[var(--card)] border border-[var(--line)] text-[var(--ink)] focus:outline-none focus:border-[var(--pri)] transition-colors"
+                      >
+                        {CLIENT_SALUTATIONS.map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        aria-label="New client contact name"
+                        placeholder="Client name *"
+                        value={newClientName}
+                        onChange={(e) => setNewClientName(e.target.value)}
+                        className="w-full px-3.5 py-2 text-sm rounded-[12px] bg-[var(--card)] border border-[var(--line)] text-[var(--ink)] placeholder-[var(--mute)] focus:outline-none focus:border-[var(--pri)] transition-colors"
+                      />
+                    </div>
                     <input
                       aria-label="New client company"
                       placeholder="Company (optional)"
@@ -1436,12 +1511,28 @@ export const InvoiceEditorModal: React.FC<Props> = ({
                         />
                       </div>
                       <div>
-                        <label className="block text-[10px] text-[var(--mute)] mb-0.5">
-                          Disc.
-                        </label>
+                        <div className="flex items-center justify-between gap-1 mb-0.5">
+                          <label className="text-[10px] text-[var(--mute)]">
+                            Disc.
+                          </label>
+                          <select
+                            aria-label={`Discount type for item ${idx + 1}`}
+                            value={item.discountType || 'fixed'}
+                            onChange={(e) =>
+                              updateItem(idx, {
+                                discountType: e.target.value as DiscountType,
+                              })
+                            }
+                            className="text-[10px] font-medium text-[var(--pri)] bg-transparent focus:outline-none cursor-pointer"
+                          >
+                            <option value="fixed">{currency}</option>
+                            <option value="percentage">%</option>
+                          </select>
+                        </div>
                         <input
                           type="number"
                           min="0"
+                          max={item.discountType === 'percentage' ? 100 : undefined}
                           step="0.01"
                           aria-label={`Discount for item ${idx + 1}`}
                           value={item.discountValue ?? 0}
@@ -1706,23 +1797,20 @@ export const InvoiceEditorModal: React.FC<Props> = ({
             </div>
           )}
 
-          {/* Template & Multi-Token Color Theme */}
+          {/* Active Template Summary & Multi-Token Color Theme */}
           <div className="ig-card p-4 sm:p-5 space-y-4">
-            <div>
-              <div className="flex items-center justify-between mb-2.5">
-                <label className="block text-[11px] font-semibold tracking-wider text-[var(--mute)]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <span className="block text-[11px] font-semibold tracking-wider text-[var(--mute)]">
                   TEMPLATE
-                </label>
-                <span className="text-[11px] text-[var(--mute)]">
-                  {TEMPLATE_CATALOG.find((t) => t.id === safeTemplateId)?.name}
+                </span>
+                <span className="text-sm font-semibold text-[var(--ink)]">
+                  {TEMPLATE_CATALOG.find((t) => t.id === safeTemplateId)?.name || 'Modern Card'}
                 </span>
               </div>
-              <TemplateGalleryCards
-                compact
-                selectedTemplateId={safeTemplateId}
-                activeColorTheme={colorTheme}
-                onSelect={handleTemplateSwitch}
-              />
+              <span className="text-[11px] text-[var(--mute)]">
+                Switch default layout in Settings → Templates &amp; Details
+              </span>
             </div>
 
             {/* Coordinated Color Theme Selector */}

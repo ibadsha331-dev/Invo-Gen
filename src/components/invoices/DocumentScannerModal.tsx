@@ -929,14 +929,36 @@ export const DocumentScannerModal: React.FC<{
                 <button
                   type="button"
                   onClick={() => setStage('capture')}
-                  className="px-4 py-2 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)]"
+                  className="ig-btn-secondary"
                 >
                   Back to Image
                 </button>
                 <button
                   type="button"
-                  onClick={() => onApplyDraft(draft)}
-                  className="px-5 py-2.5 text-xs font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center gap-1.5"
+                  onClick={() => {
+                    if (draft.issueDate && draft.dueDate && draft.dueDate < draft.issueDate) {
+                      setError('Due date cannot be earlier than the issue date.');
+                      return;
+                    }
+                    const cleanedItems = draft.items.map((it) => ({
+                      ...it,
+                      taxRate: Math.max(0, Math.min(100, Number(it.taxRate) || 0)),
+                    }));
+                    if (
+                      cleanedItems.length === 0 ||
+                      cleanedItems.every((it) => !it.description.trim())
+                    ) {
+                      setError('Please include at least one line item with a description.');
+                      return;
+                    }
+                    setError('');
+                    onApplyDraft({
+                      ...draft,
+                      taxRate: Math.max(0, Math.min(100, Number(draft.taxRate) || 0)),
+                      items: cleanedItems,
+                    });
+                  }}
+                  className="ig-btn-primary"
                 >
                   <CheckCircle2 className="w-4 h-4" /> Open in Invoice Editor
                 </button>

@@ -6,6 +6,7 @@ import { getPaymentReceiptNumber } from '../../lib/finance';
 import { extractReadableError } from '../../lib/firebase';
 import { getContrastTextHex, mixWithWhite, relativeLuminance, resolveInvoiceTheme } from '../../lib/invoiceColors';
 import { generatePaymentReceiptPdf } from '../../lib/pdfGenerator';
+import { formatClientName, formatClientPrimaryLabel } from '../../lib/salutation';
 import { useResolvedAssetUrl } from '../../lib/storage';
 import { InlineSpinner } from '../ui/MotionPrimitives';
 import { ModalPortal, StatusBadge } from '../ui/SharedUi';
@@ -52,14 +53,16 @@ export const PaymentReceiptModal: React.FC<Props> = ({
     : theme.primary;
 
   const clientDisplay =
+    (invoice ? formatClientPrimaryLabel(invoice.clientSnapshot, '') : '') ||
+    (client ? formatClientPrimaryLabel(client, '') : '') ||
     payment.clientName ||
-    invoice?.clientSnapshot.company ||
-    invoice?.clientSnapshot.name ||
-    client?.company ||
-    client?.name ||
     'Client';
 
-  const contactName = invoice?.clientSnapshot.name || client?.name;
+  const contactName = invoice?.clientSnapshot.name
+    ? formatClientName(invoice.clientSnapshot.name, invoice.clientSnapshot.salutation)
+    : client?.name
+      ? formatClientName(client.name, client.salutation)
+      : undefined;
   const clientEmail = invoice?.clientSnapshot.email || client?.email;
   const clientAddress = invoice?.clientSnapshot.billingAddress || client?.billingAddress;
   const clientTax = invoice?.clientSnapshot.taxNumber || client?.taxNumber;
@@ -100,7 +103,7 @@ export const PaymentReceiptModal: React.FC<Props> = ({
               type="button"
               aria-label="Close payment receipt preview"
               onClick={onClose}
-              className="w-10 h-10 sm:w-8 sm:h-8 grid place-items-center rounded-full text-[var(--mute)] hover:text-[var(--ink)] hover:bg-[var(--c2)] shrink-0"
+              className="w-9 h-9 sm:w-8 sm:h-8 grid place-items-center rounded-[8px] text-[var(--mute)] hover:text-[var(--ink)] hover:bg-[var(--c2)] shrink-0 cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
@@ -113,7 +116,7 @@ export const PaymentReceiptModal: React.FC<Props> = ({
               type="button"
               disabled={pdfBusy}
               onClick={() => void handleDownload()}
-              className="flex-1 sm:flex-initial min-h-[38px] sm:min-h-0 justify-center px-4 py-2 text-xs font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center gap-1.5 disabled:opacity-60 transition-colors"
+              className="ig-btn-primary flex-1 sm:flex-initial"
             >
               {pdfBusy ? <InlineSpinner className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5" />}
               {pdfBusy ? 'Exporting...' : 'Download PDF'}
@@ -121,7 +124,7 @@ export const PaymentReceiptModal: React.FC<Props> = ({
             <button
               type="button"
               onClick={() => window.print()}
-              className="min-h-[38px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-1.5 transition-colors"
+              className="ig-btn-secondary"
             >
               <Printer className="w-3.5 h-3.5" /> Print
             </button>

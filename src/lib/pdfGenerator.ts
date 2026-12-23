@@ -16,6 +16,7 @@ import {
   relativeLuminance,
   resolveInvoiceTheme,
 } from './invoiceColors';
+import { formatClientName, formatClientPrimaryLabel } from './salutation';
 import { getInvoiceQrImageDataUrl, resolveInvoiceUpi, type ResolvedInvoiceUpi } from './upi';
 import { resolveAssetToDataUrl } from './storage';
 import type {
@@ -171,12 +172,12 @@ export async function generateInvoicePdf(invoice: Invoice, itemsOverride?: Invoi
     ly += 6.5;
     doc.setFontSize(16);
     doc.setTextColor(15, 23, 42);
-    doc.text(safeText(cli.company || cli.name), margin, ly);
+    doc.text(safeText(formatClientPrimaryLabel(cli)), margin, ly);
     ly += 5;
     doc.setFontSize(8.2);
     doc.setTextColor(82, 91, 86);
     if (cli.company && cli.name) {
-      doc.text(`Attn: ${cli.name}`, margin, ly);
+      doc.text(`Attn: ${formatClientName(cli.name, cli.salutation)}`, margin, ly);
       ly += 4;
     }
     const clientMeta = [cli.phone, cli.email, cli.billingAddress?.replace(/\n/g, ', ')]
@@ -523,8 +524,12 @@ export async function generateInvoicePdf(invoice: Invoice, itemsOverride?: Invoi
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(8);
         let cdy = 43.5;
-        doc.text(safeText(cli.company || cli.name), rx, cdy);
+        doc.text(safeText(formatClientPrimaryLabel(cli)), rx, cdy);
         cdy += 4;
+        if (cli.company && cli.name) {
+          doc.text(`Attn: ${formatClientName(cli.name, cli.salutation)}`, rx, cdy);
+          cdy += 3.8;
+        }
         if (cli.billingAddress) {
           cdy = addWrappedText(doc, cli.billingAddress.replace(/\n/g, ', '), rx, cdy, 82, 3.6);
         }
@@ -796,8 +801,15 @@ export async function generateInvoicePdf(invoice: Invoice, itemsOverride?: Invoi
     doc.setTextColor(headerContrastRgb[0], headerContrastRgb[1], headerContrastRgb[2]);
     doc.text(isQuote ? 'Prepared For' : 'To', innerMargin + 6, lcy);
     lcy += 4.5;
-    doc.text(safeText(cli.company || cli.name), innerMargin + 6, lcy, { maxWidth: leftColW - 12 });
+    doc.text(safeText(formatClientPrimaryLabel(cli)), innerMargin + 6, lcy, { maxWidth: leftColW - 12 });
     lcy += 4.5;
+    if (cli.company && cli.name) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.6);
+      doc.setTextColor(headerSubRgb[0], headerSubRgb[1], headerSubRgb[2]);
+      doc.text(`Attn: ${formatClientName(cli.name, cli.salutation)}`, innerMargin + 6, lcy, { maxWidth: leftColW - 12 });
+      lcy += 3.8;
+    }
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.6);
     doc.setTextColor(headerSubRgb[0], headerSubRgb[1], headerSubRgb[2]);
@@ -1170,13 +1182,13 @@ export async function generateInvoicePdf(invoice: Invoice, itemsOverride?: Invoi
       doc.text(isQuote ? 'PREPARED FOR' : 'BILLED TO', margin + 4, y + 6);
       doc.setFontSize(10);
       doc.setTextColor(15, 23, 42);
-      doc.text(safeText(cli.company || cli.name), margin + 4, y + 12);
+      doc.text(safeText(formatClientPrimaryLabel(cli)), margin + 4, y + 12);
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8.5);
       doc.setTextColor(71, 85, 105);
       let cy = y + 16.5;
       if (cli.company && cli.name) {
-        doc.text(`Attn: ${cli.name}`, margin + 4, cy);
+        doc.text(`Attn: ${formatClientName(cli.name, cli.salutation)}`, margin + 4, cy);
         cy += 4.2;
       }
       if (cli.billingAddress) {
@@ -1224,14 +1236,14 @@ export async function generateInvoicePdf(invoice: Invoice, itemsOverride?: Invoi
       doc.setFont(tpl === 'minimal-editorial' ? 'times' : 'helvetica', 'bold');
       doc.setFontSize(11);
       doc.setTextColor(15, 23, 42);
-      doc.text(safeText(cli.company || cli.name), margin, y);
+      doc.text(safeText(formatClientPrimaryLabel(cli)), margin, y);
       y += 4.8;
 
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8.8);
       doc.setTextColor(71, 85, 105);
       if (cli.company && cli.name) {
-        doc.text(`Attn: ${cli.name}`, margin, y);
+        doc.text(`Attn: ${formatClientName(cli.name, cli.salutation)}`, margin, y);
         y += 4.4;
       }
       if (cli.billingAddress) {
@@ -1675,11 +1687,9 @@ export async function generatePaymentReceiptPdf(params: {
   y += 5.5;
 
   const clientDisplay =
+    (invoice ? formatClientPrimaryLabel(invoice.clientSnapshot, '') : '') ||
+    (client ? formatClientPrimaryLabel(client, '') : '') ||
     payment.clientName ||
-    invoice?.clientSnapshot.company ||
-    invoice?.clientSnapshot.name ||
-    client?.company ||
-    client?.name ||
     'Client';
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(11);
@@ -1690,7 +1700,11 @@ export async function generatePaymentReceiptPdf(params: {
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.8);
   doc.setTextColor(71, 85, 105);
-  const contactName = invoice?.clientSnapshot.name || client?.name;
+  const contactName = invoice?.clientSnapshot.name
+    ? formatClientName(invoice.clientSnapshot.name, invoice.clientSnapshot.salutation)
+    : client?.name
+      ? formatClientName(client.name, client.salutation)
+      : '';
   if (contactName && contactName !== clientDisplay) {
     doc.text(`Attn: ${contactName}`, margin, y);
     y += 4.5;

@@ -289,6 +289,7 @@ export async function importWorkspacePayloadToFirestore(
   if (extractedNestedItems.length > 0) {
     const stat = report.entities.invoiceItems;
     stat.total = extractedNestedItems.length;
+    const seenItemKeys = new Set<string>();
     const ops: Array<{ ref: DocumentReference; data: Record<string, unknown>; label: string }> = [];
     extractedNestedItems.forEach((raw, idx) => {
       const itemId = sanitizeDocId(raw.id, `item_${idx}`);
@@ -308,6 +309,12 @@ export async function importWorkspacePayloadToFirestore(
         stat.errors.push(`Item ${itemId} skipped because parent invoice ${invId} failed to import.`);
         return;
       }
+      const itemKey = `${invId}::${itemId}`;
+      if (seenItemKeys.has(itemKey)) {
+        stat.skipped++;
+        return;
+      }
+      seenItemKeys.add(itemKey);
       ops.push({
         ref: doc(db, 'invoices', invId, 'items', itemId),
         data: {
@@ -339,8 +346,9 @@ export async function importWorkspacePayloadToFirestore(
         batch.update(ref, { status: 'Cancelled', updatedAt: serverTimestamp() });
       }
       await batch.commit().catch((err) => {
+        report.entities.invoices.failed += chunk.length;
         report.entities.invoices.errors.push(
-          `Cancelled status restore: ${err instanceof Error ? err.message : String(err)}`
+          `Cancelled status restore failed for ${chunk.length} invoice${chunk.length === 1 ? '' : 's'} (left as Draft): ${err instanceof Error ? err.message : String(err)}`
         );
       });
     }

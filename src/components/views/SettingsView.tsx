@@ -21,7 +21,7 @@ import {
 import { useAppData } from '../../context/AppDataContext';
 import { CURRENCY_LIST } from '../../lib/currencies';
 import { extractReadableError } from '../../lib/firebase';
-import { addLocalDaysIso, toLocalIsoDate } from '../../lib/finance';
+import { addLocalDaysIso, calculateInvoiceTotals, normalizeItemsWithTotals, toLocalIsoDate } from '../../lib/finance';
 import {
   importWorkspacePayloadToFirestore,
   summarizeWorkspaceImportReport,
@@ -54,7 +54,9 @@ import type {
   UpiQrMode,
 } from '../../types/models';
 
-export const SettingsView: React.FC = () => {
+export const SettingsView: React.FC<{
+  initialSection?: 'overview' | 'extended' | 'account';
+}> = ({ initialSection = 'overview' }) => {
   const {
     authMode,
     cloudUser,
@@ -78,7 +80,10 @@ export const SettingsView: React.FC = () => {
     pushToast,
   } = useAppData();
 
-  const [sectionView, setSectionView] = useState<'overview' | 'extended' | 'account'>('overview');
+  const [sectionView, setSectionView] = useState<'overview' | 'extended' | 'account'>(initialSection);
+  useEffect(() => {
+    setSectionView(initialSection);
+  }, [initialSection]);
   const [previewTplId, setPreviewTplId] = useState<InvoiceTemplateId | null>(null);
 
   // Business form
@@ -585,38 +590,42 @@ export const SettingsView: React.FC = () => {
     }
   };
 
-  const cardCls = 'ig-card p-4 sm:p-[22px]';
+  const cardCls = 'ig-card p-5 sm:p-6';
   const inputCls =
-    'w-full px-3.5 py-2.5 text-sm rounded-[12px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] focus:outline-none focus:border-[var(--pri)]';
-  const labelCls = 'block text-[13px] text-[var(--mute)] mb-1.5';
+    'w-full px-3.5 py-2 text-sm rounded-[10px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] focus:outline-none focus:border-[var(--pri)] focus:bg-[var(--card)]';
+  const labelCls = 'block text-[12.5px] font-medium text-[var(--mute)] mb-1.5';
 
   return (
-    <div className="space-y-4 font-sans">
-      {/* Page Header (.ph) */}
-      <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
+    <div className="space-y-6 font-sans">
+      {/* Page Header */}
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="font-display font-bold text-[30px] sm:text-[36px] leading-[1.1] tracking-[-0.025em] text-[var(--ink)]">
-            Settings
-          </h1>
-          <p className="text-[var(--mute)] mt-1.5 text-sm">
-            Business details, invoice defaults and preferences
+          <h1 className="ig-page-title">Settings</h1>
+          <p className="ig-page-subtitle">
+            Business details, invoice defaults, and preferences
           </p>
         </div>
 
-        <button
-          type="button"
-          disabled={savingAll}
-          onClick={() => void handleSaveAll()}
-          className="w-full sm:w-auto min-h-[44px] sm:min-h-0 justify-center px-[18px] py-2.5 text-[14px] font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center gap-2 disabled:opacity-60 transition-all hover:-translate-y-0.5 whitespace-nowrap"
-        >
-          {savingAll ? <InlineSpinner className="w-3.5 h-3.5" /> : <Save className="w-4 h-4" />}
-          {savingAll ? 'Saving...' : 'Save changes'}
-        </button>
+        {sectionView !== 'account' && (
+          <button
+            type="button"
+            disabled={savingAll}
+            onClick={() => void handleSaveAll()}
+            className="ig-btn-primary w-full sm:w-auto"
+          >
+            {savingAll ? <InlineSpinner className="w-3.5 h-3.5" /> : <Save className="w-4 h-4" />}
+            {savingAll ? 'Saving...' : 'Save changes'}
+          </button>
+        )}
       </div>
 
       {/* Section Switcher & Demo Status Row */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="max-w-full flex flex-nowrap sm:flex-wrap items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
+        <div
+          className="max-w-full flex flex-nowrap sm:flex-wrap items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0"
+          role="tablist"
+          aria-label="Settings sections"
+        >
           {(
             [
               ['overview', 'General & Defaults'],
@@ -627,11 +636,13 @@ export const SettingsView: React.FC = () => {
             <button
               key={id}
               type="button"
+              role="tab"
+              aria-selected={sectionView === id}
               onClick={() => setSectionView(id)}
-              className={`shrink-0 whitespace-nowrap px-3.5 py-[7px] text-[13px] rounded-full border transition-colors ${
+              className={`shrink-0 whitespace-nowrap h-[34px] px-3.5 text-[13px] rounded-[8px] border transition-colors cursor-pointer ${
                 sectionView === id
-                  ? 'bg-[var(--ink)] text-[var(--bg)] border-[var(--ink)] font-medium'
-                  : 'border-[var(--line)] text-[var(--mute)] hover:text-[var(--ink)]'
+                  ? 'bg-[var(--pri)] text-white border-transparent font-medium'
+                  : 'bg-[var(--card)] border-[var(--line)] text-[var(--mute)] hover:text-[var(--ink)] hover:border-[var(--border-strong)]'
               }`}
             >
               {label}
@@ -640,7 +651,7 @@ export const SettingsView: React.FC = () => {
         </div>
 
         {authMode === 'sandbox' && (
-          <div className="w-full lg:w-auto rounded-full bg-[color-mix(in_srgb,var(--pri)_11%,transparent)] border border-[color-mix(in_srgb,var(--pri)_25%,transparent)] px-3.5 py-1.5 flex items-center justify-between gap-3 text-xs">
+          <div className="w-full lg:w-auto rounded-[8px] bg-[color-mix(in_srgb,var(--pri)_10%,transparent)] border border-[color-mix(in_srgb,var(--pri)_22%,transparent)] px-3 py-1.5 flex items-center justify-between gap-3 text-xs">
             <span className="font-medium text-[var(--pri)] truncate">
               Demo studio · BEYOND MOTION
             </span>
@@ -1458,7 +1469,7 @@ export const SettingsView: React.FC = () => {
                           setSavingName(false);
                         }
                       }}
-                      className="px-4 py-2 text-xs font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] shrink-0 disabled:opacity-60"
+                      className="ig-btn-primary px-4 py-2 text-xs shrink-0 disabled:opacity-60 cursor-pointer"
                     >
                       {savingName ? 'Saving...' : 'Save'}
                     </button>
@@ -1504,20 +1515,20 @@ export const SettingsView: React.FC = () => {
           </div>
 
           <div className={`lg:col-span-7 ${cardCls} space-y-4`}>
-            <h3 className="font-display text-[18px] font-semibold tracking-[-0.015em] text-[var(--ink)]">
+            <h3 className="ig-section-title">
               Data Backup &amp; Workspace Actions
             </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <button
                 type="button"
                 onClick={handleBackupJson}
-                className="min-h-[44px] sm:min-h-0 justify-center sm:justify-start px-4 py-2.5 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-2 transition-colors"
+                className="ig-btn-secondary justify-center sm:justify-start"
               >
                 <Download className="w-3.5 h-3.5 text-[var(--pri)]" /> Download JSON Backup
               </button>
               {authMode === 'cloud' ? (
                 <>
-                  <label className="min-h-[44px] sm:min-h-0 justify-center sm:justify-start px-4 py-2.5 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-2 cursor-pointer transition-colors">
+                  <label className="ig-btn-secondary justify-center sm:justify-start">
                     {importingBackup ? (
                       <InlineSpinner className="w-3.5 h-3.5 text-[var(--pri)]" />
                     ) : (
@@ -1535,7 +1546,7 @@ export const SettingsView: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setShowLandingForSignedIn(true)}
-                    className="min-h-[44px] sm:min-h-0 justify-center sm:justify-start px-4 py-2.5 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-2 transition-colors"
+                    className="ig-btn-secondary justify-center sm:justify-start"
                   >
                     <ExternalLink className="w-3.5 h-3.5 text-[var(--pri)]" /> Visit Home Page
                   </button>
@@ -1543,7 +1554,7 @@ export const SettingsView: React.FC = () => {
                     type="button"
                     disabled={resettingAllData}
                     onClick={() => setConfirmResetAll(true)}
-                    className="min-h-[44px] sm:min-h-0 justify-center sm:justify-start px-4 py-2.5 text-xs font-medium rounded-full border border-[color-mix(in_srgb,var(--warn)_45%,transparent)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--warn)] inline-flex items-center gap-2 disabled:opacity-60 transition-colors"
+                    className="ig-btn-secondary justify-center sm:justify-start border-[color-mix(in_srgb,var(--warn)_40%,transparent)] hover:border-[var(--warn)]"
                   >
                     <RotateCcw className="w-3.5 h-3.5 text-[var(--warn)]" /> Reset All Data
                   </button>
@@ -1552,7 +1563,7 @@ export const SettingsView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => void resetSandboxData()}
-                  className="min-h-[44px] sm:min-h-0 justify-center sm:justify-start px-4 py-2.5 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-2 transition-colors"
+                  className="ig-btn-secondary justify-center sm:justify-start"
                 >
                   <Database className="w-3.5 h-3.5 text-[var(--pri)]" /> Load Starter Studio Data
                 </button>
@@ -1567,33 +1578,19 @@ export const SettingsView: React.FC = () => {
                     setConfirmSignOut(true);
                   }
                 }}
-                className="min-h-[44px] sm:min-h-0 justify-center sm:justify-start px-4 py-2.5 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-2 disabled:opacity-60 transition-colors"
+                className="ig-btn-secondary justify-center sm:justify-start"
               >
                 <LogOut className="w-3.5 h-3.5" /> Sign Out
               </button>
               <button
                 type="button"
                 onClick={() => setConfirmDeleteAcc(true)}
-                className="min-h-[44px] sm:min-h-0 justify-center sm:justify-start px-4 py-2.5 text-xs font-medium rounded-full border border-[color-mix(in_srgb,var(--bad)_40%,transparent)] text-[var(--bad)] hover:bg-[color-mix(in_srgb,var(--bad)_10%,transparent)] inline-flex items-center gap-2 transition-colors"
+                className="ig-btn-destructive justify-center sm:justify-start"
               >
                 <Trash2 className="w-3.5 h-3.5" /> Delete Account
               </button>
             </div>
           </div>
-        </div>
-      )}
-
-      {(sectionView === 'overview' || sectionView === 'extended') && (
-        <div className="sm:hidden pt-1">
-          <button
-            type="button"
-            disabled={savingAll}
-            onClick={() => void handleSaveAll()}
-            className="w-full min-h-[44px] justify-center px-5 py-3 text-xs font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center gap-1.5 disabled:opacity-60 transition-colors"
-          >
-            {savingAll ? <InlineSpinner className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5" />}
-            {savingAll ? 'Saving...' : 'Save changes'}
-          </button>
         </div>
       )}
 
@@ -1674,6 +1671,57 @@ export const SettingsView: React.FC = () => {
         const previewTheme = hasCustomDefaultTheme
           ? resolveInvoiceTheme(previewTplId, defaultColorTheme)
           : TEMPLATE_DEFAULT_THEMES[previewTplId];
+        const effectivePreviewRate = defaultTaxEnabled
+          ? Math.max(0, Math.min(100, Number(defaultTaxRate) || 0))
+          : 0;
+        const rawPreviewItems = [
+          {
+            id: 'sample_1',
+            ownerId: 'preview',
+            invoiceId: 'tpl_preview',
+            sortOrder: 0,
+            description: 'Brand Identity & Design System',
+            quantity: 1,
+            unit: 'Project',
+            unitPrice: 30000,
+            discountType: 'fixed' as const,
+            discountValue: 0,
+            taxRate: effectivePreviewRate,
+            lineTotal: 30000,
+          },
+          {
+            id: 'sample_2',
+            ownerId: 'preview',
+            invoiceId: 'tpl_preview',
+            sortOrder: 1,
+            description: 'Interactive Web Prototype',
+            quantity: 15,
+            unit: 'Hours',
+            unitPrice: 1000,
+            discountType: 'fixed' as const,
+            discountValue: 0,
+            taxRate: effectivePreviewRate,
+            lineTotal: 15000,
+          },
+        ];
+        const previewItems = normalizeItemsWithTotals(
+          rawPreviewItems,
+          defaultCurrency,
+          effectivePreviewRate,
+          taxMode,
+          defaultTaxEnabled
+        );
+        const previewTotals = calculateInvoiceTotals({
+          items: previewItems,
+          currency: defaultCurrency,
+          taxEnabled: defaultTaxEnabled,
+          taxMode,
+          discountType: 'percentage',
+          discountValue: 0,
+          invoiceTaxRate: effectivePreviewRate,
+          additionalCharges: 0,
+          amountPaid: 0,
+        });
         const sampleInvoice: Invoice = {
           id: 'tpl_preview',
           ownerId: 'preview',
@@ -1694,14 +1742,14 @@ export const SettingsView: React.FC = () => {
           taxMode,
           discountType: 'percentage',
           discountValue: 0,
-          invoiceTaxRate: Number(defaultTaxRate) || 18,
+          invoiceTaxRate: effectivePreviewRate,
           additionalCharges: 0,
-          subtotal: 45000,
-          totalDiscounts: 0,
-          totalTaxes: defaultTaxEnabled ? 8100 : 0,
-          grandTotal: defaultTaxEnabled ? 53100 : 45000,
+          subtotal: previewTotals.subtotal,
+          totalDiscounts: previewTotals.totalDiscounts,
+          totalTaxes: previewTotals.totalTaxes,
+          grandTotal: previewTotals.grandTotal,
           amountPaid: 0,
-          outstandingBalance: defaultTaxEnabled ? 53100 : 45000,
+          outstandingBalance: previewTotals.outstandingBalance,
           paymentInstructions: paymentInstructions || 'Bank transfer or UPI accepted.',
           notes: defaultNotes || 'Thank you for your business.',
           terms: 'Payment is due by the specified due date.',
@@ -1723,36 +1771,7 @@ export const SettingsView: React.FC = () => {
             billingAddress: '44 Residency Road, Bengaluru',
             country: 'India',
           },
-          items: [
-            {
-              id: 'sample_1',
-              ownerId: 'preview',
-              invoiceId: 'tpl_preview',
-              sortOrder: 0,
-              description: 'Brand Identity & Design System',
-              quantity: 1,
-              unit: 'Project',
-              unitPrice: 30000,
-              discountType: 'fixed',
-              discountValue: 0,
-              taxRate: defaultTaxEnabled ? Number(defaultTaxRate) || 18 : 0,
-              lineTotal: 30000,
-            },
-            {
-              id: 'sample_2',
-              ownerId: 'preview',
-              invoiceId: 'tpl_preview',
-              sortOrder: 1,
-              description: 'Interactive Web Prototype',
-              quantity: 15,
-              unit: 'Hours',
-              unitPrice: 1000,
-              discountType: 'fixed',
-              discountValue: 0,
-              taxRate: defaultTaxEnabled ? Number(defaultTaxRate) || 18 : 0,
-              lineTotal: 15000,
-            },
-          ],
+          items: previewItems,
         };
 
         return (
@@ -1769,7 +1788,7 @@ export const SettingsView: React.FC = () => {
                     type="button"
                     aria-label="Close template preview"
                     onClick={() => setPreviewTplId(null)}
-                    className="w-9 h-9 rounded-full border border-[var(--line)] bg-[var(--c2)] grid place-items-center text-[var(--mute)] hover:text-[var(--ink)]"
+                    className="w-8 h-8 rounded-[8px] border border-[var(--line)] bg-[var(--c2)] grid place-items-center text-[var(--mute)] hover:text-[var(--ink)] cursor-pointer"
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -1789,7 +1808,7 @@ export const SettingsView: React.FC = () => {
                       void handleSelectDefaultTemplate(previewTplId);
                       setPreviewTplId(null);
                     }}
-                    className="px-4 py-1.5 text-xs font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] transition-colors"
+                    className="ig-btn-primary px-4 py-1.5 text-xs cursor-pointer"
                   >
                     Use as default template
                   </button>

@@ -1,5 +1,6 @@
 import { toLocalIsoDate } from './finance';
 import { INVOICE_THEME_PRESETS, normalizeTemplateId } from './invoiceColors';
+import { CLIENT_SALUTATIONS, normalizeSalutation } from './salutation';
 import { sanitizeUpiQrConfig } from './upi';
 import type {
   ActivityLog,
@@ -254,6 +255,7 @@ export function sanitizeBusinessSnapshot(
 export function sanitizeClientSnapshot(snap: Partial<ClientSnapshot> | undefined): ClientSnapshot {
   const out: ClientSnapshot = {
     name: reqStr(snap?.name, 160, 'Client'),
+    salutation: normalizeSalutation(snap?.salutation),
   };
   const company = str(snap?.company, 160).trim();
   if (company) out.company = company;
@@ -446,6 +448,7 @@ export function toSettingsUpdateDoc(
 export function toClientCreateDoc(uid: string, client: Client): Record<string, unknown> {
   return {
     ownerId: uid,
+    salutation: normalizeSalutation(client.salutation),
     name: reqStr(client.name, 160, 'Unnamed Client'),
     company: str(client.company, 160),
     email: str(client.email, 200),
@@ -460,6 +463,7 @@ export function toClientCreateDoc(uid: string, client: Client): Record<string, u
 
 export function toClientUpdateDoc(client: Client): Record<string, unknown> {
   return {
+    salutation: normalizeSalutation(client.salutation),
     name: reqStr(client.name, 160, 'Unnamed Client'),
     company: str(client.company, 160),
     email: str(client.email, 200),
@@ -756,6 +760,7 @@ export function mapClientDoc(id: string, data: Record<string, unknown>): Client 
   return {
     id,
     ownerId: String(data.ownerId || ''),
+    salutation: normalizeSalutation(data.salutation),
     name: String(data.name || ''),
     company: data.company ? String(data.company) : '',
     email: data.email ? String(data.email) : '',
@@ -1341,8 +1346,16 @@ export function validateInvoicePayloadForRules(
   if ('businessSnapshot' in data && (!isPlainRecord(data.businessSnapshot) || Object.keys(data.businessSnapshot).length > 12)) {
     issues.push('businessSnapshot must be a map of <= 12 keys');
   }
-  if ('clientSnapshot' in data && (!isPlainRecord(data.clientSnapshot) || Object.keys(data.clientSnapshot).length > 12)) {
-    issues.push('clientSnapshot must be a map of <= 12 keys');
+  if ('clientSnapshot' in data) {
+    if (!isPlainRecord(data.clientSnapshot) || Object.keys(data.clientSnapshot).length > 12) {
+      issues.push('clientSnapshot must be a map of <= 12 keys');
+    } else if (
+      'salutation' in data.clientSnapshot &&
+      (typeof data.clientSnapshot.salutation !== 'string' ||
+        !(CLIENT_SALUTATIONS as readonly string[]).includes(data.clientSnapshot.salutation))
+    ) {
+      issues.push('clientSnapshot.salutation invalid');
+    }
   }
   return issues;
 }

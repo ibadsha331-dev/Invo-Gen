@@ -10,6 +10,7 @@ import {
   Eye,
   FileText,
   LayoutTemplate,
+  MoreHorizontal,
   Palette,
   Plus,
   Printer,
@@ -27,7 +28,7 @@ import {
 } from 'lucide-react';
 import { useAppData } from '../../context/AppDataContext';
 import { formatMoney } from '../../lib/currencies';
-import { getEffectiveInvoiceStatus, isQuoteDocument, toLocalIsoDate } from '../../lib/finance';
+import { getEffectiveInvoiceStatus, getPaymentReceiptNumber, isQuoteDocument, toLocalIsoDate } from '../../lib/finance';
 import { extractReadableError } from '../../lib/firebase';
 import {
   INVOICE_THEME_PRESETS,
@@ -37,11 +38,12 @@ import {
   resolveInvoiceTheme,
 } from '../../lib/invoiceColors';
 import { generateInvoicePdf } from '../../lib/pdfGenerator';
+import { formatClientName, formatClientPrimaryLabel, formatClientSelectLabel } from '../../lib/salutation';
 import { DocumentScannerModal, type OcrReviewedDraft } from '../invoices/DocumentScannerModal';
 import { InvoiceTemplateRenderer, TEMPLATE_CATALOG } from '../invoices/InvoiceTemplateRenderer';
 import { PaymentReceiptModal } from '../invoices/PaymentReceiptModal';
-import { TemplateGalleryCards } from '../invoices/TemplateGalleryCards';
 import { CsvImportModal } from '../modals/CsvImportModal';
+import { ClientAvatar } from '../ui/DataViz';
 import { InlineSpinner, SubtleProgressBar } from '../ui/MotionPrimitives';
 import { ConfirmDialog, EmptyState, ModalPortal, StatusBadge } from '../ui/SharedUi';
 import { InvoiceEditorModal } from './InvoiceEditorModal';
@@ -49,7 +51,6 @@ import type { WorkspaceNavTarget } from './DashboardView';
 import type {
   DocumentType,
   Invoice,
-  InvoiceTemplateId,
   Payment,
   PaymentMethod,
 } from '../../types/models';
@@ -66,14 +67,19 @@ const PAYMENT_METHODS: PaymentMethod[] = [
 
 export const InvoicesView: React.FC<{
   initialInvoiceId?: string;
+  initialEditInvoiceId?: string;
   onClearInvoiceId?: () => void;
   initialOpenNew?: boolean;
   initialDocumentType?: DocumentType;
   prefillClientId?: string;
   onClearPrefills?: () => void;
-  onNavigate?: (target: WorkspaceNavTarget) => void;
+  onNavigate?: (
+    target: WorkspaceNavTarget,
+    opts?: { settingsSection?: 'overview' | 'extended' | 'account' }
+  ) => void;
 }> = ({
   initialInvoiceId,
+  initialEditInvoiceId,
   onClearInvoiceId,
   initialOpenNew,
   initialDocumentType = 'invoice',
@@ -88,7 +94,6 @@ export const InvoicesView: React.FC<{
     clients,
     settings,
     updateInvoiceStatus,
-    updateInvoiceTemplate,
     updateInvoiceAppearance,
     duplicateInvoice,
     convertQuoteToInvoice,
@@ -128,13 +133,34 @@ export const InvoicesView: React.FC<{
   );
   const [importOpen, setImportOpen] = useState(false);
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
   const [ocrDraft, setOcrDraft] = useState<OcrReviewedDraft | null>(null);
   const [editingInvoice, setEditingInvoice] = useState<Invoice | null>(null);
-  const [viewingInvoiceId, setViewingInvoiceId] = useState<string | null>(
+  const [viewingInvoiceId, setViewingInvoiceId] = useState<string | null>(null);
+  const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string | null>(
     initialInvoiceId || null
   );
   const [receiptPayment, setReceiptPayment] = useState<Payment | null>(null);
   const consumedInitialInvoiceIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMoreMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [moreMenuOpen]);
 
   useEffect(() => {
     if (initialOpenNew || prefillClientId) {
@@ -156,14 +182,24 @@ export const InvoicesView: React.FC<{
       return;
     }
     if (consumedInitialInvoiceIdRef.current === initialInvoiceId) return;
-    setViewingInvoiceId(initialInvoiceId);
+    setSelectedWorkspaceId(initialInvoiceId);
     const target = invoices.find((i) => i.id === initialInvoiceId);
     if (target) {
       setDocFilter(isQuoteDocument(target) ? 'quote' : 'invoice');
+      if (initialEditInvoiceId === initialInvoiceId && target.status !== 'Cancelled') {
+        setEditingInvoice(target);
+        setEditorDocType(isQuoteDocument(target) ? 'quote' : 'invoice');
+        setEditorOpen(true);
+      } else {
+        const isNarrow = typeof window !== 'undefined' && window.innerWidth < 1024;
+        if (isNarrow) {
+          setViewingInvoiceId(initialInvoiceId);
+        }
+      }
       consumedInitialInvoiceIdRef.current = initialInvoiceId;
       onClearInvoiceId?.();
     }
-  }, [initialInvoiceId, invoices, onClearInvoiceId]);
+  }, [initialInvoiceId, initialEditInvoiceId, invoices, onClearInvoiceId]);
 
   const [pdfBusyId, setPdfBusyId] = useState<string | null>(null);
   const [convertingId, setConvertingId] = useState<string | null>(null);
@@ -183,6 +219,7 @@ export const InvoicesView: React.FC<{
   const [payRef, setPayRef] = useState('');
   const [payNotes, setPayNotes] = useState('');
   const [payBusy, setPayBusy] = useState(false);
+  const payInFlightRef = useRef(false);
   const [payError, setPayError] = useState<string | null>(null);
 
   const invoiceCount = useMemo(
@@ -210,18 +247,27 @@ export const InvoicesView: React.FC<{
     [docsOfActiveType, settings.defaultCurrency]
   );
 
-  const latestPaymentByInvoice = useMemo(() => {
-    const map = new Map<string, Payment>();
+  const paymentsByInvoice = useMemo(() => {
+    const map = new Map<string, Payment[]>();
     const sorted = [...payments].sort((a, b) =>
       (b.paymentDate || '').localeCompare(a.paymentDate || '')
     );
     for (const p of sorted) {
-      if (p.invoiceId && !map.has(p.invoiceId)) {
-        map.set(p.invoiceId, p);
-      }
+      if (!p.invoiceId) continue;
+      const list = map.get(p.invoiceId) ?? [];
+      list.push(p);
+      map.set(p.invoiceId, list);
     }
     return map;
   }, [payments]);
+
+  const latestPaymentByInvoice = useMemo(() => {
+    const map = new Map<string, Payment>();
+    paymentsByInvoice.forEach((list, invId) => {
+      if (list[0]) map.set(invId, list[0]);
+    });
+    return map;
+  }, [paymentsByInvoice]);
 
   const filtered = useMemo(() => {
     return docsOfActiveType
@@ -235,10 +281,14 @@ export const InvoicesView: React.FC<{
         if (maxAmount && inv.grandTotal > Number(maxAmount)) return false;
         if (search.trim()) {
           const q = search.toLowerCase();
-          const cli = (
-            inv.clientSnapshot.company || inv.clientSnapshot.name
+          const cli = formatClientPrimaryLabel(inv.clientSnapshot).toLowerCase();
+          const contact = formatClientName(
+            inv.clientSnapshot.name,
+            inv.clientSnapshot.salutation
           ).toLowerCase();
-          return inv.invoiceNumber.toLowerCase().includes(q) || cli.includes(q);
+          return (
+            inv.invoiceNumber.toLowerCase().includes(q) || cli.includes(q) || contact.includes(q)
+          );
         }
         return true;
       })
@@ -272,6 +322,22 @@ export const InvoicesView: React.FC<{
     ? invoices.find((i) => i.id === viewingInvoiceId)
     : null;
 
+  const activeWorkspaceEntry = useMemo(() => {
+    if (filtered.length === 0) return null;
+    if (selectedWorkspaceId) {
+      const hit = filtered.find((entry) => entry.inv.id === selectedWorkspaceId);
+      if (hit) return hit;
+    }
+    return filtered[0];
+  }, [filtered, selectedWorkspaceId]);
+
+  useEffect(() => {
+    if (filtered.length === 0) return;
+    if (!selectedWorkspaceId || !filtered.some((e) => e.inv.id === selectedWorkspaceId)) {
+      setSelectedWorkspaceId(filtered[0].inv.id);
+    }
+  }, [filtered, selectedWorkspaceId]);
+
   const openPaymentModal = (inv: Invoice) => {
     setPayingInvoice(inv);
     setPayAmount(String(inv.outstandingBalance));
@@ -285,7 +351,6 @@ export const InvoicesView: React.FC<{
   useEffect(() => {
     setDraftViewerColor(null);
     setViewerColorsOpen(false);
-    setViewerTemplatesOpen(false);
     if (colorDebounceRef.current) {
       window.clearTimeout(colorDebounceRef.current);
       colorDebounceRef.current = null;
@@ -318,7 +383,7 @@ export const InvoicesView: React.FC<{
 
   const handleRecordPayment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!payingInvoice || payBusy) return;
+    if (!payingInvoice || payBusy || payInFlightRef.current) return;
     setPayError(null);
     const parsedAmt = Number(payAmount);
     if (!Number.isFinite(parsedAmt) || parsedAmt <= 0) {
@@ -334,14 +399,14 @@ export const InvoicesView: React.FC<{
       );
       return;
     }
+    payInFlightRef.current = true;
     setPayBusy(true);
     try {
       await recordPayment({
         invoiceId: payingInvoice.id,
         invoiceNumber: payingInvoice.invoiceNumber,
         clientId: payingInvoice.clientId,
-        clientName:
-          payingInvoice.clientSnapshot.company || payingInvoice.clientSnapshot.name,
+        clientName: formatClientPrimaryLabel(payingInvoice.clientSnapshot),
         amount: parsedAmt,
         currency: payingInvoice.currency,
         paymentDate: payDate,
@@ -359,6 +424,7 @@ export const InvoicesView: React.FC<{
         variant: 'error',
       });
     } finally {
+      payInFlightRef.current = false;
       setPayBusy(false);
     }
   };
@@ -413,21 +479,6 @@ export const InvoicesView: React.FC<{
     }
   };
 
-  const handleTemplateUpdate = async (
-    invoiceId: string,
-    nextTpl: InvoiceTemplateId
-  ) => {
-    try {
-      await updateInvoiceTemplate(invoiceId, nextTpl);
-    } catch (err) {
-      pushToast({
-        title: 'Template update failed',
-        description: extractReadableError(err, 'Unable to switch template.'),
-        variant: 'error',
-      });
-    }
-  };
-
   const handleConvertToInvoice = async (quoteId: string) => {
     if (convertingId === quoteId) return;
     setConvertingId(quoteId);
@@ -451,7 +502,6 @@ export const InvoicesView: React.FC<{
 
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [viewerColorsOpen, setViewerColorsOpen] = useState(false);
-  const [viewerTemplatesOpen, setViewerTemplatesOpen] = useState(false);
 
   const statusCounts = useMemo(() => {
     const counts: Record<string, number> = { ALL: docsOfActiveType.length };
@@ -470,9 +520,9 @@ export const InvoicesView: React.FC<{
   };
 
   const controlCls =
-    'px-3 py-2 text-xs rounded-[12px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] focus:outline-none focus:border-[var(--pri)]';
+    'px-3 h-[38px] text-xs rounded-[10px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] focus:outline-none focus:border-[var(--pri)]';
   const inputCls =
-    'w-full px-3.5 py-2.5 text-sm rounded-[12px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] focus:outline-none focus:border-[var(--pri)]';
+    'w-full px-3.5 py-2 text-sm rounded-[10px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] focus:outline-none focus:border-[var(--pri)]';
   const labelCls = 'block text-xs font-medium text-[var(--mute)] mb-1.5';
 
   const statusTabs: { value: string; label: string }[] =
@@ -502,70 +552,103 @@ export const InvoicesView: React.FC<{
     clientFilter !== 'ALL' || Boolean(dateFrom) || Boolean(dateTo) || Boolean(minAmount) || Boolean(maxAmount);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <SubtleProgressBar active={Boolean(pdfBusyId)} label="Preparing A4 PDF document..." />
 
-      {/* Page Header (.ph) */}
-      <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
+      {/* Page Header */}
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="font-display font-bold text-[30px] sm:text-[36px] leading-[1.1] tracking-[-0.025em] text-[var(--ink)]">
+          <h1 className="ig-page-title">
             {docFilter === 'quote' ? 'Quotes' : 'Invoices'}
           </h1>
-          <p className="text-[var(--mute)] mt-1.5 text-sm font-inter-num">
-            {docsOfActiveType.length} {docFilter === 'quote' ? 'quotes' : 'invoices'},{' '}
+          <p className="ig-page-subtitle font-inter-num">
+            {docsOfActiveType.length} {docFilter === 'quote' ? 'quotes' : 'invoices'} ·{' '}
             {formatMoney(primaryTypeTotal, settings.defaultCurrency)}{' '}
             {docFilter === 'quote' ? 'quoted' : 'billed'}
           </p>
         </div>
 
-        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 sm:gap-2.5 w-full sm:w-auto">
-          <button
-            type="button"
-            onClick={() => setScannerOpen(true)}
-            className="min-h-[42px] sm:min-h-0 justify-center px-3.5 sm:px-4 py-2.5 text-[13px] font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-1.5 transition-all hover:-translate-y-0.5 whitespace-nowrap"
-          >
-            <ScanLine className="w-3.5 h-3.5 text-[var(--pri)]" /> Scan doc
-          </button>
-          <button
-            type="button"
-            onClick={() => setImportOpen(true)}
-            className="min-h-[42px] sm:min-h-0 justify-center px-3.5 sm:px-4 py-2.5 text-[13px] font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-1.5 transition-all hover:-translate-y-0.5 whitespace-nowrap"
-          >
-            <Upload className="w-3.5 h-3.5 text-[var(--mute)]" /> Import CSV
-          </button>
+        <div className="flex items-center gap-2 w-full sm:w-auto">
+          <div ref={moreMenuRef} className="relative">
+            <button
+              type="button"
+              aria-label="More invoice actions"
+              aria-expanded={moreMenuOpen}
+              onClick={() => setMoreMenuOpen((v) => !v)}
+              className="ig-btn-secondary"
+            >
+              <MoreHorizontal className="w-4 h-4 text-[var(--mute)]" />
+              <span className="hidden sm:inline">More</span>
+            </button>
+            {moreMenuOpen && (
+              <div
+                role="menu"
+                className="absolute left-0 sm:left-auto sm:right-0 top-full mt-2 w-48 bg-[var(--card)] border border-[var(--line)] rounded-[12px] shadow-[var(--sh-sm)] p-1.5 z-30"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    setScannerOpen(true);
+                  }}
+                  className="w-full px-3 py-2 rounded-[8px] text-[13px] text-[var(--ink)] hover:bg-[var(--c2)] flex items-center gap-2.5 text-left transition-colors"
+                >
+                  <ScanLine className="w-4 h-4 text-[var(--pri)]" />
+                  Scan document
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    setImportOpen(true);
+                  }}
+                  className="w-full px-3 py-2 rounded-[8px] text-[13px] text-[var(--ink)] hover:bg-[var(--c2)] flex items-center gap-2.5 text-left transition-colors"
+                >
+                  <Upload className="w-4 h-4 text-[var(--mute)]" />
+                  Import CSV
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    setEditingInvoice(null);
+                    setOcrDraft(null);
+                    setEditorDocType(docFilter === 'quote' ? 'invoice' : 'quote');
+                    setEditorOpen(true);
+                  }}
+                  className="w-full px-3 py-2 rounded-[8px] text-[13px] text-[var(--ink)] hover:bg-[var(--c2)] flex items-center gap-2.5 text-left transition-colors"
+                >
+                  <Plus className="w-4 h-4 text-[var(--mute)]" />
+                  {docFilter === 'quote' ? 'New invoice' : 'New quote'}
+                </button>
+              </div>
+            )}
+          </div>
+
           <button
             type="button"
             onClick={() => {
               setEditingInvoice(null);
               setOcrDraft(null);
-              setEditorDocType('quote');
+              setEditorDocType(docFilter);
               setEditorOpen(true);
             }}
-            className="min-h-[42px] sm:min-h-0 justify-center px-3.5 sm:px-4 py-2.5 text-[13px] font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-1.5 transition-all hover:-translate-y-0.5 whitespace-nowrap"
+            className="ig-btn-primary flex-1 sm:flex-none"
           >
-            <Plus className="w-3.5 h-3.5 text-[var(--pri)]" /> New quote
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setEditingInvoice(null);
-              setOcrDraft(null);
-              setEditorDocType('invoice');
-              setEditorOpen(true);
-            }}
-            className="min-h-[44px] sm:min-h-0 justify-center px-[18px] py-2.5 text-[14px] font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center gap-2 transition-all hover:-translate-y-0.5 whitespace-nowrap"
-          >
-            <Plus className="w-[18px] h-[18px]" /> Create invoice
+            <Plus className="w-4 h-4" />
+            {docFilter === 'quote' ? 'New quote' : 'Create invoice'}
           </button>
         </div>
       </div>
 
-      {/* Main Documents Card */}
-      <div className="ig-card p-4 sm:p-[22px] space-y-4">
-        {/* Document Type Switcher + Status Filter Pills */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* Connected Workspace Toolbar */}
+      <div className="ig-card p-3 sm:p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div
-            className="w-full max-w-full md:w-auto flex flex-nowrap overflow-x-auto sm:flex-wrap items-center gap-1.5 pb-1 sm:pb-0"
+            className="w-full max-w-full lg:w-auto flex flex-nowrap overflow-x-auto sm:flex-wrap items-center gap-1.5 pb-1 sm:pb-0"
             role="group"
             aria-label="Filter documents by status"
           >
@@ -580,21 +663,27 @@ export const InvoicesView: React.FC<{
                     setStatusFilter(tab.value);
                     setPage(1);
                   }}
-                  className={`shrink-0 px-3.5 py-[7px] text-[13px] rounded-full border transition-colors whitespace-nowrap ${
+                  className={`shrink-0 h-[32px] px-3 text-[12px] rounded-[8px] border transition-colors whitespace-nowrap cursor-pointer ${
                     active
-                      ? 'bg-[var(--ink)] text-[var(--bg)] border-[var(--ink)] font-medium'
-                      : 'border-[var(--line)] text-[var(--mute)] hover:text-[var(--ink)]'
+                      ? 'bg-[var(--pri)] text-white border-transparent font-medium'
+                      : 'bg-[var(--card)] border-[var(--line)] text-[var(--mute)] hover:text-[var(--ink)] hover:border-[var(--border-strong)]'
                   }`}
                 >
                   {tab.label}
-                  <em className="not-italic opacity-65 ml-1.5 font-inter-num">{count}</em>
+                  <em
+                    className={`not-italic ml-1.5 font-inter-num ${
+                      active ? 'opacity-80' : 'opacity-65'
+                    }`}
+                  >
+                    {count}
+                  </em>
                 </button>
               );
             })}
           </div>
 
           <div
-            className="inline-flex items-center p-1 rounded-full bg-[var(--c2)] border border-[var(--line)] shrink-0"
+            className="inline-flex items-center p-0.5 rounded-[10px] bg-[var(--c2)] border border-[var(--line)] shrink-0"
             role="tablist"
             aria-label="Document type"
           >
@@ -607,9 +696,9 @@ export const InvoicesView: React.FC<{
                 setStatusFilter('ALL');
                 setPage(1);
               }}
-              className={`px-3.5 py-1 text-xs font-medium rounded-full transition-colors ${
+              className={`px-3 h-[30px] text-xs font-medium rounded-[8px] transition-colors cursor-pointer ${
                 docFilter === 'invoice'
-                  ? 'bg-[var(--ink)] text-[var(--bg)]'
+                  ? 'bg-[var(--nav-bg)] text-white dark:bg-white dark:text-[#17212d]'
                   : 'text-[var(--mute)] hover:text-[var(--ink)]'
               }`}
             >
@@ -624,9 +713,9 @@ export const InvoicesView: React.FC<{
                 setStatusFilter('ALL');
                 setPage(1);
               }}
-              className={`px-3.5 py-1 text-xs font-medium rounded-full transition-colors ${
+              className={`px-3 h-[30px] text-xs font-medium rounded-[8px] transition-colors cursor-pointer ${
                 docFilter === 'quote'
-                  ? 'bg-[var(--ink)] text-[var(--bg)]'
+                  ? 'bg-[var(--nav-bg)] text-white dark:bg-white dark:text-[#17212d]'
                   : 'text-[var(--mute)] hover:text-[var(--ink)]'
               }`}
             >
@@ -636,9 +725,9 @@ export const InvoicesView: React.FC<{
         </div>
 
         {/* Search + Advanced Filters Trigger */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="relative w-full sm:max-w-[340px]">
-            <Search className="w-4 h-4 text-[var(--mute)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2.5 border-t border-[var(--line)]">
+          <div className="relative w-full sm:max-w-[360px]">
+            <Search className="w-4 h-4 text-[var(--mute)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="search"
               aria-label="Search invoices"
@@ -647,18 +736,18 @@ export const InvoicesView: React.FC<{
                 setSearch(e.target.value);
                 setPage(1);
               }}
-              placeholder="Search by invoice or client"
-              className="w-full pl-10 pr-3.5 py-2.5 text-sm rounded-[12px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] placeholder-[var(--mute)] focus:outline-none focus:border-[var(--pri)]"
+              placeholder={docFilter === 'quote' ? 'Search quotes or client...' : 'Search invoice # or client...'}
+              className="w-full h-[38px] pl-9 pr-3 text-[13px] rounded-[10px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] placeholder-[var(--mute)] focus:outline-none focus:border-[var(--pri)] focus:bg-[var(--card)] transition-colors"
             />
           </div>
 
           <button
             type="button"
             onClick={() => setFiltersOpen((o) => !o)}
-            className={`min-h-[38px] sm:min-h-0 px-3.5 py-2 text-xs font-medium rounded-full border inline-flex items-center gap-1.5 transition-colors ${
+            className={`h-[38px] px-3.5 text-xs font-medium rounded-[10px] border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
               filtersOpen || hasAdvancedFilters
-                ? 'border-[var(--pri)] text-[var(--pri)] bg-[color-mix(in_srgb,var(--pri)_12%,transparent)]'
-                : 'border-[var(--line)] bg-[var(--c2)] text-[var(--mute)] hover:text-[var(--ink)]'
+                ? 'border-[var(--pri)] text-[var(--pri)] bg-[color-mix(in_srgb,var(--pri)_10%,transparent)]'
+                : 'border-[var(--line)] bg-[var(--card)] text-[var(--mute)] hover:text-[var(--ink)] hover:border-[var(--pri-bright)]'
             }`}
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -680,7 +769,7 @@ export const InvoicesView: React.FC<{
               <option value="ALL">All Clients</option>
               {clients.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.company || c.name}
+                  {formatClientSelectLabel(c)}
                 </option>
               ))}
             </select>
@@ -762,482 +851,680 @@ export const InvoicesView: React.FC<{
           </div>
         )}
 
-        {/* Documents Table / Empty */}
-        {paged.length === 0 ? (
-          <div className="py-6">
-            {(() => {
-              const filtersActive = Boolean(
-                search.trim() || statusFilter !== 'ALL' || hasAdvancedFilters
-              );
-              return (
-                <EmptyState
-                  title={docFilter === 'quote' ? 'No quotes match' : 'No invoices match'}
-                  description={
-                    filtersActive
-                      ? 'Clear or adjust your search query and filters to view matching documents.'
-                      : docFilter === 'quote'
-                        ? 'Create a price quote for a client and convert it into an invoice once approved.'
-                        : 'Create your first invoice or adjust your search and filter criteria.'
-                  }
-                  actionLabel={
-                    filtersActive
-                      ? 'Clear filters'
-                      : docFilter === 'quote'
-                        ? 'Create Quote'
-                        : 'Create Invoice'
-                  }
-                  onAction={() => {
-                    if (filtersActive) {
-                      setSearch('');
-                      setStatusFilter('ALL');
-                      setClientFilter('ALL');
-                      setDateFrom('');
-                      setDateTo('');
-                      setMinAmount('');
-                      setMaxAmount('');
-                      setPage(1);
-                    } else {
-                      setEditingInvoice(null);
-                      setOcrDraft(null);
-                      setEditorDocType(docFilter);
-                      setEditorOpen(true);
-                    }
-                  }}
-                  icon={<FileText className="w-8 h-8" />}
-                />
-              );
-            })()}
-          </div>
-        ) : (
-          <>
-            {/* Mobile & Tablet Document Cards */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 lg:hidden">
-              {paged.map(({ inv, effectiveStatus }) => {
-                const rowIsQuote = isQuoteDocument(inv);
-                const latestPay = !rowIsQuote ? latestPaymentByInvoice.get(inv.id) : undefined;
-                const canDeleteRow =
-                  effectiveStatus === 'Draft' ||
-                  (rowIsQuote && (effectiveStatus === 'Declined' || effectiveStatus === 'Expired'));
+      </div>
 
-                return (
-                  <div
-                    key={inv.id}
-                    className="p-3.5 sm:p-4 rounded-[14px] border border-[var(--line)] bg-[var(--c2)]/35 space-y-3 flex flex-col justify-between min-w-0"
-                  >
-                    <div className="space-y-2.5">
-                      <div className="flex items-start justify-between gap-3">
-                        <button
-                          type="button"
-                          onClick={() => setViewingInvoiceId(inv.id)}
-                          className="text-left min-w-0"
-                        >
+      {/* Contrasting Split-View Invoice Workspace */}
+      {filtered.length === 0 ? (
+        <div className="py-2">
+          {(() => {
+            const filtersActive = Boolean(
+              search.trim() || statusFilter !== 'ALL' || hasAdvancedFilters
+            );
+            return (
+              <EmptyState
+                title={docFilter === 'quote' ? 'No quotes match' : 'No invoices match'}
+                description={
+                  filtersActive
+                    ? 'Clear or adjust your search query and filters to view matching documents.'
+                    : docFilter === 'quote'
+                      ? 'Create a price quote for a client and convert it into an invoice once approved.'
+                      : 'Create your first invoice or adjust your search and filter criteria.'
+                }
+                actionLabel={
+                  filtersActive
+                    ? 'Clear filters'
+                    : docFilter === 'quote'
+                      ? 'Create Quote'
+                      : 'Create Invoice'
+                }
+                onAction={() => {
+                  if (filtersActive) {
+                    setSearch('');
+                    setStatusFilter('ALL');
+                    setClientFilter('ALL');
+                    setDateFrom('');
+                    setDateTo('');
+                    setMinAmount('');
+                    setMaxAmount('');
+                    setPage(1);
+                  } else {
+                    setEditingInvoice(null);
+                    setOcrDraft(null);
+                    setEditorDocType(docFilter);
+                    setEditorOpen(true);
+                  }
+                }}
+                icon={<FileText className="w-8 h-8" />}
+              />
+            );
+          })()}
+        </div>
+      ) : (
+        <div className="ig-card p-3 sm:p-4 lg:p-5">
+          {/* Mobile & Tablet Cards */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 lg:hidden">
+            {paged.map(({ inv, effectiveStatus }) => {
+              const rowIsQuote = isQuoteDocument(inv);
+              const latestPay = !rowIsQuote ? latestPaymentByInvoice.get(inv.id) : undefined;
+              const canDeleteRow =
+                effectiveStatus === 'Draft' ||
+                (rowIsQuote && (effectiveStatus === 'Declined' || effectiveStatus === 'Expired'));
+
+              return (
+                <div
+                  key={inv.id}
+                  className="rounded-[12px] border border-[var(--line)] bg-[var(--card)] p-4 space-y-3 flex flex-col justify-between min-w-0"
+                >
+                  <div className="space-y-2.5">
+                    <div className="flex items-start justify-between gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setViewingInvoiceId(inv.id)}
+                        className="flex items-center gap-2.5 text-left min-w-0 cursor-pointer"
+                      >
+                        <ClientAvatar name={formatClientPrimaryLabel(inv.clientSnapshot)} className="!w-9 !h-9 !rounded-[8px]" />
+                        <div className="min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-inter-num text-sm font-medium text-[var(--ink)]">
+                            <span className="font-inter-num text-sm font-semibold text-[var(--ink)]">
                               {inv.invoiceNumber}
                             </span>
                             <StatusBadge status={effectiveStatus} />
                           </div>
-                          <p className="text-xs text-[var(--mute)] truncate mt-1">
-                            {inv.clientSnapshot.company || inv.clientSnapshot.name}
+                          <p className="text-xs text-[var(--mute)] truncate mt-0.5">
+                            {formatClientPrimaryLabel(inv.clientSnapshot)}
                           </p>
-                        </button>
-                        <div className="text-right shrink-0">
-                          <p className="font-inter-num text-sm font-medium text-[var(--ink)]">
-                            {formatMoney(inv.grandTotal, inv.currency)}
-                          </p>
-                          {!rowIsQuote && inv.outstandingBalance > 0 && inv.amountPaid > 0 && (
-                            <p className="font-inter-num text-[11px] text-[var(--mute)]">
-                              Bal: {formatMoney(inv.outstandingBalance, inv.currency)}
-                            </p>
-                          )}
                         </div>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--mute)] font-inter-num">
-                        <span>Issued: {effectiveStatus === 'Draft' ? '—' : formatDisplayDate(inv.issueDate)}</span>
-                        <span>
-                          {rowIsQuote ? 'Valid:' : 'Due:'}{' '}
-                          {effectiveStatus === 'Draft' ? '—' : formatDisplayDate(inv.dueDate)}
-                        </span>
+                      </button>
+                      <div className="text-right shrink-0">
+                        <p className="font-inter-num text-sm font-semibold text-[var(--ink)]">
+                          {formatMoney(inv.grandTotal, inv.currency)}
+                        </p>
+                        {!rowIsQuote && inv.outstandingBalance > 0 && inv.amountPaid > 0 && (
+                          <p className="font-inter-num text-[11px] text-[var(--mute)]">
+                            Bal: {formatMoney(inv.outstandingBalance, inv.currency)}
+                          </p>
+                        )}
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => setViewingInvoiceId(inv.id)}
-                        className="min-h-[34px] sm:min-h-[32px] px-2.5 py-1.5 text-[11px] font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] inline-flex items-center gap-1"
-                      >
-                        <Eye className="w-3.5 h-3.5 text-[var(--pri)]" /> Preview
-                      </button>
-                      <button
-                        type="button"
-                        disabled={pdfBusyId === inv.id}
-                        onClick={() => void handleDownloadPdf(inv)}
-                        className="min-h-[34px] sm:min-h-[32px] px-2.5 py-1.5 text-[11px] font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] inline-flex items-center gap-1 disabled:opacity-40"
-                      >
-                        {pdfBusyId === inv.id ? <InlineSpinner className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5 text-[var(--pri)]" />}
-                        PDF
-                      </button>
-                      {effectiveStatus !== 'Cancelled' && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingInvoice(inv);
-                            setEditorDocType(rowIsQuote ? 'quote' : 'invoice');
-                            setEditorOpen(true);
-                          }}
-                          className="min-h-[34px] sm:min-h-[32px] px-2.5 py-1.5 text-[11px] font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] inline-flex items-center gap-1"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" /> Edit
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        disabled={actionBusyId === inv.id}
-                        onClick={() => void handleDuplicate(inv.id)}
-                        className="min-h-[34px] sm:min-h-[32px] px-2.5 py-1.5 text-[11px] font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--mute)] inline-flex items-center gap-1 disabled:opacity-40"
-                      >
-                        <Copy className="w-3.5 h-3.5" /> Copy
-                      </button>
-                      {effectiveStatus === 'Draft' && (
-                        <button
-                          type="button"
-                          disabled={actionBusyId === inv.id}
-                          onClick={() => void handleStatusUpdate(inv.id, 'Sent')}
-                          className="min-h-[34px] sm:min-h-[32px] px-2.5 py-1.5 text-[11px] font-medium rounded-full bg-[color-mix(in_srgb,var(--pri)_15%,transparent)] text-[var(--pri)] inline-flex items-center gap-1 disabled:opacity-40"
-                        >
-                          <Send className="w-3.5 h-3.5" /> Mark Sent
-                        </button>
-                      )}
-                      {rowIsQuote && (effectiveStatus === 'Sent' || effectiveStatus === 'Viewed') && (
-                        <>
-                          <button
-                            type="button"
-                            disabled={actionBusyId === inv.id}
-                            onClick={() => void handleStatusUpdate(inv.id, 'Accepted')}
-                            className="min-h-[34px] sm:min-h-[32px] px-2.5 py-1.5 text-[11px] font-medium rounded-full bg-[color-mix(in_srgb,var(--ok)_15%,transparent)] text-[var(--ok)] inline-flex items-center gap-1 disabled:opacity-40"
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5" /> Accept
-                          </button>
-                          <button
-                            type="button"
-                            disabled={actionBusyId === inv.id}
-                            onClick={() => void handleStatusUpdate(inv.id, 'Declined')}
-                            className="min-h-[34px] sm:min-h-[32px] px-2.5 py-1.5 text-[11px] font-medium rounded-full bg-[color-mix(in_srgb,var(--bad)_15%,transparent)] text-[var(--bad)] inline-flex items-center gap-1 disabled:opacity-40"
-                          >
-                            <XCircle className="w-3.5 h-3.5" /> Decline
-                          </button>
-                        </>
-                      )}
-                      {rowIsQuote && effectiveStatus !== 'Cancelled' && (
-                        <button
-                          type="button"
-                          disabled={convertingId === inv.id}
-                          onClick={() => void handleConvertToInvoice(inv.id)}
-                          className="min-h-[34px] sm:min-h-[32px] px-2.5 py-1.5 text-[11px] font-medium rounded-full bg-[color-mix(in_srgb,var(--pri)_15%,transparent)] text-[var(--pri)] inline-flex items-center gap-1 disabled:opacity-40"
-                        >
-                          <ArrowRightLeft className="w-3.5 h-3.5" /> To Invoice
-                        </button>
-                      )}
-                      {!rowIsQuote &&
-                        effectiveStatus !== 'Draft' &&
-                        effectiveStatus !== 'Paid' &&
-                        effectiveStatus !== 'Cancelled' && (
-                          <button
-                            type="button"
-                            onClick={() => openPaymentModal(inv)}
-                            className="min-h-[34px] sm:min-h-[32px] px-2.5 py-1.5 text-[11px] font-medium rounded-full bg-[color-mix(in_srgb,var(--ok)_15%,transparent)] text-[var(--ok)] inline-flex items-center gap-1"
-                          >
-                            <CreditCard className="w-3.5 h-3.5" /> Pay
-                          </button>
-                        )}
-                      {latestPay && (
-                        <button
-                          type="button"
-                          onClick={() => setReceiptPayment(latestPay)}
-                          className="min-h-[34px] sm:min-h-[32px] px-2.5 py-1.5 text-[11px] font-medium rounded-full bg-[color-mix(in_srgb,var(--ok)_15%,transparent)] text-[var(--ok)] inline-flex items-center gap-1"
-                        >
-                          <Receipt className="w-3.5 h-3.5" /> Receipt
-                        </button>
-                      )}
-                      {canDeleteRow ? (
-                        <button
-                          type="button"
-                          aria-label={`Delete ${inv.invoiceNumber}`}
-                          onClick={() => setDeleteConfirmId(inv.id)}
-                          className="ml-auto min-w-[34px] min-h-[34px] grid place-items-center rounded-full text-[var(--mute)] hover:text-[var(--bad)]"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      ) : (
-                        effectiveStatus !== 'Cancelled' && (
-                          <button
-                            type="button"
-                            aria-label={`Cancel ${inv.invoiceNumber}`}
-                            onClick={() => setCancelConfirmId(inv.id)}
-                            className="ml-auto min-w-[34px] min-h-[34px] grid place-items-center rounded-full text-[var(--mute)] hover:text-[var(--bad)]"
-                          >
-                            <Ban className="w-3.5 h-3.5" />
-                          </button>
-                        )
-                      )}
+                    <div className="flex items-center justify-between gap-2 text-[11.5px] text-[var(--mute)] font-inter-num">
+                      <span>Issued: {effectiveStatus === 'Draft' ? '—' : formatDisplayDate(inv.issueDate)}</span>
+                      <span>
+                        {rowIsQuote ? 'Valid:' : 'Due:'}{' '}
+                        {effectiveStatus === 'Draft' ? '—' : formatDisplayDate(inv.dueDate)}
+                      </span>
                     </div>
                   </div>
-                );
-              })}
-            </div>
 
-            {/* Desktop Borderless Table */}
-            <div className="hidden lg:block overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="text-xs font-medium text-[var(--mute)]">
-                    <th className="px-2.5 xl:px-3 pb-3 font-medium">
-                      {docFilter === 'quote' ? 'Quote' : 'Invoice'}
-                    </th>
-                    <th className="px-2.5 xl:px-3 pb-3 font-medium">Client</th>
-                    <th className="px-2.5 xl:px-3 pb-3 font-medium">Issued</th>
-                    <th className="px-2.5 xl:px-3 pb-3 font-medium">
-                      {docFilter === 'quote' ? 'Valid Until' : 'Due'}
-                    </th>
-                    <th className="px-2.5 xl:px-3 pb-3 text-right font-medium">Amount</th>
-                    <th className="px-2.5 xl:px-3 pb-3 text-right font-medium">Status</th>
-                    <th className="px-2.5 xl:px-3 pb-3 text-right font-medium">Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {paged.map(({ inv, effectiveStatus }) => {
-                    const rowIsQuote = isQuoteDocument(inv);
-                    const latestPay = !rowIsQuote ? latestPaymentByInvoice.get(inv.id) : undefined;
-                    const canDeleteRow =
-                      effectiveStatus === 'Draft' ||
-                      (rowIsQuote && (effectiveStatus === 'Declined' || effectiveStatus === 'Expired'));
-
-                    return (
-                      <tr
-                        key={inv.id}
-                        tabIndex={0}
-                        onClick={() => setViewingInvoiceId(inv.id)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') setViewingInvoiceId(inv.id);
+                  <div className="flex flex-wrap items-center gap-1.5 pt-2.5 border-t border-[var(--line)]">
+                    <button
+                      type="button"
+                      onClick={() => setViewingInvoiceId(inv.id)}
+                      className="ig-btn-secondary !min-h-[32px] !px-2.5 !text-[11.5px]"
+                    >
+                      <Eye className="w-3.5 h-3.5" /> Preview
+                    </button>
+                    <button
+                      type="button"
+                      disabled={pdfBusyId === inv.id}
+                      onClick={() => void handleDownloadPdf(inv)}
+                      className="ig-btn-secondary !min-h-[32px] !px-2.5 !text-[11.5px]"
+                    >
+                      {pdfBusyId === inv.id ? <InlineSpinner className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5" />}
+                      PDF
+                    </button>
+                    {effectiveStatus !== 'Cancelled' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingInvoice(inv);
+                          setEditorDocType(rowIsQuote ? 'quote' : 'invoice');
+                          setEditorOpen(true);
                         }}
-                        className="cursor-pointer hover:bg-[color-mix(in_srgb,var(--c2)_75%,transparent)] transition-colors"
+                        className="ig-btn-secondary !min-h-[32px] !px-2.5 !text-[11.5px]"
                       >
-                        <td className="px-2.5 xl:px-3 py-3.5 border-t border-[var(--line)] whitespace-nowrap">
-                          <span className="font-inter-num font-medium text-[var(--ink)]">
-                            {inv.invoiceNumber}
-                          </span>
-                        </td>
-                        <td className="px-2.5 xl:px-3 py-3.5 border-t border-[var(--line)] text-[var(--ink)] truncate max-w-[140px] xl:max-w-[200px]">
-                          {inv.clientSnapshot.company || inv.clientSnapshot.name}
-                        </td>
-                        <td className="px-2.5 xl:px-3 py-3.5 border-t border-[var(--line)] font-inter-num text-[var(--mute)] whitespace-nowrap">
-                          {effectiveStatus === 'Draft' ? '—' : formatDisplayDate(inv.issueDate)}
-                        </td>
-                        <td className="px-2.5 xl:px-3 py-3.5 border-t border-[var(--line)] font-inter-num text-[var(--mute)] whitespace-nowrap">
-                          {effectiveStatus === 'Draft' ? '—' : formatDisplayDate(inv.dueDate)}
-                        </td>
-                        <td className="px-2.5 xl:px-3 py-3.5 border-t border-[var(--line)] text-right whitespace-nowrap">
-                          <span className="font-inter-num font-medium text-[var(--ink)]">
-                            {formatMoney(inv.grandTotal, inv.currency)}
-                          </span>
-                          {!rowIsQuote && inv.outstandingBalance > 0 && inv.amountPaid > 0 && (
-                            <p className="font-inter-num text-[11px] text-[var(--mute)]">
-                              Bal: {formatMoney(inv.outstandingBalance, inv.currency)}
-                            </p>
-                          )}
-                        </td>
-                        <td className="px-2.5 xl:px-3 py-3.5 border-t border-[var(--line)] text-right whitespace-nowrap">
-                          <StatusBadge status={effectiveStatus} />
-                        </td>
-                        <td
-                          className="px-2.5 xl:px-3 py-3.5 border-t border-[var(--line)] text-right whitespace-nowrap"
-                          onClick={(e) => e.stopPropagation()}
+                        <Edit3 className="w-3.5 h-3.5" /> Edit
+                      </button>
+                    )}
+                    {!rowIsQuote &&
+                      effectiveStatus !== 'Draft' &&
+                      effectiveStatus !== 'Paid' &&
+                      effectiveStatus !== 'Cancelled' && (
+                        <button
+                          type="button"
+                          onClick={() => openPaymentModal(inv)}
+                          className="ig-btn-primary !min-h-[32px] !px-2.5 !text-[11.5px]"
                         >
-                          <div className="inline-flex items-center gap-0.5">
-                            <button
-                              type="button"
-                              title="Preview & Templates"
-                              aria-label={`View ${inv.invoiceNumber}`}
-                              onClick={() => setViewingInvoiceId(inv.id)}
-                              className="p-1.5 rounded-full text-[var(--mute)] hover:text-[var(--pri)] hover:bg-[var(--c2)] transition-colors"
-                            >
-                              <Eye className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              title="Download PDF"
-                              disabled={pdfBusyId === inv.id}
-                              aria-label={`Download PDF for ${inv.invoiceNumber}`}
-                              onClick={() => void handleDownloadPdf(inv)}
-                              className="p-1.5 rounded-full text-[var(--mute)] hover:text-[var(--pri)] hover:bg-[var(--c2)] disabled:opacity-40 transition-colors"
-                            >
-                              {pdfBusyId === inv.id ? <InlineSpinner className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5" />}
-                            </button>
-                            {effectiveStatus !== 'Cancelled' && (
-                              <button
-                                type="button"
-                                title={rowIsQuote ? 'Edit Quote' : 'Edit Invoice'}
-                                aria-label={`Edit ${inv.invoiceNumber}`}
-                                onClick={() => {
-                                  setEditingInvoice(inv);
-                                  setEditorDocType(rowIsQuote ? 'quote' : 'invoice');
-                                  setEditorOpen(true);
-                                }}
-                                className="p-1.5 rounded-full text-[var(--mute)] hover:text-[var(--ink)] hover:bg-[var(--c2)] transition-colors"
-                              >
-                                <Edit3 className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              disabled={actionBusyId === inv.id}
-                              title={rowIsQuote ? 'Duplicate Quote' : 'Duplicate Invoice'}
-                              aria-label={`Duplicate ${inv.invoiceNumber}`}
-                              onClick={() => void handleDuplicate(inv.id)}
-                              className="p-1.5 rounded-full text-[var(--mute)] hover:text-[var(--ink)] hover:bg-[var(--c2)] disabled:opacity-40 transition-colors"
-                            >
-                              <Copy className="w-3.5 h-3.5" />
-                            </button>
-                            {effectiveStatus === 'Draft' && (
-                              <button
-                                type="button"
-                                disabled={actionBusyId === inv.id}
-                                title="Mark as Sent"
-                                aria-label={`Mark ${inv.invoiceNumber} as sent`}
-                                onClick={() => void handleStatusUpdate(inv.id, 'Sent')}
-                                className="p-1.5 rounded-full text-[var(--pri)] hover:bg-[var(--c2)] disabled:opacity-40 transition-colors"
-                              >
-                                <Send className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                            {rowIsQuote && (effectiveStatus === 'Sent' || effectiveStatus === 'Viewed') && (
-                              <>
-                                <button
-                                  type="button"
-                                  disabled={actionBusyId === inv.id}
-                                  title="Mark Accepted"
-                                  aria-label={`Mark ${inv.invoiceNumber} as accepted`}
-                                  onClick={() => void handleStatusUpdate(inv.id, 'Accepted')}
-                                  className="p-1.5 rounded-full text-[var(--ok)] hover:bg-[var(--c2)] disabled:opacity-40 transition-colors"
-                                >
-                                  <CheckCircle2 className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={actionBusyId === inv.id}
-                                  title="Mark Declined"
-                                  aria-label={`Mark ${inv.invoiceNumber} as declined`}
-                                  onClick={() => void handleStatusUpdate(inv.id, 'Declined')}
-                                  className="p-1.5 rounded-full text-[var(--bad)] hover:bg-[var(--c2)] disabled:opacity-40 transition-colors"
-                                >
-                                  <XCircle className="w-3.5 h-3.5" />
-                                </button>
-                              </>
-                            )}
-                            {rowIsQuote && effectiveStatus !== 'Cancelled' && (
-                              <button
-                                type="button"
-                                title="Convert to Invoice"
-                                disabled={convertingId === inv.id}
-                                aria-label={`Convert ${inv.invoiceNumber} to invoice`}
-                                onClick={() => void handleConvertToInvoice(inv.id)}
-                                className="p-1.5 rounded-full text-[var(--pri)] hover:bg-[var(--c2)] disabled:opacity-40 transition-colors"
-                              >
-                                {convertingId === inv.id ? (
-                                  <InlineSpinner className="w-3.5 h-3.5" />
-                                ) : (
-                                  <ArrowRightLeft className="w-3.5 h-3.5" />
-                                )}
-                              </button>
-                            )}
-                            {!rowIsQuote &&
-                              effectiveStatus !== 'Draft' &&
-                              effectiveStatus !== 'Paid' &&
-                              effectiveStatus !== 'Cancelled' && (
-                                <button
-                                  type="button"
-                                  title="Record Payment"
-                                  aria-label={`Record payment for ${inv.invoiceNumber}`}
-                                  onClick={() => openPaymentModal(inv)}
-                                  className="p-1.5 rounded-full text-[var(--ok)] hover:bg-[var(--c2)] transition-colors"
-                                >
-                                  <CreditCard className="w-3.5 h-3.5" />
-                                </button>
-                              )}
-                            {latestPay && (
-                              <button
-                                type="button"
-                                title="View Payment Receipt"
-                                aria-label={`View payment receipt for ${inv.invoiceNumber}`}
-                                onClick={() => setReceiptPayment(latestPay)}
-                                className="p-1.5 rounded-full text-[var(--ok)] hover:bg-[var(--c2)] transition-colors"
-                              >
-                                <Receipt className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                            {canDeleteRow ? (
-                              <button
-                                type="button"
-                                title={rowIsQuote ? 'Delete Quote' : 'Delete Draft'}
-                                aria-label={`Delete ${inv.invoiceNumber}`}
-                                onClick={() => setDeleteConfirmId(inv.id)}
-                                className="p-1.5 rounded-full text-[var(--mute)] hover:text-[var(--bad)] hover:bg-[var(--c2)] transition-colors"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            ) : (
-                              effectiveStatus !== 'Cancelled' && (
-                                <button
-                                  type="button"
-                                  title={rowIsQuote ? 'Cancel Quote' : 'Cancel Invoice'}
-                                  aria-label={`Cancel ${inv.invoiceNumber}`}
-                                  onClick={() => setCancelConfirmId(inv.id)}
-                                  className="p-1.5 rounded-full text-[var(--mute)] hover:text-[var(--bad)] hover:bg-[var(--c2)] transition-colors"
-                                >
-                                  <Ban className="w-3.5 h-3.5" />
-                                </button>
-                              )
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                          <CreditCard className="w-3.5 h-3.5" /> Pay
+                        </button>
+                      )}
+                    {latestPay && (
+                      <button
+                        type="button"
+                        onClick={() => setReceiptPayment(latestPay)}
+                        className="min-h-[32px] px-2.5 py-1 text-[11.5px] font-medium rounded-[8px] bg-[#E9F5EE] text-[#157347] dark:bg-[#157347]/22 dark:text-[#6EE7B7] inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Receipt className="w-3.5 h-3.5" /> Receipt
+                      </button>
+                    )}
+                    {canDeleteRow ? (
+                      <button
+                        type="button"
+                        aria-label={`Delete ${inv.invoiceNumber}`}
+                        onClick={() => setDeleteConfirmId(inv.id)}
+                        className="ml-auto min-w-[32px] min-h-[32px] grid place-items-center rounded-[8px] text-[var(--mute)] hover:text-[var(--bad)] hover:bg-[color-mix(in_srgb,var(--bad)_12%,transparent)] transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    ) : (
+                      effectiveStatus !== 'Cancelled' && (
+                        <button
+                          type="button"
+                          aria-label={`Cancel ${inv.invoiceNumber}`}
+                          onClick={() => setCancelConfirmId(inv.id)}
+                          className="ml-auto min-w-[32px] min-h-[32px] grid place-items-center rounded-[8px] text-[var(--mute)] hover:text-[var(--bad)] hover:bg-[color-mix(in_srgb,var(--bad)_12%,transparent)] transition-colors cursor-pointer"
+                        >
+                          <Ban className="w-3.5 h-3.5" />
+                        </button>
+                      )
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
 
-            {totalPages > 1 && (
-              <div className="pt-4 border-t border-[var(--line)] flex items-center justify-between text-xs text-[var(--mute)]">
-                <span className="font-inter-num">
-                  Page {currentPage} of {totalPages} ({filtered.length}{' '}
-                  {docFilter === 'quote' ? 'quotes' : 'invoices'})
-                </span>
-                <div className="flex gap-2">
+          {/* Desktop Split View */}
+          <div className="hidden lg:grid lg:grid-cols-12 gap-5 items-stretch min-h-[540px]">
+            {/* Left Scrollable List */}
+            <div className="lg:col-span-5 flex flex-col min-w-0">
+              <div className="flex items-center justify-between gap-2 px-1 pb-3">
+                <div className="flex items-center gap-2 min-w-0">
+                  <h2 className="font-display text-[15px] font-semibold tracking-[-0.015em] text-[var(--ink)] truncate">
+                    {statusFilter === 'ALL'
+                      ? docFilter === 'quote'
+                        ? 'All quotes'
+                        : 'All invoices'
+                      : `${statusFilter} ${docFilter === 'quote' ? 'quotes' : 'invoices'}`}
+                  </h2>
+                  <span className="px-2 py-0.5 rounded-full bg-[var(--c2)] text-[11px] font-medium font-inter-num text-[var(--mute)]">
+                    {filtered.length}
+                  </span>
+                </div>
+                {totalPages > 1 && (
+                  <span className="text-[11.5px] font-inter-num text-[var(--mute)] shrink-0">
+                    {currentPage}/{totalPages}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex-1 space-y-1 overflow-y-auto max-h-[560px] pr-1">
+                {paged.map(({ inv, effectiveStatus }) => {
+                  const rowIsQuote = isQuoteDocument(inv);
+                  const isSelected = activeWorkspaceEntry?.inv.id === inv.id;
+                  const clientLabel = formatClientPrimaryLabel(inv.clientSnapshot);
+                  return (
+                    <button
+                      key={inv.id}
+                      type="button"
+                      onClick={() => setSelectedWorkspaceId(inv.id)}
+                      className={`w-full rounded-[10px] px-3 py-2.5 flex items-center gap-3 text-left transition-colors border cursor-pointer ${
+                        isSelected
+                          ? 'bg-[var(--pri-soft)] border-[color-mix(in_srgb,var(--pri)_28%,transparent)]'
+                          : 'bg-transparent border-transparent hover:bg-[var(--surface-soft)] hover:border-[var(--line)]'
+                      }`}
+                    >
+                      <ClientAvatar
+                        name={clientLabel}
+                        className="!w-8 !h-8 !rounded-[8px] !text-[11px]"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <span className="font-inter-num text-[13px] font-semibold text-[var(--ink)] truncate block">
+                          {inv.invoiceNumber}
+                        </span>
+                        <p className="text-[12px] text-[var(--mute)] truncate mt-0.5">
+                          {clientLabel} ·{' '}
+                          {effectiveStatus === 'Draft'
+                            ? 'Draft'
+                            : rowIsQuote
+                              ? `Valid ${formatDisplayDate(inv.dueDate)}`
+                              : `Due ${formatDisplayDate(inv.dueDate)}`}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-col items-end gap-1 shrink-0">
+                        <span className="font-inter-num text-[13px] font-semibold text-[var(--ink)] whitespace-nowrap">
+                          {formatMoney(inv.grandTotal, inv.currency)}
+                        </span>
+                        <StatusBadge status={effectiveStatus} />
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {totalPages > 1 && (
+                <div className="pt-3 mt-2 border-t border-[var(--line)] flex items-center justify-between text-xs text-[var(--mute)] px-1">
                   <button
                     type="button"
                     disabled={currentPage <= 1}
                     onClick={() => setPage((p) => Math.max(1, Math.min(p, totalPages) - 1))}
-                    className="px-3.5 py-1.5 rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] disabled:opacity-40 hover:border-[var(--pri)] transition-colors"
+                    className="ig-btn-secondary !min-h-[30px] !px-2.5 !text-xs"
                   >
                     Previous
                   </button>
+                  <span className="font-inter-num">
+                    Page {currentPage} of {totalPages}
+                  </span>
                   <button
                     type="button"
                     disabled={currentPage >= totalPages}
                     onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                    className="px-3.5 py-1.5 rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] disabled:opacity-40 hover:border-[var(--pri)] transition-colors"
+                    className="ig-btn-secondary !min-h-[30px] !px-2.5 !text-xs"
                   >
                     Next
                   </button>
                 </div>
+              )}
+            </div>
+
+            {/* Right Muted Slate-Blue Detail Panel */}
+            <div className="lg:col-span-7 flex flex-col min-w-0">
+              {activeWorkspaceEntry &&
+                (() => {
+                  const selInv = activeWorkspaceEntry.inv;
+                  const selStatus = activeWorkspaceEntry.effectiveStatus;
+                  const selIsQuote = isQuoteDocument(selInv);
+                  const selPay = !selIsQuote ? latestPaymentByInvoice.get(selInv.id) : undefined;
+                  const selPayments = !selIsQuote ? paymentsByInvoice.get(selInv.id) ?? [] : [];
+                  const selCanDelete =
+                    selStatus === 'Draft' ||
+                    (selIsQuote && (selStatus === 'Declined' || selStatus === 'Expired'));
+                  const selClientPrimary = formatClientPrimaryLabel(selInv.clientSnapshot);
+                  const selClientContact = formatClientName(
+                    selInv.clientSnapshot.name,
+                    selInv.clientSnapshot.salutation
+                  );
+                  const canRecordPay =
+                    !selIsQuote &&
+                    selStatus !== 'Draft' &&
+                    selStatus !== 'Paid' &&
+                    selStatus !== 'Cancelled';
+
+                  return (
+                    <div
+                      key={selInv.id}
+                      className="ig-detail-panel flex-1 p-5 xl:p-6 flex flex-col justify-between gap-5 animate-view-enter"
+                    >
+                      {/* Top Header: Invoice #, Client, Dates */}
+                      <div className="space-y-4">
+                        <div className="flex flex-wrap items-start justify-between gap-4">
+                          <div className="min-w-0">
+                            <p className="text-[11.5px] font-medium text-[var(--detail-mute)]">
+                              {selIsQuote ? 'Quote details' : 'Invoice details'}
+                            </p>
+                            <div className="flex items-center gap-2.5 flex-wrap mt-1">
+                              <h3 className="font-display font-bold text-[26px] xl:text-[30px] leading-none tracking-[-0.025em] text-[var(--detail-ink)] font-inter-num">
+                                {selInv.invoiceNumber}
+                              </h3>
+                              <StatusBadge status={selStatus} tone="detail" size="md" />
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <ClientAvatar
+                              name={selClientPrimary}
+                              className="!w-9 !h-9 !rounded-[8px]"
+                            />
+                            <div className="min-w-0 text-left">
+                              <p className="text-[13.5px] font-semibold text-[var(--detail-ink)] truncate max-w-[220px]">
+                                {selClientPrimary}
+                              </p>
+                              <p className="text-[11.5px] text-[var(--detail-mute)] truncate max-w-[220px]">
+                                {selClientContact !== selClientPrimary
+                                  ? selClientContact
+                                  : selInv.clientSnapshot.email || 'Client account'}
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Metadata Chips */}
+                        <div className="grid grid-cols-3 gap-2.5 text-[12px]">
+                          <div className="ig-detail-tile px-3.5 py-2.5">
+                            <span className="block text-[11px] text-[var(--detail-mute)]">
+                              Issue date
+                            </span>
+                            <b className="block font-inter-num font-semibold text-[var(--detail-ink)] mt-0.5">
+                              {selStatus === 'Draft' ? 'Draft' : formatDisplayDate(selInv.issueDate)}
+                            </b>
+                          </div>
+                          <div className="ig-detail-tile px-3.5 py-2.5">
+                            <span className="block text-[11px] text-[var(--detail-mute)]">
+                              {selIsQuote ? 'Valid until' : 'Due date'}
+                            </span>
+                            <b className="block font-inter-num font-semibold text-[var(--detail-ink)] mt-0.5">
+                              {selStatus === 'Draft' ? '—' : formatDisplayDate(selInv.dueDate)}
+                            </b>
+                          </div>
+                          <div className="ig-detail-tile px-3.5 py-2.5">
+                            <span className="block text-[11px] text-[var(--detail-mute)]">
+                              {selIsQuote ? 'Items' : 'Payment status'}
+                            </span>
+                            <b className="block font-inter-num font-semibold text-[var(--detail-ink)] mt-0.5 truncate">
+                              {selIsQuote
+                                ? `${(selInv.items ?? []).length} line items`
+                                : selStatus === 'Paid'
+                                  ? 'Settled in full'
+                                  : selInv.amountPaid > 0
+                                    ? `Paid ${formatMoney(selInv.amountPaid, selInv.currency)}`
+                                    : 'Unpaid'}
+                            </b>
+                          </div>
+                        </div>
+
+                        {/* Line Items Grid */}
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between text-[11.5px] font-medium text-[var(--detail-mute)] px-0.5">
+                            <span>Line items ({(selInv.items ?? []).length})</span>
+                            <span>{selInv.currency}</span>
+                          </div>
+                          {(selInv.items ?? []).length === 0 ? (
+                            <div className="ig-detail-tile p-4 text-[12px] text-[var(--detail-mute)]">
+                              No line items added yet.
+                            </div>
+                          ) : (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[210px] overflow-y-auto pr-0.5">
+                              {(selInv.items ?? []).map((item, idx) => (
+                                <div
+                                  key={item.id || idx}
+                                  className="ig-detail-tile p-3.5 flex flex-col justify-between gap-2 min-w-0"
+                                >
+                                  <div className="flex items-start justify-between gap-2">
+                                    <b className="font-inter-num text-[17px] font-bold text-[var(--detail-ink)] leading-tight">
+                                      {formatMoney(item.lineTotal, selInv.currency)}
+                                    </b>
+                                    <span className="text-[11px] font-inter-num text-[var(--detail-mute)] shrink-0">
+                                      ×{item.quantity}
+                                    </span>
+                                  </div>
+                                  <p className="text-[12.5px] font-medium text-[var(--detail-ink)] line-clamp-2 leading-snug">
+                                    {item.description || `Item ${idx + 1}`}
+                                  </p>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Footer: Financial Summary + Actions */}
+                      <div className="space-y-4 pt-3.5 border-t border-[var(--line)]">
+                        <div className="flex flex-wrap items-end justify-between gap-4">
+                          <div className="flex flex-wrap items-end gap-5 xl:gap-7">
+                            <div>
+                              <span className="block text-[11px] text-[var(--detail-mute)]">
+                                Sub total
+                              </span>
+                              <b className="font-inter-num text-[18px] font-semibold text-[var(--detail-ink)]">
+                                {formatMoney(selInv.subtotal, selInv.currency)}
+                              </b>
+                            </div>
+                            {(selInv.totalTaxes > 0 || selInv.totalDiscounts > 0) && (
+                              <div>
+                                <span className="block text-[11px] text-[var(--detail-mute)]">
+                                  {selInv.totalTaxes > 0 ? 'Tax' : 'Discount'}
+                                </span>
+                                <b className="font-inter-num text-[18px] font-semibold text-[var(--detail-ink)]">
+                                  {selInv.totalTaxes > 0
+                                    ? formatMoney(selInv.totalTaxes, selInv.currency)
+                                    : `-${formatMoney(selInv.totalDiscounts, selInv.currency)}`}
+                                </b>
+                              </div>
+                            )}
+                            <div>
+                              <span className="block text-[11px] text-[var(--detail-mute)]">
+                                Total
+                              </span>
+                              <b className="font-inter-num text-[18px] font-semibold text-[var(--detail-ink)]">
+                                {formatMoney(selInv.grandTotal, selInv.currency)}
+                              </b>
+                            </div>
+                            {!selIsQuote && (
+                              <div>
+                                <span className="block text-[11px] text-[var(--detail-mute)]">
+                                  Balance due
+                                </span>
+                                <b className="font-inter-num text-[22px] font-bold text-[var(--detail-ink)] leading-none">
+                                  {formatMoney(selInv.outstandingBalance, selInv.currency)}
+                                </b>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Primary Action */}
+                          <div className="flex items-center gap-2 shrink-0">
+                            {canRecordPay ? (
+                              <button
+                                type="button"
+                                onClick={() => openPaymentModal(selInv)}
+                                className="ig-detail-btn-solid h-[38px] px-4 rounded-[11px] text-[13px] font-semibold inline-flex items-center gap-2 cursor-pointer shadow-sm"
+                              >
+                                <CreditCard className="w-4 h-4" />
+                                Record payment
+                              </button>
+                            ) : selIsQuote && selStatus !== 'Cancelled' ? (
+                              <button
+                                type="button"
+                                disabled={convertingId === selInv.id}
+                                onClick={() => void handleConvertToInvoice(selInv.id)}
+                                className="ig-detail-btn-solid h-[38px] px-4 rounded-[11px] text-[13px] font-semibold inline-flex items-center gap-2 cursor-pointer shadow-sm disabled:opacity-60"
+                              >
+                                {convertingId === selInv.id ? (
+                                  <InlineSpinner className="w-4 h-4" />
+                                ) : (
+                                  <ArrowRightLeft className="w-4 h-4" />
+                                )}
+                                Convert to invoice
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setViewingInvoiceId(selInv.id)}
+                                className="ig-detail-btn-solid h-[38px] px-4 rounded-[11px] text-[13px] font-semibold inline-flex items-center gap-2 cursor-pointer shadow-sm"
+                              >
+                                <Eye className="w-4 h-4" />
+                                Preview document
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Secondary Controls Bar */}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {(canRecordPay || (selIsQuote && selStatus !== 'Cancelled')) && (
+                            <button
+                              type="button"
+                              onClick={() => setViewingInvoiceId(selInv.id)}
+                              className="ig-detail-btn px-2.5 h-[32px] rounded-[8px] text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <Eye className="w-3.5 h-3.5" /> Preview
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={pdfBusyId === selInv.id}
+                            onClick={() => void handleDownloadPdf(selInv)}
+                            className="ig-detail-btn px-2.5 h-[32px] rounded-[8px] text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
+                          >
+                            {pdfBusyId === selInv.id ? (
+                              <InlineSpinner className="w-3.5 h-3.5" />
+                            ) : (
+                              <Download className="w-3.5 h-3.5" />
+                            )}
+                            PDF
+                          </button>
+                          {selStatus !== 'Cancelled' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingInvoice(selInv);
+                                setEditorDocType(selIsQuote ? 'quote' : 'invoice');
+                                setEditorOpen(true);
+                              }}
+                              className="ig-detail-btn px-2.5 h-[32px] rounded-[8px] text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" /> Edit
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={actionBusyId === selInv.id}
+                            onClick={() => void handleDuplicate(selInv.id)}
+                            className="ig-detail-btn px-2.5 h-[32px] rounded-[8px] text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
+                          >
+                            <Copy className="w-3.5 h-3.5" /> Copy
+                          </button>
+                          {selStatus === 'Draft' && (
+                            <button
+                              type="button"
+                              disabled={actionBusyId === selInv.id}
+                              onClick={() => void handleStatusUpdate(selInv.id, 'Sent')}
+                              className="ig-detail-btn px-2.5 h-[32px] rounded-[8px] text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
+                            >
+                              <Send className="w-3.5 h-3.5" /> Mark sent
+                            </button>
+                          )}
+                          {selIsQuote && (selStatus === 'Sent' || selStatus === 'Viewed') && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={actionBusyId === selInv.id}
+                                onClick={() => void handleStatusUpdate(selInv.id, 'Accepted')}
+                                className="ig-detail-btn px-2.5 h-[32px] rounded-[8px] text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" /> Accept
+                              </button>
+                              <button
+                                type="button"
+                                disabled={actionBusyId === selInv.id}
+                                onClick={() => void handleStatusUpdate(selInv.id, 'Declined')}
+                                className="ig-detail-btn px-2.5 h-[32px] rounded-[8px] text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
+                              >
+                                <XCircle className="w-3.5 h-3.5" /> Decline
+                              </button>
+                            </>
+                          )}
+                          {canRecordPay && onNavigate && (
+                            <button
+                              type="button"
+                              onClick={() => onNavigate({ page: 'payments', invoiceId: selInv.id })}
+                              className="ig-detail-btn px-2.5 h-[32px] rounded-[8px] text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <QrCode className="w-3.5 h-3.5" /> UPI QR
+                            </button>
+                          )}
+                          {selPay && (
+                            <button
+                              type="button"
+                              onClick={() => setReceiptPayment(selPay)}
+                              className="ig-detail-btn px-2.5 h-[32px] rounded-[8px] text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <Receipt className="w-3.5 h-3.5" /> Receipt
+                            </button>
+                          )}
+
+                          {/* Destructive action separated clearly */}
+                          {selCanDelete ? (
+                            <button
+                              type="button"
+                              onClick={() => setDeleteConfirmId(selInv.id)}
+                              className="ml-auto px-2.5 h-[32px] rounded-[8px] text-[12px] font-medium inline-flex items-center gap-1.5 border border-[#b4232e]/35 bg-[#b4232e]/10 text-[#8f1d27] hover:bg-[#b4232e] hover:text-white dark:text-[#ff9ea2] dark:border-[#ff7176]/35 dark:hover:bg-[#d6404a] dark:hover:text-white transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" /> Delete
+                            </button>
+                          ) : (
+                            selStatus !== 'Cancelled' && (
+                              <button
+                                type="button"
+                                onClick={() => setCancelConfirmId(selInv.id)}
+                                className="ml-auto px-2.5 h-[32px] rounded-[8px] text-[12px] font-medium inline-flex items-center gap-1.5 border border-[#b4232e]/35 bg-[#b4232e]/10 text-[#8f1d27] hover:bg-[#b4232e] hover:text-white dark:text-[#ff9ea2] dark:border-[#ff7176]/35 dark:hover:bg-[#d6404a] dark:hover:text-white transition-colors cursor-pointer"
+                              >
+                                <Ban className="w-3.5 h-3.5" /> Cancel
+                              </button>
+                            )
+                          )}
+                        </div>
+
+                        {!selIsQuote && selPayments.length > 0 && (
+                          <div className="pt-3 border-t border-[var(--line)] space-y-2">
+                            <div className="flex items-center justify-between text-[11px] font-medium text-[var(--detail-mute)]">
+                              <span>Payment history ({selPayments.length})</span>
+                              <span className="font-inter-num">
+                                Paid {formatMoney(selInv.amountPaid, selInv.currency)}
+                              </span>
+                            </div>
+                            <div className="space-y-1.5 max-h-[140px] overflow-y-auto pr-1">
+                              {selPayments.map((pay) => (
+                                <div
+                                  key={pay.id}
+                                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[8px] bg-[var(--surface-soft)] border border-[var(--line)] text-[12px]"
+                                >
+                                  <div className="min-w-0">
+                                    <span className="font-medium text-[var(--detail-ink)] font-inter-num">
+                                      {formatMoney(pay.amount, pay.currency)}
+                                    </span>
+                                    <span className="text-[var(--detail-mute)] ml-2 text-[11px] font-inter-num">
+                                      {pay.paymentDate} · {pay.method} · {getPaymentReceiptNumber(pay)}
+                                    </span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => setReceiptPayment(pay)}
+                                    className="text-[11px] font-medium text-[var(--pri)] underline-offset-2 hover:underline shrink-0 cursor-pointer"
+                                  >
+                                    Receipt
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
+            </div>
+          </div>
+
+          {/* Mobile/Tablet Pagination */}
+          {totalPages > 1 && (
+            <div className="lg:hidden mt-4 pt-3 border-t border-[var(--line)] flex items-center justify-between text-xs text-[var(--mute)]">
+              <span className="font-inter-num">
+                Page {currentPage} of {totalPages}
+              </span>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={currentPage <= 1}
+                  onClick={() => setPage((p) => Math.max(1, Math.min(p, totalPages) - 1))}
+                  className="ig-btn-secondary !min-h-[34px] !px-3.5 !text-xs"
+                >
+                  Previous
+                </button>
+                <button
+                  type="button"
+                  disabled={currentPage >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  className="ig-btn-secondary !min-h-[34px] !px-3.5 !text-xs"
+                >
+                  Next
+                </button>
               </div>
-            )}
-          </>
-        )}
-      </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Invoice Document Viewer + Template & Color Theme Switcher Modal */}
       {viewingInvoice && (() => {
@@ -1391,21 +1678,32 @@ export const InvoicesView: React.FC<{
                         )}
                       </div>
 
-                      <button
-                        type="button"
-                        aria-expanded={viewerTemplatesOpen}
-                        onClick={() => setViewerTemplatesOpen((v) => !v)}
-                        className={`min-h-[38px] sm:min-h-0 px-3.5 py-1.5 text-xs font-medium rounded-full border inline-flex items-center gap-1.5 transition-colors ${
-                          viewerTemplatesOpen
-                            ? 'border-[var(--pri)] text-[var(--pri)] bg-[color-mix(in_srgb,var(--pri)_12%,transparent)]'
-                            : 'bg-[var(--c2)] border-[var(--line)] text-[var(--ink)] hover:border-[var(--pri)]'
-                        }`}
-                      >
-                        <LayoutTemplate className="w-3.5 h-3.5 text-[var(--pri)]" />
-                        <span>
-                          {TEMPLATE_CATALOG.find((t) => t.id === viewerTplId)?.name || 'Template'}
+                      {onNavigate ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setViewingInvoiceId(null);
+                            onNavigate(
+                              { page: 'settings', settingsSection: 'extended' },
+                              { settingsSection: 'extended' }
+                            );
+                          }}
+                          title="Change default template in Templates & Details"
+                          className="ig-btn-secondary !min-h-[34px] !px-3 !text-xs"
+                        >
+                          <LayoutTemplate className="w-3.5 h-3.5 text-[var(--pri)]" />
+                          <span>
+                            {TEMPLATE_CATALOG.find((t) => t.id === viewerTplId)?.name || 'Template'}
+                          </span>
+                        </button>
+                      ) : (
+                        <span className="min-h-[34px] px-3 text-xs font-medium rounded-[8px] border border-[var(--line)] bg-[var(--c2)] text-[var(--mute)] inline-flex items-center gap-1.5">
+                          <LayoutTemplate className="w-3.5 h-3.5 text-[var(--pri)]" />
+                          <span>
+                            {TEMPLATE_CATALOG.find((t) => t.id === viewerTplId)?.name || 'Template'}
+                          </span>
                         </span>
-                      </button>
+                      )}
                     </>
                   )}
 
@@ -1413,7 +1711,7 @@ export const InvoicesView: React.FC<{
                     type="button"
                     disabled={pdfBusyId === viewingInvoice.id}
                     onClick={() => void handleDownloadPdf(viewingInvoice)}
-                    className="min-h-[38px] sm:min-h-0 px-4 py-1.5 text-xs font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center gap-1.5 disabled:opacity-60"
+                    className="ig-btn-primary !min-h-[34px] !px-3.5 !text-xs"
                   >
                     {pdfBusyId === viewingInvoice.id ? <InlineSpinner className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5" />}
                     {pdfBusyId === viewingInvoice.id ? 'Exporting...' : 'Download PDF'}
@@ -1421,7 +1719,7 @@ export const InvoicesView: React.FC<{
                   <button
                     type="button"
                     onClick={() => window.print()}
-                    className="min-h-[38px] sm:min-h-0 px-3.5 py-1.5 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] hover:border-[var(--pri)] inline-flex items-center gap-1.5"
+                    className="ig-btn-secondary !min-h-[34px] !px-3 !text-xs"
                   >
                     <Printer className="w-3.5 h-3.5" /> Print
                   </button>
@@ -1481,34 +1779,6 @@ export const InvoicesView: React.FC<{
                 </div>
               </div>
 
-              {viewerTemplatesOpen && !isViewerLocked && (
-                <div className="no-print px-3.5 sm:px-6 py-4 bg-[var(--card)] border-b border-[var(--line)] max-h-[42vh] overflow-y-auto">
-                  <div className="max-w-[800px] mx-auto space-y-2.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-semibold tracking-wider text-[var(--mute)]">
-                        SWITCH TEMPLATE LAYOUT
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setViewerTemplatesOpen(false)}
-                        className="text-xs text-[var(--mute)] hover:text-[var(--ink)]"
-                      >
-                        Close
-                      </button>
-                    </div>
-                    <TemplateGalleryCards
-                      compact
-                      selectedTemplateId={viewerTplId}
-                      activeColorTheme={activeViewerTheme}
-                      onSelect={(nextTpl) => {
-                        void handleTemplateUpdate(viewingInvoice.id, nextTpl);
-                        setViewerTemplatesOpen(false);
-                      }}
-                    />
-                  </div>
-                </div>
-              )}
-
               <div className="print-modal-scroll flex-1 min-h-0 overflow-y-auto p-2.5 sm:p-6 md:p-10 bg-[var(--bg)]">
                 <div className="max-w-[800px] mx-auto overflow-x-auto print:overflow-visible">
                   <InvoiceTemplateRenderer invoice={viewingInvoice} />
@@ -1536,6 +1806,14 @@ export const InvoicesView: React.FC<{
           }
           prefillClientId={editorPrefillClientId}
           ocrDraft={editingInvoice ? null : ocrDraft}
+          onSaved={(saved) => {
+            const nextType: DocumentType = isQuoteDocument(saved) ? 'quote' : 'invoice';
+            setDocFilter(nextType);
+            setStatusFilter('ALL');
+            setSearch('');
+            setPage(1);
+            setSelectedWorkspaceId(saved.id);
+          }}
           onClose={() => {
             setEditorOpen(false);
             setEditingInvoice(null);
@@ -1682,14 +1960,14 @@ export const InvoicesView: React.FC<{
                   type="button"
                   disabled={payBusy}
                   onClick={() => setPayingInvoice(null)}
-                  className="min-h-[42px] sm:min-h-0 px-4 py-2 text-xs font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] hover:border-[var(--pri)]"
+                  className="ig-btn-secondary"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={payBusy}
-                  className="min-h-[42px] sm:min-h-0 px-5 py-2 text-xs font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center gap-1.5 disabled:opacity-60"
+                  className="ig-btn-primary"
                 >
                   {payBusy && <InlineSpinner />}
                   {payBusy ? 'Recording...' : 'Confirm Payment'}
@@ -1703,7 +1981,18 @@ export const InvoicesView: React.FC<{
       <ConfirmDialog
         open={Boolean(cancelConfirmId)}
         title="Cancel this invoice?"
-        description="Cancelled invoices cannot be edited or treated as collectible receivables."
+        description={(() => {
+          const target = cancelConfirmId
+            ? invoices.find((i) => i.id === cancelConfirmId)
+            : undefined;
+          const linkedCount = cancelConfirmId
+            ? (paymentsByInvoice.get(cancelConfirmId)?.length ?? 0)
+            : 0;
+          if (target && (target.amountPaid > 0 || linkedCount > 0)) {
+            return `Cancelling ${target.invoiceNumber} removes it from active receivables and prevents further edits. Its ${linkedCount} recorded payment${linkedCount === 1 ? '' : 's'} (${formatMoney(target.amountPaid, target.currency)}) will be preserved in payment history for audit accuracy.`;
+          }
+          return 'Cancelled invoices remain in your history for records, cannot be edited, and are excluded from outstanding receivables.';
+        })()}
         confirmLabel="Cancel Invoice"
         destructive
         busy={cancelBusy}

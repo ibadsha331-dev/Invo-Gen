@@ -5,6 +5,7 @@ import { CURRENCY_LIST, formatMoney } from '../../lib/currencies';
 import { buildCsv, downloadCsv } from '../../lib/csv';
 import { toLocalIsoDate } from '../../lib/finance';
 import { extractReadableError } from '../../lib/firebase';
+import { formatClientPrimaryLabel, formatClientSelectLabel } from '../../lib/salutation';
 import { InlineSpinner } from '../ui/MotionPrimitives';
 import { ConfirmDialog, EmptyState, ModalPortal, StatusBadge } from '../ui/SharedUi';
 import type { CurrencyCode, PaymentMethod, Transaction, TransactionType } from '../../types/models';
@@ -197,7 +198,7 @@ export const TransactionsView: React.FC = () => {
         currency,
         method,
         clientId: clientId || undefined,
-        clientName: cli ? cli.company || cli.name : undefined,
+        clientName: cli ? formatClientPrimaryLabel(cli) : undefined,
         notes,
       });
       setModalOpen(false);
@@ -247,9 +248,9 @@ export const TransactionsView: React.FC = () => {
   };
 
   const controlCls =
-    'px-3 py-2 text-xs font-sans font-medium rounded-[12px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] focus:outline-none focus:border-[var(--pri)]';
+    'h-[38px] px-3 text-xs font-sans font-medium rounded-[10px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] focus:outline-none focus:border-[var(--pri)]';
   const inputCls =
-    'w-full px-3.5 py-2.5 text-sm font-sans font-normal rounded-[12px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] focus:outline-none focus:border-[var(--pri)]';
+    'w-full px-3.5 py-2 text-sm font-sans font-normal rounded-[10px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] focus:outline-none focus:border-[var(--pri)]';
   const labelCls = 'block text-xs font-medium text-[var(--mute)] mb-1.5';
 
   const typeTabs: { value: string; label: string }[] = [
@@ -261,37 +262,35 @@ export const TransactionsView: React.FC = () => {
   ];
 
   return (
-    <div className="space-y-4 font-sans">
-      {/* Page Header (.ph) */}
-      <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
+    <div className="space-y-6 font-sans">
+      {/* Page Header */}
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="font-display font-bold text-[30px] sm:text-[36px] leading-[1.1] tracking-[-0.025em] text-[var(--ink)]">
-            Transactions
-          </h1>
-          <p className="text-[var(--mute)] mt-1.5 text-sm">
+          <h1 className="ig-page-title">Transactions</h1>
+          <p className="ig-page-subtitle">
             Every movement of money in one ledger
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 w-full sm:w-auto">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
           <button
             type="button"
             onClick={handleExportCsv}
-            className="flex-1 sm:flex-initial min-h-[44px] sm:min-h-0 justify-center px-3.5 sm:px-4 py-2.5 text-[13px] font-medium rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-1.5 transition-all hover:-translate-y-0.5 whitespace-nowrap"
+            className="ig-btn-secondary flex-1 sm:flex-initial"
           >
             <Download className="w-3.5 h-3.5 text-[var(--mute)]" /> Export CSV
           </button>
           <button
             type="button"
             onClick={openNewModal}
-            className="flex-1 sm:flex-initial min-h-[44px] sm:min-h-0 justify-center px-[18px] py-2.5 text-[14px] font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center gap-2 transition-all hover:-translate-y-0.5 whitespace-nowrap"
+            className="ig-btn-primary flex-1 sm:flex-initial"
           >
-            <Plus className="w-[18px] h-[18px]" /> Add entry
+            <Plus className="w-4 h-4" /> Add entry
           </button>
         </div>
       </div>
 
       {/* Main Ledger Card */}
-      <div className="ig-card p-4 sm:p-[22px] space-y-4">
+      <div className="ig-card p-5 sm:p-6 space-y-4">
         {/* Filter Tabs + Search & Date Range */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div
@@ -307,10 +306,10 @@ export const TransactionsView: React.FC = () => {
                   key={tab.value}
                   type="button"
                   onClick={() => setTypeFilter(tab.value)}
-                  className={`shrink-0 whitespace-nowrap px-3.5 py-[7px] text-[13px] rounded-full border transition-colors ${
+                  className={`shrink-0 whitespace-nowrap h-[32px] px-3 text-[12px] rounded-[8px] border transition-colors cursor-pointer ${
                     active
-                      ? 'bg-[var(--ink)] text-[var(--bg)] border-[var(--ink)] font-medium'
-                      : 'border-[var(--line)] text-[var(--mute)] hover:text-[var(--ink)]'
+                      ? 'bg-[var(--pri)] text-white border-transparent font-medium'
+                      : 'bg-[var(--card)] border-[var(--line)] text-[var(--mute)] hover:text-[var(--ink)] hover:border-[var(--border-strong)]'
                   }`}
                 >
                   {tab.label}
@@ -322,14 +321,14 @@ export const TransactionsView: React.FC = () => {
 
           <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-end gap-2 w-full sm:w-auto">
             <div className="relative col-span-2 sm:w-56">
-              <Search className="w-3.5 h-3.5 text-[var(--mute)] absolute left-3 top-2.5" />
+              <Search className="w-3.5 h-3.5 text-[var(--mute)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="search"
                 aria-label="Search transactions"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search description or client..."
-                className="w-full pl-8 pr-3 py-2 text-xs rounded-[12px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] focus:outline-none focus:border-[var(--pri)]"
+                className="w-full h-[38px] pl-8 pr-3 text-xs rounded-[10px] bg-[var(--c2)] border border-[var(--line)] text-[var(--ink)] focus:outline-none focus:border-[var(--pri)] focus:bg-[var(--card)]"
               />
             </div>
             <div>
@@ -680,7 +679,7 @@ export const TransactionsView: React.FC = () => {
                     <option value="">None</option>
                     {clients.map((c) => (
                       <option key={c.id} value={c.id}>
-                        {c.company || c.name}
+                        {formatClientSelectLabel(c)}
                       </option>
                     ))}
                   </select>
@@ -710,7 +709,7 @@ export const TransactionsView: React.FC = () => {
                 <button
                   type="submit"
                   disabled={saving}
-                  className="min-h-[42px] sm:min-h-0 px-5 py-2 text-xs font-medium rounded-full bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center gap-1.5 disabled:opacity-60"
+                  className="ig-btn-primary min-h-[42px] sm:min-h-0 px-5 py-2 text-xs inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
                 >
                   {saving && <InlineSpinner />}
                   {saving ? 'Saving...' : editingTx ? 'Save Changes' : 'Save Entry'}

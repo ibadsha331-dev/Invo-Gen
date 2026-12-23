@@ -31,6 +31,7 @@ import {
 } from './firestoreMappers';
 import { CURRENCY_LIST } from './currencies';
 import { INVOICES_SAMPLE_CSV, parseInvoicesCsv } from './csv';
+import { extractReadableError } from './firebase';
 import { calculateInvoiceTotals, normalizeItemsWithTotals } from './finance';
 import { INVOICE_THEME_PRESETS, resolveInvoiceTheme } from './invoiceColors';
 import { isSafeRenderableAssetUrl } from './storage';
@@ -388,7 +389,7 @@ test('Firestore rules field allowlists match serialized Client, Invoice, Item, P
   } as Client);
   assert.deepEqual(
     Object.keys(clientPayload).sort(),
-    ['archived', 'billingAddress', 'company', 'country', 'email', 'name', 'notes', 'ownerId', 'phone', 'taxNumber']
+    ['archived', 'billingAddress', 'company', 'country', 'email', 'name', 'notes', 'ownerId', 'phone', 'salutation', 'taxNumber']
   );
 
   const settingsPayload = toSettingsCreateDoc('uid_1', {
@@ -673,9 +674,9 @@ test('serialized Invoice, Item, Client, and ColorTheme payloads match live fires
   assert.equal(clientDoc.ownerId, authUid);
   assertRuleKeys('Client', clientDoc, 'isValidClient(');
 
-  // Confirm canCreateInvoiceItem uses post-commit existsAfter/getAfter for atomic batch creation
-  assert.ok(rulesText.includes('existsAfter(/databases/$(database)/documents/invoices/$(invoiceId))'));
+  // Confirm canCreateInvoiceItem uses a single post-commit getAfter() with null guard for atomic batch creation
   assert.ok(rulesText.includes('getAfter(/databases/$(database)/documents/invoices/$(invoiceId))'));
+  assert.ok(rulesText.includes('invoiceDoc != null'));
 });
 
 test('validateInvoicePayloadForRules and validateInvoiceItemPayloadForRules mirror firestore.rules constraints', () => {
@@ -819,5 +820,77 @@ test('toInvoiceCreateDoc omits disabled empty upiSnapshot and validates upiSnaps
   );
 });
 
+test('extractReadableError includes Firebase code/path/phase, detects expired sessions, and firebase.ts redacts emails from error info', () => {
+  const permMsg = extractReadableError(
+    new Error(
+      JSON.stringify({
+        code: 'permission-denied',
+        error: 'Missing or insufficient permissions.',
+        operationType: 'write',
+        path: 'invoices/inv_123',
+        phase: 'atomic-edit',
+        authInfo: { userId: 'uid_1', isAuthenticated: true },
+      })
+    )
+  );
+  assert.match(permMsg, /permission-denied/);
+  assert.match(permMsg, /invoices\/inv_123/);
+  assert.match(permMsg, /\[atomic-edit\]/);
 
+  const expiredMsg = extractReadableError(
+    new Error(
+      JSON.stringify({
+        code: 'permission-denied',
+        error: 'Missing or insufficient permissions.',
+        operationType: 'write',
+        path: 'invoices/inv_123',
+        authInfo: { userId: null, isAuthenticated: false },
+      })
+    )
+  );
+  assert.match(expiredMsg, /session has expired/i);
 
+  const invalidMsg = extractReadableError(
+    new Error(
+      JSON.stringify({
+        code: 'invalid-argument',
+        error: 'Invalid data.',
+        operationType: 'create',
+        path: 'invoices/inv_123',
+        phase: 'invoice-parent',
+      })
+    )
+  );
+  assert.match(invalidMsg, /invalid-argument/);
+  assert.match(invalidMsg, /invoices\/inv_123/);
+
+  const unauthMsg = extractReadableError(
+    new Error(
+      JSON.stringify({
+        code: 'unauthenticated',
+        error: 'Unauthenticated.',
+        operationType: 'get',
+        path: 'clients/cli_1',
+      })
+    )
+  );
+  assert.match(unauthMsg, /session has expired/i);
+
+  const notFoundMsg = extractReadableError(
+    new Error(
+      JSON.stringify({
+        code: 'not-found',
+        error: 'No document to update.',
+        operationType: 'update',
+        path: 'invoices/inv_missing',
+      })
+    )
+  );
+  assert.match(notFoundMsg, /invoices\/inv_missing/);
+
+  const firebaseSrc = fs.readFileSync('src/lib/firebase.ts', 'utf8');
+  assert.equal(/authInfo:\s*\{[\s\S]*?\bemail\s*:/.test(firebaseSrc), false);
+  assert.equal(/providerInfo:[\s\S]*?\bemail\s*:/.test(firebaseSrc), false);
+  assert.match(firebaseSrc, /isAuthenticated:\s*Boolean\(currentUser\?\.uid\)/);
+  assert.match(firebaseSrc, /hasEmail:\s*Boolean\(currentUser\?\.email\)/);
+});

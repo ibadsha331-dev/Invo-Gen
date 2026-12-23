@@ -2,10 +2,11 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Download,
-  FileText,
-  Palette,
+  History,
   Printer,
   QrCode,
   RefreshCw,
@@ -13,7 +14,7 @@ import {
   Save,
   Share2,
   ShieldCheck,
-  Sparkles,
+  SlidersHorizontal,
   Trash2,
   Upload,
   X,
@@ -22,6 +23,7 @@ import { useAppData } from '../../context/AppDataContext';
 import { formatMoney } from '../../lib/currencies';
 import { getEffectiveInvoiceStatus, isQuoteDocument } from '../../lib/finance';
 import { extractReadableError } from '../../lib/firebase';
+import { formatClientPrimaryLabel } from '../../lib/salutation';
 import { uploadWorkspaceAsset } from '../../lib/storage';
 import {
   DEFAULT_UPI_INSTRUCTIONS_HEADING,
@@ -30,27 +32,33 @@ import {
   MAX_UPI_AMOUNT,
   STANDARD_UPI_TXN_LIMIT,
   UPI_QR_PRESETS,
+  UPI_QR_TEMPLATES,
   UPI_SECURITY_NOTICE,
   buildUpiUri,
+  clearUpiQrLocalPrefs,
   formatInrAmount,
   generateUpiQrDataUrl,
+  loadUpiQrLocalPrefs,
   renderUpiQrCardPngBlob,
+  resolveInitialUpiAmount,
   resolveSafeQrColors,
+  resolveTemplateIdFromPreset,
   sanitizeUpiAmount,
   sanitizeUpiQrConfig,
+  saveUpiQrLocalPrefs,
   validateUpiId,
+  type UpiQrTemplateId,
 } from '../../lib/upi';
 import { InlineSpinner } from '../ui/MotionPrimitives';
 import { ConfirmDialog, ModalPortal } from '../ui/SharedUi';
 import { UpiQrPaymentCard } from './UpiQrPaymentCard';
+import { UpiTemplateSelector } from './UpiTemplateSelector';
 import type {
   UpiPaymentRequest,
   UpiQrCardConfig,
   UpiQrLogoPosition,
   UpiQrPresetId,
 } from '../../types/models';
-
-type ConfigTab = 'details' | 'branding' | 'design' | 'instructions';
 
 function sanitizeFilename(raw: string): string {
   return raw.toLowerCase().replace(/[^a-z0-9-_]+/g, '-').replace(/^-+|-+$/g, '') || 'upi-qr';
@@ -154,6 +162,7 @@ export const UpiQrGeneratorModal: React.FC<UpiQrGeneratorModalProps> = ({
   } = useAppData();
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const previewSectionRef = useRef<HTMLDivElement>(null);
 
   const collectibleInvoices = useMemo(
     () =>
@@ -170,9 +179,6 @@ export const UpiQrGeneratorModal: React.FC<UpiQrGeneratorModalProps> = ({
     [invoices]
   );
 
-  const [mobileView, setMobileView] = useState<'configure' | 'preview'>('configure');
-  const [activeTab, setActiveTab] = useState<ConfigTab>('details');
-
   // Payment details
   const [selectedInvoiceId, setSelectedInvoiceId] = useState('');
   const [amountInput, setAmountInput] = useState('');
@@ -180,7 +186,10 @@ export const UpiQrGeneratorModal: React.FC<UpiQrGeneratorModalProps> = ({
   const [payeeName, setPayeeName] = useState('');
   const [description, setDescription] = useState('');
 
-  // Design customization
+  // Strict separation between authenticated user preferences and demo mode
+  const prefsScopeId = authMode === 'cloud' && cloudUser?.uid ? cloudUser.uid : 'sandbox';
+
+  // Design customization & persistent preferences
   const [config, setConfig] = useState<UpiQrCardConfig>(() =>
     sanitizeUpiQrConfig(settings.upiQrDesign, DEFAULT_UPI_QR_CONFIG)
   );
@@ -188,56 +197,93 @@ export const UpiQrGeneratorModal: React.FC<UpiQrGeneratorModalProps> = ({
   const [logoUploading, setLogoUploading] = useState(false);
   const [savingRequest, setSavingRequest] = useState(false);
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
+  const [rememberCustomAmount, setRememberCustomAmount] = useState(false);
+  const [usedSavedSettings, setUsedSavedSettings] = useState(false);
+  const [savedAtLabel, setSavedAtLabel] = useState('');
+  const [customizeOpen, setCustomizeOpen] = useState(false);
+
   const initSessionRef = useRef<string | null>(null);
   const initialDraftRef = useRef<string | null>(null);
+  const lastAutoSavedRef = useRef<string>('');
   const backdropPointerDownRef = useRef(false);
 
-  // Sync defaults once per open session or explicit request/invoice target change
+  // Sync saved preferences once per open session, account scope, or invoice/request target
   useEffect(() => {
     if (!open) {
       initSessionRef.current = null;
       initialDraftRef.current = null;
+      lastAutoSavedRef.current = '';
       setConfirmDiscardOpen(false);
       return;
     }
 
-    const sessionKey = initialRequest
-      ? `req:${initialRequest.paymentId}`
-      : initialInvoiceId
-        ? `inv:${initialInvoiceId}`
-        : 'blank';
+    const sessionKey = `${prefsScopeId}|${
+      initialRequest
+        ? `req:${initialRequest.paymentId}`
+        : initialInvoiceId
+          ? `inv:${initialInvoiceId}`
+          : 'blank'
+    }`;
     if (initSessionRef.current === sessionKey) return;
     initSessionRef.current = sessionKey;
 
-    const nextConfig = sanitizeUpiQrConfig(settings.upiQrDesign, DEFAULT_UPI_QR_CONFIG);
+    const localPrefs = loadUpiQrLocalPrefs(prefsScopeId);
+    const hasSavedCloudDesign = Boolean(settings.upiQrDesign);
+    const hasSavedLocal = Boolean(
+      localPrefs.design || localPrefs.lastUsedAt || localPrefs.lastPaymentNote
+    );
+    const nextConfig = sanitizeUpiQrConfig(
+      settings.upiQrDesign ?? localPrefs.design,
+      DEFAULT_UPI_QR_CONFIG
+    );
     const nextLogo = businessProfile.logoDataUrl || '';
     const savedUpi = (settings.upiId || '').trim();
     const savedName = (settings.upiPayeeName || businessProfile.businessName || '').trim();
-    const savedNote = (settings.upiInstructions || '').trim();
+    const savedNote = (settings.upiInstructions || localPrefs.lastPaymentNote || '').trim();
 
     let nextInvId = '';
-    let nextAmt = '';
     let nextUpi = savedUpi;
     let nextPayee = savedName;
     let nextDesc = savedNote;
+    let targetInv: (typeof collectibleInvoices)[number] | null = null;
 
     if (initialRequest) {
       nextInvId = initialRequest.invoiceId || '';
-      nextAmt = String(initialRequest.amount);
       nextUpi = initialRequest.upiId || savedUpi;
       nextPayee = initialRequest.payeeName || savedName;
       nextDesc = initialRequest.paymentDescription || savedNote;
     } else if (initialInvoiceId) {
       const inv = collectibleInvoices.find((i) => i.id === initialInvoiceId);
       if (inv) {
+        targetInv = inv;
         nextInvId = inv.id;
-        nextAmt = inv.currency === 'INR' ? String(inv.outstandingBalance) : '';
-        nextDesc = `Payment for ${inv.invoiceNumber}`.slice(0, 120);
+        nextDesc = `Payment for ${inv.invoiceNumber} · ${formatClientPrimaryLabel(inv.clientSnapshot)}`.slice(
+          0,
+          120
+        );
       }
     }
 
-    setMobileView('configure');
-    setActiveTab('details');
+    // Payment amount protection: blank for new standalone QR unless explicitly opted in
+    const nextAmt = resolveInitialUpiAmount({
+      requestAmount: initialRequest?.amount,
+      invoice: targetInv,
+      prefs: localPrefs,
+    });
+
+    const restoredAny =
+      hasSavedCloudDesign || hasSavedLocal || Boolean(savedUpi) || Boolean(savedNote);
+    setUsedSavedSettings(restoredAny);
+    setSavedAtLabel(
+      localPrefs.lastUsedAt
+        ? new Date(localPrefs.lastUsedAt).toLocaleDateString('en-IN', {
+            day: 'numeric',
+            month: 'short',
+          })
+        : ''
+    );
+    setRememberCustomAmount(Boolean(localPrefs.rememberCustomAmount));
+    setCustomizeOpen(false);
     setConfig(nextConfig);
     setCustomLogoDataUrl(nextLogo);
     setSelectedInvoiceId(nextInvId);
@@ -246,6 +292,7 @@ export const UpiQrGeneratorModal: React.FC<UpiQrGeneratorModalProps> = ({
     setPayeeName(nextPayee);
     setDescription(nextDesc);
 
+    lastAutoSavedRef.current = '';
     initialDraftRef.current = JSON.stringify({
       selectedInvoiceId: nextInvId,
       amountInput: nextAmt,
@@ -255,7 +302,15 @@ export const UpiQrGeneratorModal: React.FC<UpiQrGeneratorModalProps> = ({
       config: nextConfig,
       customLogoDataUrl: nextLogo,
     });
-  }, [open, initialInvoiceId, initialRequest, settings, businessProfile, collectibleInvoices]);
+  }, [
+    open,
+    prefsScopeId,
+    initialInvoiceId,
+    initialRequest,
+    settings,
+    businessProfile,
+    collectibleInvoices,
+  ]);
 
   const currentDraftSignature = useMemo(
     () =>
@@ -285,7 +340,6 @@ export const UpiQrGeneratorModal: React.FC<UpiQrGeneratorModalProps> = ({
     }
   }, [savingRequest, logoUploading, isDirty, onClose]);
 
-  // Escape key respects dirty state and nested confirmations
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -315,7 +369,12 @@ export const UpiQrGeneratorModal: React.FC<UpiQrGeneratorModalProps> = ({
       } else {
         setAmountInput('');
       }
-      setDescription(`Payment for ${inv.invoiceNumber}`.slice(0, 120));
+      setDescription(
+        `Payment for ${inv.invoiceNumber} · ${formatClientPrimaryLabel(inv.clientSnapshot)}`.slice(
+          0,
+          120
+        )
+      );
     },
     [collectibleInvoices]
   );
@@ -412,9 +471,80 @@ export const UpiQrGeneratorModal: React.FC<UpiQrGeneratorModalProps> = ({
 
   const activeQrDataUrl = qrState.key === qrRenderKey ? qrState.dataUrl : null;
   const qrReady = Boolean(upiUri && activeQrDataUrl && !qrLoading);
+  const activeTemplateId = useMemo(
+    () => resolveTemplateIdFromPreset(config.presetId),
+    [config.presetId]
+  );
+
+  // Silent auto-save of last successfully generated settings (including standalone payment note)
+  useEffect(() => {
+    if (!open || !qrReady || !validateUpiId(cleanUpiId) || !cleanPayeeName || parsedAmount === null) {
+      return;
+    }
+    const cleanCfg = sanitizeUpiQrConfig(config);
+    const persistAmount = rememberCustomAmount && !selectedInvoice ? parsedAmount : null;
+    const persistNote = !selectedInvoice ? cleanDescription : undefined;
+    const signature = JSON.stringify({
+      scope: prefsScopeId,
+      upiId: cleanUpiId,
+      payeeName: cleanPayeeName,
+      templateId: activeTemplateId,
+      rememberCustomAmount,
+      persistAmount,
+      persistNote,
+      cfg: cleanCfg,
+    });
+    if (lastAutoSavedRef.current === signature) return;
+    lastAutoSavedRef.current = signature;
+
+    const nowIso = new Date().toISOString();
+    saveUpiQrLocalPrefs(prefsScopeId, {
+      lastUsedAt: nowIso,
+      lastTemplateId: activeTemplateId,
+      ...(persistNote !== undefined ? { lastPaymentNote: persistNote } : {}),
+      rememberCustomAmount,
+      lastCustomAmount: persistAmount,
+      design: cleanCfg,
+    });
+
+    const cloudDesignChanged =
+      JSON.stringify(sanitizeUpiQrConfig(settings.upiQrDesign, DEFAULT_UPI_QR_CONFIG)) !==
+      JSON.stringify(cleanCfg);
+    const cloudUpiChanged = (settings.upiId || '').trim() !== cleanUpiId;
+    const cloudPayeeChanged = (settings.upiPayeeName || '').trim() !== cleanPayeeName;
+    const cloudNoteChanged =
+      persistNote !== undefined && (settings.upiInstructions || '').trim() !== persistNote;
+
+    if (cloudDesignChanged || cloudUpiChanged || cloudPayeeChanged || cloudNoteChanged) {
+      void updateSettings({
+        upiQrDesign: cleanCfg,
+        ...(cloudUpiChanged ? { upiEnabled: true, upiId: cleanUpiId } : {}),
+        ...(cloudPayeeChanged ? { upiPayeeName: cleanPayeeName } : {}),
+        ...(cloudNoteChanged ? { upiInstructions: persistNote } : {}),
+      }).catch(() => {
+        // Silent auto-save never interrupts the user; explicit Save Preferences surfaces errors.
+      });
+    }
+  }, [
+    open,
+    qrReady,
+    cleanUpiId,
+    cleanPayeeName,
+    cleanDescription,
+    parsedAmount,
+    config,
+    rememberCustomAmount,
+    selectedInvoice,
+    prefsScopeId,
+    activeTemplateId,
+    settings.upiQrDesign,
+    settings.upiId,
+    settings.upiPayeeName,
+    settings.upiInstructions,
+    updateSettings,
+  ]);
 
   // Action states
-  const [savingConfig, setSavingConfig] = useState(false);
   const [savingPrefs, setSavingPrefs] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [sharing, setSharing] = useState(false);
@@ -438,34 +568,71 @@ export const UpiQrGeneratorModal: React.FC<UpiQrGeneratorModalProps> = ({
     setConfig((prev) => ({ ...prev, ...patch }));
   }, []);
 
-  const applyPreset = useCallback((presetId: UpiQrPresetId) => {
-    const preset = UPI_QR_PRESETS.find((p) => p.id === presetId);
-    if (!preset) return;
-    if (presetId === 'brand-custom') {
-      const brandAccent = settings.defaultColorTheme?.primary || settings.defaultAccentColor || preset.accentColor;
-      setConfig((prev) => ({
-        ...prev,
-        presetId,
-        accentColor: /^#[0-9a-fA-F]{6}$/.test(brandAccent) ? brandAccent.toUpperCase() : preset.accentColor,
-      }));
-      return;
-    }
+  const applyTemplate = useCallback((templateId: UpiQrTemplateId) => {
+    const tpl = UPI_QR_TEMPLATES.find((t) => t.id === templateId);
+    if (!tpl) return;
     setConfig((prev) => ({
       ...prev,
-      presetId: preset.id,
-      cardBgColor: preset.cardBgColor,
-      accentColor: preset.accentColor,
-      textColor: preset.textColor,
-      qrFgColor: preset.qrFgColor,
-      qrBgColor: preset.qrBgColor,
-      borderRadius: preset.borderRadius,
+      presetId: tpl.wirePresetId,
+      cardBgColor: tpl.cardBgColor,
+      accentColor: tpl.accentColor,
+      textColor: tpl.textColor,
+      qrFgColor: tpl.qrFgColor,
+      qrBgColor: tpl.qrBgColor,
+      borderRadius: tpl.borderRadius,
     }));
-  }, [settings.defaultAccentColor, settings.defaultColorTheme?.primary]);
+  }, []);
 
-  const handleResetCustomization = () => {
+  const applyPreset = useCallback(
+    (presetId: UpiQrPresetId) => {
+      const preset = UPI_QR_PRESETS.find((p) => p.id === presetId);
+      if (!preset) return;
+      if (presetId === 'brand-custom') {
+        const brandAccent =
+          settings.defaultColorTheme?.primary || settings.defaultAccentColor || preset.accentColor;
+        setConfig((prev) => ({
+          ...prev,
+          presetId,
+          accentColor: /^#[0-9a-fA-F]{6}$/.test(brandAccent)
+            ? brandAccent.toUpperCase()
+            : preset.accentColor,
+        }));
+        return;
+      }
+      setConfig((prev) => ({
+        ...prev,
+        presetId: preset.id,
+        cardBgColor: preset.cardBgColor,
+        accentColor: preset.accentColor,
+        textColor: preset.textColor,
+        qrFgColor: preset.qrFgColor,
+        qrBgColor: preset.qrBgColor,
+        borderRadius: preset.borderRadius,
+      }));
+    },
+    [settings.defaultAccentColor, settings.defaultColorTheme?.primary]
+  );
+
+  const handleToggleRememberAmount = (nextChecked: boolean) => {
+    setRememberCustomAmount(nextChecked);
+    saveUpiQrLocalPrefs(prefsScopeId, {
+      rememberCustomAmount: nextChecked,
+      lastCustomAmount: nextChecked && !selectedInvoice ? parsedAmount : null,
+    });
+  };
+
+  const handleResetToDefaults = () => {
+    clearUpiQrLocalPrefs(prefsScopeId);
+    lastAutoSavedRef.current = '';
+    setRememberCustomAmount(false);
+    setUsedSavedSettings(false);
+    setSavedAtLabel('');
     setConfig({ ...DEFAULT_UPI_QR_CONFIG });
     setCustomLogoDataUrl(businessProfile.logoDataUrl || '');
-    pushToast({ title: 'Design reset to default', variant: 'info' });
+    if (!selectedInvoice) {
+      setDescription('');
+    }
+    pushToast({ title: 'QR preferences reset to defaults', variant: 'info' });
   };
 
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -490,14 +657,14 @@ export const UpiQrGeneratorModal: React.FC<UpiQrGeneratorModalProps> = ({
     }
   };
 
-  const handleRemoveLogo = async () => {
+  const handleRemoveLogo = () => {
     setCustomLogoDataUrl('');
     updateConfig({ showBusinessLogo: false });
   };
 
-  const handleSaveUpiDetails = async () => {
-    if (savingConfig) return;
-    if (!validateUpiId(cleanUpiId)) {
+  const handleSavePreferences = async () => {
+    if (savingPrefs) return;
+    if (cleanUpiId && !validateUpiId(cleanUpiId)) {
       pushToast({
         title: 'Invalid UPI ID',
         description: 'Enter a valid UPI ID such as name@bankhandle.',
@@ -505,50 +672,38 @@ export const UpiQrGeneratorModal: React.FC<UpiQrGeneratorModalProps> = ({
       });
       return;
     }
-    if (!cleanPayeeName) {
-      pushToast({
-        title: 'Payee name required',
-        description: 'Enter your business or recipient display name.',
-        variant: 'error',
-      });
-      return;
-    }
-    setSavingConfig(true);
-    try {
-      await updateSettings({
-        upiEnabled: true,
-        upiId: cleanUpiId,
-        upiPayeeName: cleanPayeeName,
-        upiInstructions: cleanDescription,
-        upiQrMode: 'dynamic',
-      });
-    } catch (err) {
-      pushToast({
-        title: 'Could not save UPI details',
-        description: extractReadableError(err, 'Please try again.'),
-        variant: 'error',
-      });
-    } finally {
-      setSavingConfig(false);
-    }
-  };
-
-  const handleSaveDesignPrefs = async () => {
-    if (savingPrefs) return;
     setSavingPrefs(true);
     try {
       const cleanCfg = sanitizeUpiQrConfig(config);
+      const persistNote = !selectedInvoice ? cleanDescription : undefined;
+      saveUpiQrLocalPrefs(prefsScopeId, {
+        lastUsedAt: new Date().toISOString(),
+        lastTemplateId: activeTemplateId,
+        ...(persistNote !== undefined ? { lastPaymentNote: persistNote } : {}),
+        rememberCustomAmount,
+        lastCustomAmount: rememberCustomAmount && !selectedInvoice ? parsedAmount : null,
+        design: cleanCfg,
+      });
       await updateSettings({
         upiQrDesign: cleanCfg,
+        ...(validateUpiId(cleanUpiId) ? { upiEnabled: true, upiId: cleanUpiId } : {}),
+        ...(cleanPayeeName ? { upiPayeeName: cleanPayeeName } : {}),
+        ...(persistNote !== undefined ? { upiInstructions: persistNote } : {}),
+        upiQrMode: 'dynamic',
       });
+      setUsedSavedSettings(true);
+      setSavedAtLabel(
+        new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
+      );
       pushToast({
-        title: 'QR card defaults saved',
-        description: authMode === 'cloud' ? 'Synced to your account.' : 'Saved in demo workspace.',
+        title: 'QR preferences saved',
+        description:
+          authMode === 'cloud' ? 'Synced to your account.' : 'Saved separately in demo workspace.',
         variant: 'success',
       });
     } catch (err) {
       pushToast({
-        title: 'Could not save design defaults',
+        title: 'Could not save preferences',
         description: extractReadableError(err, 'Please try again.'),
         variant: 'error',
       });
@@ -674,10 +829,9 @@ export const UpiQrGeneratorModal: React.FC<UpiQrGeneratorModalProps> = ({
       const { duplicate } = await createUpiPaymentRequest({
         invoiceId: selectedInvoice?.id || '',
         invoiceNumber: selectedInvoice?.invoiceNumber || '',
-        customerName:
-          selectedInvoice?.clientSnapshot.company ||
-          selectedInvoice?.clientSnapshot.name ||
-          '',
+        customerName: selectedInvoice
+          ? formatClientPrimaryLabel(selectedInvoice.clientSnapshot, '')
+          : '',
         upiId: cleanUpiId,
         payeeName: cleanPayeeName,
         amount: parsedAmount,
@@ -702,18 +856,19 @@ export const UpiQrGeneratorModal: React.FC<UpiQrGeneratorModalProps> = ({
     }
   };
 
+  const handlePreviewTemplate = () => {
+    previewSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
   if (!open) return null;
 
   const inputCls =
-    'w-full px-3 py-2 text-xs rounded-[10px] border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] placeholder:text-[var(--mute)] focus:outline-none focus:border-[var(--pri)] transition-colors';
+    'w-full px-3 py-2 text-xs rounded-[8px] border border-[var(--line)] bg-[var(--c2)] text-[var(--ink)] placeholder:text-[var(--mute)] focus:outline-none focus:border-[var(--pri)] transition-colors';
   const labelCls = 'block text-[11.5px] font-medium text-[var(--mute)] mb-1';
-
-  const tabs: Array<{ id: ConfigTab; label: string; icon: React.ReactNode }> = [
-    { id: 'details', label: 'Details', icon: <QrCode className="w-3.5 h-3.5" /> },
-    { id: 'branding', label: 'Branding', icon: <Sparkles className="w-3.5 h-3.5" /> },
-    { id: 'design', label: 'Design', icon: <Palette className="w-3.5 h-3.5" /> },
-    { id: 'instructions', label: 'Notes', icon: <FileText className="w-3.5 h-3.5" /> },
-  ];
+  const stepHeadingCls =
+    'text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--ink)] flex items-center gap-2';
+  const stepBadgeCls =
+    'w-4.5 h-4.5 rounded-[5px] bg-[var(--pri-soft)] text-[var(--pri)] text-[10px] font-semibold grid place-items-center font-inter-num shrink-0';
 
   return (
     <ModalPortal>
@@ -732,603 +887,610 @@ export const UpiQrGeneratorModal: React.FC<UpiQrGeneratorModalProps> = ({
           backdropPointerDownRef.current = false;
         }}
       >
-        <div className="w-full max-w-[1140px] h-[94vh] max-h-[94vh] flex flex-col bg-[var(--card)] border border-[var(--line)] rounded-[22px] shadow-[var(--sh)] overflow-hidden text-[var(--ink)]">
+        <div className="w-full max-w-[1140px] max-h-[94vh] h-[94vh] flex flex-col bg-[var(--card)] border border-[var(--line)] rounded-[16px] shadow-[var(--sh)] overflow-hidden text-[var(--ink)]">
           {/* Header */}
-          <div className="shrink-0 px-4 sm:px-6 py-4 border-b border-[var(--line)] flex items-center justify-between gap-3">
+          <div className="shrink-0 px-4 sm:px-6 py-3.5 border-b border-[var(--line)] flex items-center justify-between gap-3">
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-[10px] bg-[color-mix(in_srgb,var(--pri)_14%,transparent)] text-[var(--pri)] grid place-items-center shrink-0">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-[8px] bg-[var(--pri-soft)] text-[var(--pri)] grid place-items-center shrink-0">
                   <QrCode className="w-4 h-4" />
                 </div>
                 <h2
                   id="upi-qr-modal-title"
-                  className="font-display font-bold text-[18px] sm:text-[20px] tracking-[-0.02em] truncate"
+                  className="font-display font-bold text-[17px] sm:text-[19px] tracking-[-0.02em] truncate"
                 >
-                  Generate UPI QR
+                  UPI QR Scanner Maker
                 </h2>
               </div>
               <p className="text-[11.5px] text-[var(--mute)] mt-0.5 truncate">
-                Dynamic INR payment card with live preview &amp; high-resolution PNG export
+                Create, style, and download scannable INR payment cards in one workflow
               </p>
             </div>
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={handleResetCustomization}
-                className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border border-[var(--line)] bg-[var(--c2)] text-[var(--mute)] hover:text-[var(--ink)] hover:border-[var(--pri)] transition-colors"
+                onClick={handleResetToDefaults}
+                className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] text-xs font-medium border border-[var(--line)] bg-[var(--c2)] text-[var(--mute)] hover:text-[var(--ink)] hover:border-[var(--pri)] transition-colors"
               >
                 <RotateCcw className="w-3.5 h-3.5" /> Reset
               </button>
               <button
                 type="button"
-                aria-label="Close UPI QR Generator"
+                aria-label="Close UPI QR Scanner Maker"
                 onClick={requestClose}
-                className="w-9 h-9 grid place-items-center rounded-full border border-[var(--line)] bg-[var(--c2)] text-[var(--mute)] hover:text-[var(--ink)] transition-colors"
+                className="w-9 h-9 grid place-items-center rounded-[8px] border border-[var(--line)] bg-[var(--c2)] text-[var(--mute)] hover:text-[var(--ink)] transition-colors"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
           </div>
 
-          {/* Mobile Configure / Preview Switcher */}
-          <div className="lg:hidden shrink-0 px-4 py-2.5 border-b border-[var(--line)] bg-[var(--c2)]/40">
-            <div className="grid grid-cols-2 gap-1 p-1 rounded-full bg-[var(--card)] border border-[var(--line)]">
-              <button
-                type="button"
-                onClick={() => setMobileView('configure')}
-                className={`py-1.5 rounded-full text-xs font-medium transition-colors ${
-                  mobileView === 'configure'
-                    ? 'bg-[var(--pri)] text-[var(--on)]'
-                    : 'text-[var(--mute)]'
-                }`}
-              >
-                Configure
-              </button>
-              <button
-                type="button"
-                onClick={() => setMobileView('preview')}
-                className={`py-1.5 rounded-full text-xs font-medium transition-colors ${
-                  mobileView === 'preview'
-                    ? 'bg-[var(--pri)] text-[var(--on)]'
-                    : 'text-[var(--mute)]'
-                }`}
-              >
-                Live Preview
-              </button>
-            </div>
-          </div>
-
-          {/* Two-Panel Body */}
-          <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
-            {/* LEFT: Configuration Panel */}
-            <div
-              className={`lg:col-span-5 flex flex-col min-h-0 h-full overflow-hidden border-r border-[var(--line)] ${
-                mobileView === 'preview' ? 'hidden lg:flex' : 'flex'
-              }`}
-            >
-              {/* Sub-tab bar */}
-              <div className="shrink-0 px-4 pt-3.5 pb-2.5 border-b border-[var(--line)]">
-                <div className="grid grid-cols-4 gap-1 p-1 rounded-[12px] bg-[var(--c2)] border border-[var(--line)]">
-                  {tabs.map((tab) => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => setActiveTab(tab.id)}
-                      className={`inline-flex items-center justify-center gap-1 py-1.5 px-1 rounded-[8px] text-[11px] font-medium transition-all whitespace-nowrap ${
-                        activeTab === tab.id
-                          ? 'bg-[var(--card)] text-[var(--ink)] shadow-xs border border-[var(--line)]'
-                          : 'text-[var(--mute)] hover:text-[var(--ink)]'
-                      }`}
-                    >
-                      {tab.icon}
-                      <span>{tab.label}</span>
-                    </button>
-                  ))}
+          {/* Unified Single-Scroll Layout on Mobile / Balanced Two-Column Layout on Desktop */}
+          <div className="flex-1 min-h-0 overflow-y-auto lg:overflow-hidden flex flex-col lg:grid lg:grid-cols-12">
+            {/* LEFT COLUMN: Steps 1 → 2 → 3 (+ optional customization) */}
+            <div className="lg:col-span-6 lg:overflow-y-auto lg:border-r border-[var(--line)] divide-y divide-[var(--line)]">
+              {/* Saved settings notice */}
+              {usedSavedSettings && (
+                <div className="px-4 sm:px-6 py-2.5 bg-[var(--pri-soft)]/50 flex items-center justify-between gap-2 text-[11px] text-[var(--ink)]">
+                  <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                    <History className="w-3.5 h-3.5 text-[var(--pri)] shrink-0" />
+                    <span className="truncate">
+                      Using your last saved settings{savedAtLabel ? ` · ${savedAtLabel}` : ''}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleResetToDefaults}
+                    className="text-[11px] font-medium text-[var(--pri)] hover:underline shrink-0"
+                  >
+                    Reset
+                  </button>
                 </div>
-              </div>
+              )}
 
-              {/* Scrollable Tab Content */}
-              <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-4 space-y-4">
-                {activeTab === 'details' && (
-                  <div className="space-y-4">
-                    <div>
-                      <label htmlFor="qr-invoice-select" className={labelCls}>
-                        Link Invoice (optional)
-                      </label>
-                      <select
-                        id="qr-invoice-select"
-                        value={selectedInvoiceId}
-                        onChange={(e) => handleSelectInvoice(e.target.value)}
-                        className={inputCls}
-                      >
-                        <option value="">Custom amount (no invoice linked)</option>
-                        {collectibleInvoices.map((inv) => (
-                          <option key={inv.id} value={inv.id}>
-                            {inv.invoiceNumber} — {inv.clientSnapshot.company || inv.clientSnapshot.name} (
-                            {formatMoney(inv.outstandingBalance, inv.currency)})
-                          </option>
-                        ))}
-                      </select>
-                      {selectedInvoice && selectedInvoice.currency !== 'INR' && (
-                        <p className="text-[11px] text-[var(--warn)] mt-1">
-                          This invoice is billed in {selectedInvoice.currency}. Enter the agreed INR amount manually.
-                        </p>
+              {/* STEP 1: Business & UPI Details */}
+              <section className="px-4 sm:px-6 py-4 space-y-3">
+                <h3 className={stepHeadingCls}>
+                  <span className={stepBadgeCls}>1</span>
+                  Business &amp; UPI Details
+                </h3>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="qr-payee-name" className={labelCls}>
+                      Business / Payee Name *
+                    </label>
+                    <input
+                      id="qr-payee-name"
+                      type="text"
+                      maxLength={120}
+                      value={payeeName}
+                      onChange={(e) => setPayeeName(e.target.value)}
+                      placeholder="Your Studio Name"
+                      className={inputCls}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="qr-upi-id" className={labelCls}>
+                      UPI ID / VPA *
+                    </label>
+                    <input
+                      id="qr-upi-id"
+                      type="text"
+                      value={upiId}
+                      onChange={(e) => setUpiId(e.target.value)}
+                      placeholder="yourbusiness@okaxis"
+                      className={`${inputCls} font-inter-num`}
+                    />
+                    {upiIdError && (
+                      <p className="text-[11px] text-[var(--bad)] mt-1">{upiIdError}</p>
+                    )}
+                  </div>
+                </div>
+
+                {/* Compact Inline Business Logo Row */}
+                <div className="flex items-center justify-between gap-3 pt-1">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={handleLogoUpload}
+                    className="hidden"
+                  />
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-10 h-10 rounded-[8px] border border-[var(--line)] bg-white grid place-items-center overflow-hidden shrink-0">
+                      {customLogoDataUrl ? (
+                        <img
+                          src={customLogoDataUrl}
+                          alt="Business logo"
+                          className="w-full h-full object-contain p-1"
+                        />
+                      ) : (
+                        <Upload className="w-4 h-4 text-[#94A3B8]" />
                       )}
                     </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-[var(--ink)] truncate">
+                        Business logo
+                      </p>
+                      <p className="text-[10.5px] text-[var(--mute)] truncate">
+                        PNG, JPEG, or WebP · shown on card header
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={logoUploading}
+                      onClick={() => fileInputRef.current?.click()}
+                      className="px-2.5 py-1.5 rounded-[8px] text-[11px] font-medium border border-[var(--line)] bg-[var(--c2)] hover:border-[var(--pri)] text-[var(--ink)] inline-flex items-center gap-1 disabled:opacity-60"
+                    >
+                      {logoUploading ? (
+                        <InlineSpinner className="w-3 h-3" />
+                      ) : (
+                        <Upload className="w-3 h-3" />
+                      )}
+                      {customLogoDataUrl ? 'Change' : 'Upload'}
+                    </button>
+                    {customLogoDataUrl && (
+                      <button
+                        type="button"
+                        onClick={handleRemoveLogo}
+                        aria-label="Remove logo from card"
+                        title="Remove logo"
+                        className="p-1.5 rounded-[8px] border border-[var(--line)] bg-[var(--c2)] text-[var(--bad)] hover:border-[var(--bad)]/50"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </section>
 
-                    <div>
-                      <div className="flex items-center justify-between gap-2 mb-1">
-                        <label htmlFor="qr-amount-input" className="text-[11.5px] font-medium text-[var(--mute)]">
-                          Payment Amount (INR) *
-                        </label>
-                        {selectedInvoice && selectedInvoice.currency === 'INR' && (
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setAmountInput(String(selectedInvoice.outstandingBalance))}
-                              className="text-[10.5px] font-medium text-[var(--pri)] hover:underline"
+              {/* STEP 2: Payment Amount & Optional Payment Note */}
+              <section className="px-4 sm:px-6 py-4 space-y-3">
+                <h3 className={stepHeadingCls}>
+                  <span className={stepBadgeCls}>2</span>
+                  Payment Amount &amp; Note
+                </h3>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label
+                        htmlFor="qr-amount-input"
+                        className="text-[11.5px] font-medium text-[var(--mute)]"
+                      >
+                        Amount (INR) *
+                      </label>
+                      {selectedInvoice && selectedInvoice.currency === 'INR' && (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setAmountInput(String(selectedInvoice.outstandingBalance))}
+                            className="text-[10.5px] font-medium text-[var(--pri)] hover:underline"
+                          >
+                            Full
+                          </button>
+                          <span className="text-[var(--line)]">·</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setAmountInput(
+                                String(Math.round(selectedInvoice.outstandingBalance * 50) / 100)
+                              )
+                            }
+                            className="text-[10.5px] font-medium text-[var(--pri)] hover:underline"
+                          >
+                            50%
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                    <div className="relative">
+                      <span className="absolute left-3 top-2 text-xs font-semibold text-[var(--mute)]">
+                        ₹
+                      </span>
+                      <input
+                        id="qr-amount-input"
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        inputMode="decimal"
+                        value={amountInput}
+                        onChange={(e) => setAmountInput(e.target.value)}
+                        placeholder="e.g. 5000"
+                        className={`${inputCls} pl-7 font-inter-num font-semibold`}
+                      />
+                    </div>
+                    {amountError && (
+                      <p className="text-[11px] text-[var(--bad)] mt-1">{amountError}</p>
+                    )}
+                    {!amountError && overBalanceWarning && (
+                      <p className="text-[11px] text-[var(--warn)] mt-1">{overBalanceWarning}</p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label htmlFor="qr-invoice-select" className={labelCls}>
+                      Link Invoice (optional)
+                    </label>
+                    <select
+                      id="qr-invoice-select"
+                      value={selectedInvoiceId}
+                      onChange={(e) => handleSelectInvoice(e.target.value)}
+                      className={inputCls}
+                    >
+                      <option value="">Standalone payment</option>
+                      {collectibleInvoices.map((inv) => (
+                        <option key={inv.id} value={inv.id}>
+                          {inv.invoiceNumber} — {formatClientPrimaryLabel(inv.clientSnapshot)} (
+                          {formatMoney(inv.outstandingBalance, inv.currency)})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {selectedInvoice && selectedInvoice.currency !== 'INR' && (
+                  <p className="text-[11px] text-[var(--warn)]">
+                    This invoice is billed in {selectedInvoice.currency}. Enter the agreed INR amount manually.
+                  </p>
+                )}
+                {parsedAmount !== null && parsedAmount > STANDARD_UPI_TXN_LIMIT && (
+                  <p className="text-[11px] text-[var(--warn)]">
+                    Above ₹1,00,000 standard daily UPI limit — verify your customer&apos;s bank limit.
+                  </p>
+                )}
+
+                <div>
+                  <label htmlFor="qr-description" className={labelCls}>
+                    Payment Note (optional)
+                  </label>
+                  <input
+                    id="qr-description"
+                    type="text"
+                    maxLength={120}
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    placeholder="Invoice payment, advance, or milestone"
+                    className={inputCls}
+                  />
+                </div>
+
+                {!selectedInvoice && (
+                  <label className="flex items-start gap-2 cursor-pointer select-none pt-0.5">
+                    <input
+                      type="checkbox"
+                      checked={rememberCustomAmount}
+                      onChange={(e) => handleToggleRememberAmount(e.target.checked)}
+                      className="mt-0.5 rounded-[4px] border-[var(--line)] accent-[var(--pri)]"
+                    />
+                    <span className="text-[11px] text-[var(--mute)] leading-snug">
+                      Remember amount for new standalone QRs (off by default to prevent accidental reuse)
+                    </span>
+                  </label>
+                )}
+              </section>
+
+              {/* STEP 3: Choose Design (Three Visual Previews Integrated Directly Here) */}
+              <section className="px-4 sm:px-6 py-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className={stepHeadingCls}>
+                    <span className={stepBadgeCls}>3</span>
+                    Choose Design
+                  </h3>
+                  <span className="text-[10.5px] text-[var(--mute)]">
+                    All designs keep a crisp white QR area
+                  </span>
+                </div>
+
+                <UpiTemplateSelector
+                  selectedTemplateId={activeTemplateId}
+                  onSelect={applyTemplate}
+                  onPreview={handlePreviewTemplate}
+                />
+
+                {/* Optional Collapsible Appearance Customization */}
+                <div className="pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setCustomizeOpen((prev) => !prev)}
+                    aria-expanded={customizeOpen}
+                    className="w-full px-3 py-2 rounded-[8px] border border-[var(--line)] bg-[var(--c2)]/50 hover:border-[var(--pri)]/60 flex items-center justify-between gap-2 text-xs font-medium text-[var(--ink)] transition-colors"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--pri)]" />
+                      Customize appearance &amp; card details
+                    </span>
+                    {customizeOpen ? (
+                      <ChevronUp className="w-3.5 h-3.5 text-[var(--mute)]" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5 text-[var(--mute)]" />
+                    )}
+                  </button>
+
+                  {customizeOpen && (
+                    <div className="mt-3 pt-3 border-t border-[var(--line)] space-y-4">
+                      {/* Presentation toggles */}
+                      <div className="divide-y divide-[var(--line)]">
+                        <ToggleRow
+                          label="Show business logo"
+                          checked={config.showBusinessLogo}
+                          onChange={(v) => updateConfig({ showBusinessLogo: v })}
+                        />
+                        <ToggleRow
+                          label="Show business name"
+                          checked={config.showBusinessName}
+                          onChange={(v) => updateConfig({ showBusinessName: v })}
+                        />
+                        <ToggleRow
+                          label="Show UPI ID"
+                          checked={config.showUpiId}
+                          onChange={(v) => updateConfig({ showUpiId: v })}
+                        />
+                        <ToggleRow
+                          label="Show invoice number"
+                          checked={config.showInvoiceNumber}
+                          onChange={(v) => updateConfig({ showInvoiceNumber: v })}
+                        />
+                        <ToggleRow
+                          label="Show payment note"
+                          checked={config.showDescription}
+                          onChange={(v) => updateConfig({ showDescription: v })}
+                        />
+                        <ToggleRow
+                          label="Show payment instructions"
+                          checked={config.showInstructions}
+                          onChange={(v) => updateConfig({ showInstructions: v })}
+                        />
+                        <ToggleRow
+                          label="Show official UPI logo"
+                          checked={config.showUpiLogo}
+                          onChange={(v) => updateConfig({ showUpiLogo: v })}
+                        />
+                        <ToggleRow
+                          label="Show compatible UPI app logos"
+                          description="Google Pay, PhonePe, Paytm & BHIM as compatible examples."
+                          checked={config.showAppLogos}
+                          onChange={(v) => updateConfig({ showAppLogos: v })}
+                        />
+                      </div>
+
+                      {/* Brand accent override & custom colors */}
+                      <div className="pt-3 border-t border-[var(--line)] space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className={labelCls}>Colors</span>
+                          <button
+                            type="button"
+                            onClick={() => applyPreset('brand-custom')}
+                            className="text-[10.5px] font-medium text-[var(--pri)] hover:underline"
+                          >
+                            Use workspace brand accent
+                          </button>
+                        </div>
+                        <ColorPickerRow
+                          label="Card background"
+                          value={config.cardBgColor}
+                          onChange={(v) => updateConfig({ presetId: 'brand-custom', cardBgColor: v })}
+                        />
+                        <ColorPickerRow
+                          label="Accent color"
+                          value={config.accentColor}
+                          onChange={(v) => updateConfig({ presetId: 'brand-custom', accentColor: v })}
+                        />
+                        <ColorPickerRow
+                          label="Text color"
+                          value={config.textColor}
+                          onChange={(v) => updateConfig({ presetId: 'brand-custom', textColor: v })}
+                        />
+                        <ColorPickerRow
+                          label="QR foreground"
+                          value={config.qrFgColor}
+                          onChange={(v) => updateConfig({ presetId: 'brand-custom', qrFgColor: v })}
+                        />
+                        <ColorPickerRow
+                          label="QR background"
+                          value={config.qrBgColor}
+                          onChange={(v) => updateConfig({ presetId: 'brand-custom', qrBgColor: v })}
+                        />
+                        {qrColors.adjusted ? (
+                          <div className="mt-1 p-2.5 rounded-[8px] border border-[var(--warn)]/40 bg-[var(--warn)]/10 text-[11px] text-[var(--warn)] flex items-start gap-2">
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                            <span>
+                              {qrColors.isInverted
+                                ? 'QR foreground must be darker than background. Using high-contrast dark-on-white so apps can scan.'
+                                : `Contrast ratio ${qrColors.contrastRatio}:1 is too low for reliable scanning. Auto-adjusted to safe high contrast.`}
+                            </span>
+                          </div>
+                        ) : (
+                          <p className="text-[11px] text-[var(--ok)] flex items-center gap-1">
+                            <ShieldCheck className="w-3.5 h-3.5" /> Scan contrast{' '}
+                            {qrColors.contrastRatio}:1 (safe)
+                          </p>
+                        )}
+                      </div>
+
+                      {/* Geometry & Logo Position */}
+                      <div className="pt-3 border-t border-[var(--line)] space-y-3">
+                        <div>
+                          <span className={labelCls}>Logo Position</span>
+                          <div className="grid grid-cols-3 gap-1.5">
+                            {(
+                              [
+                                { id: 'top-center', label: 'Top Center' },
+                                { id: 'top-left', label: 'Top Left' },
+                                { id: 'above-qr', label: 'Above QR' },
+                              ] as Array<{ id: UpiQrLogoPosition; label: string }>
+                            ).map((pos) => (
+                              <button
+                                key={pos.id}
+                                type="button"
+                                onClick={() => updateConfig({ logoPosition: pos.id })}
+                                className={`py-1.5 px-2 rounded-[8px] text-[11px] font-medium border transition-colors ${
+                                  config.logoPosition === pos.id
+                                    ? 'border-[var(--pri)] bg-[var(--pri-soft)] text-[var(--pri)]'
+                                    : 'border-[var(--line)] bg-[var(--c2)] text-[var(--mute)]'
+                                }`}
+                              >
+                                {pos.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-3">
+                          <div>
+                            <div className="flex justify-between text-[11px] mb-1">
+                              <span className="text-[var(--ink)] font-medium">Corner Radius</span>
+                              <span className="font-inter-num text-[var(--mute)]">
+                                {config.borderRadius}px
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={8}
+                              max={36}
+                              value={config.borderRadius}
+                              onChange={(e) =>
+                                updateConfig({ borderRadius: Number(e.target.value) })
+                              }
+                              className="w-full accent-[var(--pri)]"
+                            />
+                          </div>
+                          <div>
+                            <div className="flex justify-between text-[11px] mb-1">
+                              <span className="text-[var(--ink)] font-medium">QR Size</span>
+                              <span className="font-inter-num text-[var(--mute)]">
+                                {config.qrSize}px
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={180}
+                              max={280}
+                              step={4}
+                              value={config.qrSize}
+                              onChange={(e) => updateConfig({ qrSize: Number(e.target.value) })}
+                              className="w-full accent-[var(--pri)]"
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Instructions & Footer */}
+                      <div className="pt-3 border-t border-[var(--line)] space-y-3">
+                        <div>
+                          <label htmlFor="qr-inst-heading" className={labelCls}>
+                            Instructions Heading
+                          </label>
+                          <input
+                            id="qr-inst-heading"
+                            type="text"
+                            maxLength={80}
+                            value={config.instructionsHeading}
+                            onChange={(e) =>
+                              updateConfig({ instructionsHeading: e.target.value })
+                            }
+                            placeholder={DEFAULT_UPI_INSTRUCTIONS_HEADING}
+                            className={inputCls}
+                          />
+                        </div>
+                        <div>
+                          <div className="flex items-center justify-between mb-1">
+                            <label
+                              htmlFor="qr-inst-steps"
+                              className="text-[11.5px] font-medium text-[var(--mute)]"
                             >
-                              Full ({formatInrAmount(selectedInvoice.outstandingBalance)})
-                            </button>
-                            <span className="text-[var(--line)]">·</span>
+                              Steps (one per line)
+                            </label>
                             <button
                               type="button"
                               onClick={() =>
-                                setAmountInput(
-                                  String(Math.round(selectedInvoice.outstandingBalance * 50) / 100)
-                                )
+                                updateConfig({
+                                  instructionsHeading: DEFAULT_UPI_INSTRUCTIONS_HEADING,
+                                  instructionsText: DEFAULT_UPI_INSTRUCTIONS_STEPS.join('\n'),
+                                })
                               }
                               className="text-[10.5px] font-medium text-[var(--pri)] hover:underline"
                             >
-                              50%
+                              Restore default steps
                             </button>
                           </div>
-                        )}
-                      </div>
-                      <div className="relative">
-                        <span className="absolute left-3 top-2 text-xs font-semibold text-[var(--mute)]">
-                          ₹
-                        </span>
-                        <input
-                          id="qr-amount-input"
-                          type="number"
-                          step="0.01"
-                          min="0.01"
-                          inputMode="decimal"
-                          value={amountInput}
-                          onChange={(e) => setAmountInput(e.target.value)}
-                          placeholder="e.g. 5000"
-                          className={`${inputCls} pl-7 font-inter-num font-semibold`}
-                        />
-                      </div>
-                      {amountError && (
-                        <p className="text-[11px] text-[var(--bad)] mt-1">{amountError}</p>
-                      )}
-                      {!amountError && overBalanceWarning && (
-                        <p className="text-[11px] text-[var(--warn)] mt-1">{overBalanceWarning}</p>
-                      )}
-                      {parsedAmount !== null && parsedAmount > STANDARD_UPI_TXN_LIMIT && (
-                        <p className="text-[11px] text-[var(--warn)] mt-1">
-                          Above ₹1,00,000 standard daily UPI limit — verify your customer&apos;s bank limit.
+                          <textarea
+                            id="qr-inst-steps"
+                            rows={4}
+                            maxLength={600}
+                            value={config.instructionsText}
+                            onChange={(e) => updateConfig({ instructionsText: e.target.value })}
+                            className={`${inputCls} resize-y leading-relaxed`}
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="qr-footer-text" className={labelCls}>
+                            Optional Footer Text
+                          </label>
+                          <input
+                            id="qr-footer-text"
+                            type="text"
+                            maxLength={160}
+                            value={config.footerText}
+                            onChange={(e) => updateConfig({ footerText: e.target.value })}
+                            placeholder="e.g., Thank you · billing@studio.com"
+                            className={inputCls}
+                          />
+                        </div>
+                        <p className="text-[10.5px] text-[var(--warn)] leading-snug">
+                          Security notice always shown: {UPI_SECURITY_NOTICE}
                         </p>
-                      )}
-                    </div>
-
-                    <div className="pt-2 border-t border-[var(--line)] space-y-3">
-                      <div>
-                        <label htmlFor="qr-upi-id" className={labelCls}>
-                          UPI ID / VPA *
-                        </label>
-                        <input
-                          id="qr-upi-id"
-                          type="text"
-                          value={upiId}
-                          onChange={(e) => setUpiId(e.target.value)}
-                          placeholder="yourbusiness@okaxis"
-                          className={`${inputCls} font-inter-num`}
-                        />
-                        {upiIdError && (
-                          <p className="text-[11px] text-[var(--bad)] mt-1">{upiIdError}</p>
-                        )}
-                      </div>
-
-                      <div>
-                        <label htmlFor="qr-payee-name" className={labelCls}>
-                          Business / Payee Name *
-                        </label>
-                        <input
-                          id="qr-payee-name"
-                          type="text"
-                          maxLength={120}
-                          value={payeeName}
-                          onChange={(e) => setPayeeName(e.target.value)}
-                          placeholder="Your Studio Name"
-                          className={inputCls}
-                        />
-                      </div>
-
-                      <div>
-                        <label htmlFor="qr-description" className={labelCls}>
-                          Payment Description
-                        </label>
-                        <input
-                          id="qr-description"
-                          type="text"
-                          maxLength={120}
-                          value={description}
-                          onChange={(e) => setDescription(e.target.value)}
-                          placeholder="Invoice payment, advance, or milestone"
-                          className={inputCls}
-                        />
-                      </div>
-
-                      <button
-                        type="button"
-                        disabled={savingConfig}
-                        onClick={() => void handleSaveUpiDetails()}
-                        className="w-full py-2 px-3 rounded-[10px] border border-[var(--line)] bg-[var(--c2)] hover:border-[var(--pri)] text-xs font-medium text-[var(--ink)] inline-flex items-center justify-center gap-1.5 disabled:opacity-55 transition-colors"
-                      >
-                        {savingConfig ? <InlineSpinner className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5" />}
-                        {savingConfig ? 'Saving UPI Details...' : 'Save UPI Details to Account'}
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {activeTab === 'branding' && (
-                  <div className="space-y-4">
-                    <div className="p-3.5 rounded-[14px] border border-[var(--line)] bg-[var(--c2)]/40 space-y-3">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-semibold text-[var(--ink)]">Business Logo</span>
-                        <input
-                          ref={fileInputRef}
-                          type="file"
-                          accept="image/png,image/jpeg,image/webp"
-                          onChange={handleLogoUpload}
-                          className="hidden"
-                        />
-                      </div>
-
-                      <div className="flex items-center gap-3">
-                        <div className="w-16 h-16 rounded-[12px] border border-[var(--line)] bg-white grid place-items-center overflow-hidden shrink-0">
-                          {customLogoDataUrl ? (
-                            <img
-                              src={customLogoDataUrl}
-                              alt="Business logo"
-                              className="w-full h-full object-contain p-1.5"
-                            />
-                          ) : (
-                            <Upload className="w-5 h-5 text-[#94A3B8]" />
-                          )}
-                        </div>
-                        <div className="flex flex-col gap-1.5 min-w-0">
-                          <button
-                            type="button"
-                            disabled={logoUploading}
-                            onClick={() => fileInputRef.current?.click()}
-                            className="px-3 py-1.5 rounded-full text-xs font-medium bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center gap-1.5 w-fit disabled:opacity-60"
-                          >
-                            {logoUploading ? (
-                              <InlineSpinner className="w-3.5 h-3.5" />
-                            ) : (
-                              <Upload className="w-3.5 h-3.5" />
-                            )}
-                            {customLogoDataUrl ? 'Replace Logo' : 'Upload Logo'}
-                          </button>
-                          {customLogoDataUrl && (
-                            <button
-                              type="button"
-                              onClick={() => void handleRemoveLogo()}
-                              className="text-[11px] font-medium text-[var(--bad)] hover:underline inline-flex items-center gap-1 w-fit"
-                            >
-                              <Trash2 className="w-3 h-3" /> Hide / Remove from card
-                            </button>
-                          )}
-                          <span className="text-[10.5px] text-[var(--mute)]">
-                            PNG, JPEG, or WebP · auto-compressed
-                          </span>
-                        </div>
                       </div>
                     </div>
-
-                    <div className="divide-y divide-[var(--line)]">
-                      <ToggleRow
-                        label="Show business logo"
-                        checked={config.showBusinessLogo}
-                        onChange={(v) => updateConfig({ showBusinessLogo: v })}
-                      />
-                      <ToggleRow
-                        label="Show business name"
-                        checked={config.showBusinessName}
-                        onChange={(v) => updateConfig({ showBusinessName: v })}
-                      />
-                      <ToggleRow
-                        label="Show UPI ID"
-                        checked={config.showUpiId}
-                        onChange={(v) => updateConfig({ showUpiId: v })}
-                      />
-                      <ToggleRow
-                        label="Show invoice number"
-                        checked={config.showInvoiceNumber}
-                        onChange={(v) => updateConfig({ showInvoiceNumber: v })}
-                      />
-                      <ToggleRow
-                        label="Show payment description"
-                        checked={config.showDescription}
-                        onChange={(v) => updateConfig({ showDescription: v })}
-                      />
-                      <ToggleRow
-                        label="Show payment instructions"
-                        checked={config.showInstructions}
-                        onChange={(v) => updateConfig({ showInstructions: v })}
-                      />
-                      <ToggleRow
-                        label="Show official UPI logo"
-                        checked={config.showUpiLogo}
-                        onChange={(v) => updateConfig({ showUpiLogo: v })}
-                      />
-                      <ToggleRow
-                        label="Show compatible UPI app logos"
-                        description="Displays Google Pay, PhonePe, Paytm & BHIM as example compatible apps."
-                        checked={config.showAppLogos}
-                        onChange={(v) => updateConfig({ showAppLogos: v })}
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {activeTab === 'design' && (
-                  <div className="space-y-5">
-                    <div>
-                      <span className={labelCls}>Card Style Preset</span>
-                      <div className="grid grid-cols-2 gap-2 mt-1.5">
-                        {UPI_QR_PRESETS.map((preset) => {
-                          const active = config.presetId === preset.id;
-                          return (
-                            <button
-                              key={preset.id}
-                              type="button"
-                              onClick={() => applyPreset(preset.id)}
-                              className={`p-2.5 rounded-[12px] border text-left transition-all ${
-                                active
-                                  ? 'border-[var(--pri)] bg-[color-mix(in_srgb,var(--pri)_10%,transparent)]'
-                                  : 'border-[var(--line)] bg-[var(--c2)]/40 hover:border-[var(--pri)]/50'
-                              }`}
-                            >
-                              <div className="flex items-center gap-2 mb-1">
-                                <span
-                                  className="w-4 h-4 rounded-full border border-black/15 shrink-0"
-                                  style={{ backgroundColor: preset.cardBgColor }}
-                                />
-                                <span
-                                  className="w-2.5 h-2.5 rounded-full shrink-0"
-                                  style={{ backgroundColor: preset.accentColor }}
-                                />
-                                <span className="text-[11.5px] font-semibold text-[var(--ink)] truncate">
-                                  {preset.label}
-                                </span>
-                              </div>
-                              <p className="text-[10.5px] text-[var(--mute)] leading-tight">
-                                {preset.description}
-                              </p>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    <div className="pt-3 border-t border-[var(--line)] space-y-1">
-                      <span className={labelCls}>Colors</span>
-                      <ColorPickerRow
-                        label="Card background"
-                        value={config.cardBgColor}
-                        onChange={(v) => updateConfig({ presetId: 'brand-custom', cardBgColor: v })}
-                      />
-                      <ColorPickerRow
-                        label="Accent color"
-                        value={config.accentColor}
-                        onChange={(v) => updateConfig({ presetId: 'brand-custom', accentColor: v })}
-                      />
-                      <ColorPickerRow
-                        label="Text color"
-                        value={config.textColor}
-                        onChange={(v) => updateConfig({ presetId: 'brand-custom', textColor: v })}
-                      />
-                      <ColorPickerRow
-                        label="QR foreground"
-                        value={config.qrFgColor}
-                        onChange={(v) => updateConfig({ presetId: 'brand-custom', qrFgColor: v })}
-                      />
-                      <ColorPickerRow
-                        label="QR background"
-                        value={config.qrBgColor}
-                        onChange={(v) => updateConfig({ presetId: 'brand-custom', qrBgColor: v })}
-                      />
-                      {qrColors.adjusted ? (
-                        <div className="mt-2 p-2.5 rounded-[10px] border border-[var(--warn)]/40 bg-[var(--warn)]/10 text-[11px] text-[var(--warn)] flex items-start gap-2">
-                          <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                          <span>
-                            {qrColors.isInverted
-                              ? 'QR foreground must be darker than background. Using high-contrast dark-on-white so apps can scan.'
-                              : `Contrast ratio ${qrColors.contrastRatio}:1 is too low for reliable scanning. Auto-adjusted to safe high contrast.`}
-                          </span>
-                        </div>
-                      ) : qrColors.isLowContrast ? (
-                        <p className="mt-1 text-[11px] text-[var(--warn)]">
-                          Contrast {qrColors.contrastRatio}:1 — darker QR dots recommended for dim cameras.
-                        </p>
-                      ) : (
-                        <p className="mt-1 text-[11px] text-[var(--ok)] flex items-center gap-1">
-                          <ShieldCheck className="w-3.5 h-3.5" /> Scan contrast {qrColors.contrastRatio}:1 (safe)
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="pt-3 border-t border-[var(--line)] space-y-3.5">
-                      <div>
-                        <div className="flex justify-between text-xs mb-1">
-                          <span className="text-[var(--ink)] font-medium">Logo Position</span>
-                        </div>
-                        <div className="grid grid-cols-3 gap-1.5">
-                          {(
-                            [
-                              { id: 'top-center', label: 'Top Center' },
-                              { id: 'top-left', label: 'Top Left' },
-                              { id: 'above-qr', label: 'Above QR' },
-                            ] as Array<{ id: UpiQrLogoPosition; label: string }>
-                          ).map((pos) => (
-                            <button
-                              key={pos.id}
-                              type="button"
-                              onClick={() => updateConfig({ logoPosition: pos.id })}
-                              className={`py-1.5 px-2 rounded-[9px] text-[11px] font-medium border transition-colors ${
-                                config.logoPosition === pos.id
-                                  ? 'border-[var(--pri)] bg-[color-mix(in_srgb,var(--pri)_12%,transparent)] text-[var(--pri)]'
-                                  : 'border-[var(--line)] bg-[var(--c2)] text-[var(--mute)]'
-                              }`}
-                            >
-                              {pos.label}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
-                      <div>
-                        <div className="flex justify-between text-xs mb-1">
-                          <span className="text-[var(--ink)] font-medium">Border Radius</span>
-                          <span className="font-inter-num text-[var(--mute)]">{config.borderRadius}px</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={8}
-                          max={36}
-                          value={config.borderRadius}
-                          onChange={(e) => updateConfig({ borderRadius: Number(e.target.value) })}
-                          className="w-full accent-[var(--pri)]"
-                        />
-                      </div>
-
-                      <div>
-                        <div className="flex justify-between text-xs mb-1">
-                          <span className="text-[var(--ink)] font-medium">QR Code Size</span>
-                          <span className="font-inter-num text-[var(--mute)]">{config.qrSize}px</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={180}
-                          max={280}
-                          step={4}
-                          value={config.qrSize}
-                          onChange={(e) => updateConfig({ qrSize: Number(e.target.value) })}
-                          className="w-full accent-[var(--pri)]"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {activeTab === 'instructions' && (
-                  <div className="space-y-4">
-                    <div>
-                      <label htmlFor="qr-inst-heading" className={labelCls}>
-                        Instructions Heading
-                      </label>
-                      <input
-                        id="qr-inst-heading"
-                        type="text"
-                        maxLength={80}
-                        value={config.instructionsHeading}
-                        onChange={(e) => updateConfig({ instructionsHeading: e.target.value })}
-                        placeholder={DEFAULT_UPI_INSTRUCTIONS_HEADING}
-                        className={inputCls}
-                      />
-                    </div>
-
-                    <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <label htmlFor="qr-inst-steps" className="text-[11.5px] font-medium text-[var(--mute)]">
-                          Steps (one per line)
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateConfig({
-                              instructionsHeading: DEFAULT_UPI_INSTRUCTIONS_HEADING,
-                              instructionsText: DEFAULT_UPI_INSTRUCTIONS_STEPS.join('\n'),
-                            })
-                          }
-                          className="text-[10.5px] font-medium text-[var(--pri)] hover:underline"
-                        >
-                          Restore default steps
-                        </button>
-                      </div>
-                      <textarea
-                        id="qr-inst-steps"
-                        rows={6}
-                        maxLength={600}
-                        value={config.instructionsText}
-                        onChange={(e) => updateConfig({ instructionsText: e.target.value })}
-                        className={`${inputCls} resize-y leading-relaxed`}
-                      />
-                    </div>
-
-                    <div className="p-3 rounded-[12px] border border-[var(--warn)]/35 bg-[var(--warn)]/10 text-[11px] text-[var(--warn)] leading-snug">
-                      <strong className="block mb-0.5">Security Notice (always included):</strong>
-                      {UPI_SECURITY_NOTICE}
-                    </div>
-
-                    <div>
-                      <label htmlFor="qr-footer-text" className={labelCls}>
-                        Optional Footer Text
-                      </label>
-                      <input
-                        id="qr-footer-text"
-                        type="text"
-                        maxLength={160}
-                        value={config.footerText}
-                        onChange={(e) => updateConfig({ footerText: e.target.value })}
-                        placeholder="e.g., Thank you for your business · billing@studio.com"
-                        className={inputCls}
-                      />
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Save Default Design Footer */}
-              <div className="shrink-0 px-4 py-3 border-t border-[var(--line)] bg-[var(--c2)]/40 flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={savingPrefs}
-                  onClick={() => void handleSaveDesignPrefs()}
-                  className="flex-1 py-2 px-3 rounded-full text-xs font-medium border border-[var(--line)] bg-[var(--card)] hover:border-[var(--pri)] text-[var(--ink)] inline-flex items-center justify-center gap-1.5 disabled:opacity-55 transition-colors"
-                >
-                  {savingPrefs ? (
-                    <InlineSpinner className="w-3.5 h-3.5" />
-                  ) : (
-                    <Save className="w-3.5 h-3.5 text-[var(--pri)]" />
                   )}
-                  {savingPrefs ? 'Saving Defaults...' : 'Save Design as Default'}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleResetCustomization}
-                  className="sm:hidden p-2 rounded-full border border-[var(--line)] bg-[var(--card)] text-[var(--mute)]"
-                  title="Reset customization"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                </button>
-              </div>
+                </div>
+
+                {/* Preferences Action Row */}
+                <div className="pt-2 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={savingPrefs}
+                    onClick={() => void handleSavePreferences()}
+                    className="flex-1 min-w-[160px] py-2 px-3 rounded-[8px] text-xs font-medium border border-[var(--line)] bg-[var(--card)] hover:border-[var(--pri)] text-[var(--ink)] inline-flex items-center justify-center gap-1.5 disabled:opacity-55 transition-colors"
+                  >
+                    {savingPrefs ? (
+                      <InlineSpinner className="w-3.5 h-3.5" />
+                    ) : (
+                      <Save className="w-3.5 h-3.5 text-[var(--pri)]" />
+                    )}
+                    {savingPrefs ? 'Saving...' : 'Save preferences'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleResetToDefaults}
+                    className="py-2 px-3 rounded-[8px] text-xs font-medium border border-[var(--line)] bg-[var(--c2)] text-[var(--mute)] hover:text-[var(--ink)] hover:border-[var(--pri)] inline-flex items-center gap-1.5 transition-colors"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" /> Reset to defaults
+                  </button>
+                </div>
+              </section>
             </div>
 
-            {/* RIGHT: Live Preview Stage & Actions */}
+            {/* RIGHT COLUMN: Step 4 (Live QR Preview) & Step 5 (Generate & Download Actions) */}
             <div
-              className={`lg:col-span-7 flex flex-col min-h-0 h-full overflow-hidden bg-[color-mix(in_srgb,var(--c2)_75%,var(--bg))] ${
-                mobileView === 'configure' ? 'hidden lg:flex' : 'flex'
-              }`}
+              ref={previewSectionRef}
+              className="lg:col-span-6 flex flex-col min-h-0 lg:h-full bg-[color-mix(in_srgb,var(--c2)_75%,var(--bg))] border-t lg:border-t-0 border-[var(--line)]"
             >
-              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-6 py-5">
-                <div className="w-full flex flex-col items-center pb-2">
+              <div className="px-4 sm:px-6 pt-4 pb-1 flex items-center justify-between gap-2 shrink-0">
+                <h3 className={stepHeadingCls}>
+                  <span className={stepBadgeCls}>4</span>
+                  Live QR Preview
+                </h3>
+                <span className="text-[11px] font-medium text-[var(--mute)]">
+                  {UPI_QR_TEMPLATES.find((t) => t.id === activeTemplateId)?.label}
+                </span>
+              </div>
+
+              <div className="flex-1 lg:min-h-0 lg:overflow-y-auto overscroll-contain px-4 sm:px-6 py-4">
+                <div className="w-full flex flex-col items-center">
                   <UpiQrPaymentCard
                     config={config}
                     amount={parsedAmount}
@@ -1341,20 +1503,36 @@ export const UpiQrGeneratorModal: React.FC<UpiQrGeneratorModalProps> = ({
                     qrLoading={qrLoading}
                     qrError={qrError}
                   />
-                  <p className="text-[10.5px] text-[var(--mute)] mt-3 text-center max-w-[360px] shrink-0">
-                    Compatible UPI app logos are shown as examples only. Scan test before printing large standees.
+                  <p className="text-[10.5px] text-[var(--mute)] mt-3 text-center max-w-[360px]">
+                    Compatible UPI app logos are shown as examples only. Spot-check a phone scan before printing standees.
                   </p>
                 </div>
               </div>
 
-              {/* Action Bar */}
-              <div className="shrink-0 px-4 sm:px-5 py-3.5 border-t border-[var(--line)] bg-[var(--card)] space-y-2.5">
+              {/* STEP 5: Generate & Download Actions */}
+              <div className="shrink-0 px-4 sm:px-6 py-3.5 border-t border-[var(--line)] bg-[var(--card)] space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className={stepHeadingCls}>
+                    <span className={stepBadgeCls}>5</span>
+                    Generate &amp; Download
+                  </h3>
+                  <button
+                    type="button"
+                    disabled={!qrReady || savingRequest}
+                    onClick={() => void handleSaveAsPendingRequest()}
+                    className="text-[11px] font-medium text-[var(--pri)] hover:underline inline-flex items-center gap-1 disabled:opacity-45 whitespace-nowrap"
+                  >
+                    {savingRequest && <InlineSpinner className="w-3 h-3" />}
+                    Track as &ldquo;Awaiting payment&rdquo;
+                  </button>
+                </div>
+
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     disabled={!qrReady || downloading}
                     onClick={() => void handleDownloadPng()}
-                    className="flex-1 min-w-[140px] py-2.5 px-4 rounded-full text-xs font-semibold bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center justify-center gap-1.5 disabled:opacity-50 transition-colors whitespace-nowrap"
+                    className="flex-1 min-w-[140px] py-2.5 px-4 rounded-[8px] text-xs font-semibold bg-[var(--pri)] hover:bg-[var(--pri-h)] text-[var(--on)] inline-flex items-center justify-center gap-1.5 disabled:opacity-50 transition-colors whitespace-nowrap"
                   >
                     {downloading ? (
                       <InlineSpinner className="w-3.5 h-3.5" />
@@ -1367,20 +1545,20 @@ export const UpiQrGeneratorModal: React.FC<UpiQrGeneratorModalProps> = ({
                     type="button"
                     disabled={!cleanUpiId}
                     onClick={() => void handleCopyUpi()}
-                    className="py-2.5 px-3.5 rounded-full text-xs font-medium border border-[var(--line)] bg-[var(--c2)] hover:border-[var(--pri)] text-[var(--ink)] inline-flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+                    className="py-2.5 px-3 rounded-[8px] text-xs font-medium border border-[var(--line)] bg-[var(--c2)] hover:border-[var(--pri)] text-[var(--ink)] inline-flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
                   >
                     {copiedUpi ? (
                       <Check className="w-3.5 h-3.5 text-[var(--ok)]" />
                     ) : (
                       <Copy className="w-3.5 h-3.5" />
                     )}
-                    {copiedUpi ? 'Copied' : 'Copy UPI ID'}
+                    {copiedUpi ? 'Copied' : 'Copy UPI'}
                   </button>
                   <button
                     type="button"
                     disabled={!qrReady || sharing}
                     onClick={() => void handleShareCard()}
-                    className="py-2.5 px-3.5 rounded-full text-xs font-medium border border-[var(--line)] bg-[var(--c2)] hover:border-[var(--pri)] text-[var(--ink)] inline-flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+                    className="py-2.5 px-3 rounded-[8px] text-xs font-medium border border-[var(--line)] bg-[var(--c2)] hover:border-[var(--pri)] text-[var(--ink)] inline-flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
                   >
                     {sharing ? (
                       <InlineSpinner className="w-3.5 h-3.5" />
@@ -1393,7 +1571,7 @@ export const UpiQrGeneratorModal: React.FC<UpiQrGeneratorModalProps> = ({
                     type="button"
                     disabled={!qrReady}
                     onClick={() => setPrintingQr(true)}
-                    className="py-2.5 px-3.5 rounded-full text-xs font-medium border border-[var(--line)] bg-[var(--c2)] hover:border-[var(--pri)] text-[var(--ink)] inline-flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+                    className="py-2.5 px-3 rounded-[8px] text-xs font-medium border border-[var(--line)] bg-[var(--c2)] hover:border-[var(--pri)] text-[var(--ink)] inline-flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
                   >
                     <Printer className="w-3.5 h-3.5" />
                     Print
@@ -1402,27 +1580,17 @@ export const UpiQrGeneratorModal: React.FC<UpiQrGeneratorModalProps> = ({
                     type="button"
                     disabled={!upiUri || qrLoading}
                     title="Regenerate QR code"
+                    aria-label="Regenerate QR code"
                     onClick={() => setRegenNonce((n) => n + 1)}
-                    className="p-2.5 rounded-full border border-[var(--line)] bg-[var(--c2)] hover:border-[var(--pri)] text-[var(--mute)] hover:text-[var(--ink)] disabled:opacity-45"
+                    className="p-2.5 rounded-[8px] border border-[var(--line)] bg-[var(--c2)] hover:border-[var(--pri)] text-[var(--mute)] hover:text-[var(--ink)] disabled:opacity-45"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${qrLoading ? 'animate-spin' : ''}`} />
                   </button>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                  <span className="text-[var(--mute)]">
-                    Generating a QR never marks an invoice paid automatically.
-                  </span>
-                  <button
-                    type="button"
-                    disabled={!qrReady || savingRequest}
-                    onClick={() => void handleSaveAsPendingRequest()}
-                    className="font-medium text-[var(--pri)] hover:underline inline-flex items-center gap-1 disabled:opacity-45 whitespace-nowrap"
-                  >
-                    {savingRequest && <InlineSpinner className="w-3 h-3" />}
-                    Track as &ldquo;Awaiting payment&rdquo;
-                  </button>
-                </div>
+                <p className="text-[10.5px] text-[var(--mute)]">
+                  Generating a QR never marks an invoice paid automatically.
+                </p>
               </div>
             </div>
           </div>
@@ -1447,6 +1615,7 @@ export const UpiQrGeneratorModal: React.FC<UpiQrGeneratorModalProps> = ({
           </div>
         </ModalPortal>
       )}
+
       <ConfirmDialog
         open={confirmDiscardOpen}
         title="Discard unsaved QR changes?"

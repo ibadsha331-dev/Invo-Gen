@@ -41,19 +41,27 @@ service cloud.firestore {
     }
 
     function ownsClient(clientId) {
-      return exists(/databases/$(database)/documents/clients/$(clientId))
-        && get(/databases/$(database)/documents/clients/$(clientId)).data.ownerId == request.auth.uid;
+      let clientDoc = get(/databases/$(database)/documents/clients/$(clientId));
+      return clientDoc != null && clientDoc.data.ownerId == request.auth.uid;
     }
 
     function ownsInvoice(invoiceId) {
-      return exists(/databases/$(database)/documents/invoices/$(invoiceId))
-        && get(/databases/$(database)/documents/invoices/$(invoiceId)).data.ownerId == request.auth.uid;
+      let invoiceDoc = get(/databases/$(database)/documents/invoices/$(invoiceId));
+      return invoiceDoc != null && invoiceDoc.data.ownerId == request.auth.uid;
     }
 
     function canCreateInvoiceItem(invoiceId) {
-      return existsAfter(/databases/$(database)/documents/invoices/$(invoiceId))
-        && getAfter(/databases/$(database)/documents/invoices/$(invoiceId)).data.ownerId == request.auth.uid
-        && getAfter(/databases/$(database)/documents/invoices/$(invoiceId)).data.status != 'Cancelled';
+      let invoiceDoc = getAfter(/databases/$(database)/documents/invoices/$(invoiceId));
+      return invoiceDoc != null
+        && invoiceDoc.data.ownerId == request.auth.uid
+        && invoiceDoc.data.status != 'Cancelled';
+    }
+
+    function canModifyInvoiceItem(invoiceId) {
+      let invoiceDoc = get(/databases/$(database)/documents/invoices/$(invoiceId));
+      return invoiceDoc != null
+        && invoiceDoc.data.ownerId == request.auth.uid
+        && invoiceDoc.data.status != 'Cancelled';
     }
 
     // --- Entity Validation Blueprints ---
@@ -87,14 +95,19 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidSalutation(s) {
+      return s in ['Mr.', 'Mrs.', 'Ms.', 'Miss', 'Dr.', 'Prof.', 'Mx.', 'None'];
+    }
+
     function isValidClient(data) {
       return data.keys().hasAll(['ownerId', 'name', 'archived', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
-          'ownerId', 'name', 'company', 'email', 'phone',
+          'ownerId', 'salutation', 'name', 'company', 'email', 'phone',
           'billingAddress', 'country', 'taxNumber', 'notes', 'archived',
           'createdAt', 'updatedAt'
         ])
         && isValidOwner(data)
+        && (!('salutation' in data) || isValidSalutation(data.salutation))
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
         && (!('company' in data) || (data.company is string && data.company.size() <= 160))
         && (!('email' in data) || (data.email is string && data.email.size() <= 200))
@@ -372,8 +385,8 @@ service cloud.firestore {
     }
 
     function ownsPayment(paymentId) {
-      return exists(/databases/$(database)/documents/payments/$(paymentId))
-        && get(/databases/$(database)/documents/payments/$(paymentId)).data.ownerId == request.auth.uid;
+      let paymentDoc = get(/databases/$(database)/documents/payments/$(paymentId));
+      return paymentDoc != null && paymentDoc.data.ownerId == request.auth.uid;
     }
 
     function isValidTransaction(data) {
@@ -583,7 +596,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'name', 'company', 'email', 'phone', 'billingAddress',
+          'salutation', 'name', 'company', 'email', 'phone', 'billingAddress',
           'country', 'taxNumber', 'notes', 'archived', 'updatedAt'
         ]);
       allow delete: if isVerified() && isValidId(clientId) && existing().ownerId == request.auth.uid;
@@ -662,8 +675,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && canCreateInvoiceItem(invoiceId);
         allow update: if isVerified() && isValidId(invoiceId) && isValidId(itemId)
-          && get(/databases/$(database)/documents/invoices/$(invoiceId)).data.ownerId == request.auth.uid
-          && get(/databases/$(database)/documents/invoices/$(invoiceId)).data.status != 'Cancelled'
+          && canModifyInvoiceItem(invoiceId)
           && isValidInvoiceItem(incoming(), invoiceId)
           && incoming().ownerId == existing().ownerId
           && incoming().invoiceId == existing().invoiceId
@@ -674,11 +686,11 @@ service cloud.firestore {
             'discountType', 'discountValue', 'taxRate', 'lineTotal', 'updatedAt'
           ]);
         allow delete: if isVerified() && isValidId(invoiceId) && isValidId(itemId)
-          && get(/databases/$(database)/documents/invoices/$(invoiceId)).data.ownerId == request.auth.uid
           && (
-            get(/databases/$(database)/documents/invoices/$(invoiceId)).data.status != 'Cancelled'
+            canModifyInvoiceItem(invoiceId)
             || (
-              exists(/databases/$(database)/documents/users/$(request.auth.uid))
+              ownsInvoice(invoiceId)
+              && exists(/databases/$(database)/documents/users/$(request.auth.uid))
               && !existsAfter(/databases/$(database)/documents/users/$(request.auth.uid))
             )
           );
