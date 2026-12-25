@@ -37,12 +37,12 @@ import {
   deleteUpiPaymentRequestFirestore,
   editPaymentAtomicFirestore,
   ensureFirestoreUserBootstrap,
-  fetchWorkspaceDataset,
+  fetchWorkspaceDatasetDetailed,
   importClientsBatchFirestore,
   importInvoicesBatchFirestore,
   markAllNotificationsReadFirestore,
   markNotificationReadFirestore,
-  markUpiPaymentRequestPaidFirestore,
+  markUpiPaymentRequestPaidAtomicFirestore,
   recordPaymentAtomicFirestore,
   resetCloudWorkspaceFirestore,
   saveClientFirestore,
@@ -55,7 +55,7 @@ import {
   upsertBusinessProfileFirestore,
   upsertSettingsFirestore,
 } from '../lib/firestoreDb';
-import { sanitizeDocId } from '../lib/firestoreMappers';
+import { deriveDeterministicUpiPaymentIds, sanitizeDocId } from '../lib/firestoreMappers';
 import { generateId } from '../lib/ids';
 import { cleanColorThemeForStorage, normalizeTemplateId } from '../lib/invoiceColors';
 import {
@@ -160,7 +160,13 @@ interface AppDataContextValue {
   ) => Promise<Invoice>;
   importInvoices: (
     rows: ParsedInvoiceImportRow[]
-  ) => Promise<{ imported: number; skipped: number; clientsCreated: number }>;
+  ) => Promise<{
+    imported: number;
+    skipped: number;
+    clientsCreated: number;
+    failed: number;
+    failureReasons: string[];
+  }>;
   updateInvoiceStatus: (invoiceId: string, status: InvoiceStatus) => Promise<void>;
   updateInvoiceTemplate: (invoiceId: string, templateId: InvoiceTemplateId) => Promise<void>;
   updateInvoiceAppearance: (
@@ -490,7 +496,8 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const run = (async () => {
         try {
           if (authMode === 'cloud' && cloudUser) {
-            const loaded = await fetchWorkspaceDataset(cloudUser.uid);
+            const { data: loaded, errors: loadErrors, failedCollections } =
+              await fetchWorkspaceDatasetDetailed(cloudUser.uid);
             if (token !== refreshTokenRef.current) return;
 
             const emptyBase = createEmptyCloudWorkspace(
@@ -501,6 +508,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
             setDataset((prev) => {
               const sameOwner = prev.businessProfile.ownerId === cloudUser.uid;
+              const failedSet = new Set(failedCollections);
               return {
                 businessProfile:
                   loaded.businessProfile ??
@@ -510,15 +518,50 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
                   : sameOwner
                     ? prev.settings
                     : emptyBase.settings,
-                clients: loaded.clients ?? [],
-                invoices: loaded.invoices ?? [],
-                payments: loaded.payments ?? [],
-                upiPaymentRequests: loaded.upiPaymentRequests ?? [],
-                transactions: loaded.transactions ?? [],
-                notifications: loaded.notifications ?? [],
-                activityLogs: loaded.activityLogs ?? [],
+                clients: failedSet.has('clients')
+                  ? sameOwner ? prev.clients : []
+                  : (loaded.clients ?? []),
+                invoices: failedSet.has('invoices')
+                  ? sameOwner ? prev.invoices : []
+                  : (loaded.invoices ?? []),
+                payments: failedSet.has('payments')
+                  ? sameOwner ? prev.payments : []
+                  : (loaded.payments ?? []),
+                upiPaymentRequests: failedSet.has('upiPaymentRequests')
+                  ? sameOwner ? prev.upiPaymentRequests : []
+                  : (loaded.upiPaymentRequests ?? []),
+                transactions: failedSet.has('transactions')
+                  ? sameOwner ? prev.transactions : []
+                  : (loaded.transactions ?? []),
+                notifications: failedSet.has('notifications')
+                  ? sameOwner ? prev.notifications : []
+                  : (loaded.notifications ?? []),
+                activityLogs: failedSet.has('activityLogs')
+                  ? sameOwner ? prev.activityLogs : []
+                  : (loaded.activityLogs ?? []),
               };
             });
+
+            if (loadErrors.length > 0) {
+              const summary = loadErrors
+                .slice(0, 3)
+                .map((e) => `${e.path}${e.code ? ` (${e.code})` : ''}`)
+                .join(', ');
+              const extra = loadErrors.length > 3 ? ` +${loadErrors.length - 3} more` : '';
+              const hasPermissionDenied = loadErrors.some((e) => e.isPermissionDenied);
+              if (!syncWarnedRef.current) {
+                syncWarnedRef.current = true;
+                pushToast({
+                  title: hasPermissionDenied
+                    ? 'Some workspace data could not be loaded (permission denied)'
+                    : 'Partial workspace sync warning',
+                  description: `Loaded available data, but failed to read: ${summary}${extra}.`,
+                  variant: 'warning',
+                });
+              }
+            } else {
+              syncWarnedRef.current = false;
+            }
           } else if (authMode === 'sandbox') {
             const epoch = sandboxSessionEpochRef.current;
             await new Promise<void>((resolve) =>
@@ -581,7 +624,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         if (isNewUser) {
           setIsNewUserSession(true);
         }
-        const loaded = await fetchWorkspaceDataset(cloudUser.uid);
+        const { data: loaded, errors: loadErrors } = await fetchWorkspaceDatasetDetailed(cloudUser.uid);
         if (!active) return;
 
         setDataset({
@@ -595,6 +638,27 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           notifications: loaded.notifications ?? [],
           activityLogs: loaded.activityLogs ?? [],
         });
+
+        if (loadErrors.length > 0) {
+          const summary = loadErrors
+            .slice(0, 3)
+            .map((e) => `${e.path}${e.code ? ` (${e.code})` : ''}`)
+            .join(', ');
+          const extra = loadErrors.length > 3 ? ` +${loadErrors.length - 3} more` : '';
+          const hasPermissionDenied = loadErrors.some((e) => e.isPermissionDenied);
+          if (!syncWarnedRef.current) {
+            syncWarnedRef.current = true;
+            pushToast({
+              title: hasPermissionDenied
+                ? 'Some workspace data could not be loaded (permission denied)'
+                : 'Partial workspace load warning',
+              description: `Available records are loaded, but failed to read: ${summary}${extra}.`,
+              variant: 'warning',
+            });
+          }
+        } else {
+          syncWarnedRef.current = false;
+        }
 
         unsubscribeRealtime = subscribeWorkspaceRealtime(cloudUser.uid, {
           onPatch: (patch) => {
@@ -667,18 +731,25 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, [cloudUser]);
 
   const appendActivityLog = useCallback(
-    async (entry: Omit<ActivityLog, 'id' | 'ownerId' | 'createdAt'>) => {
+    async (entry: Omit<ActivityLog, 'id' | 'ownerId' | 'createdAt'>): Promise<void> => {
       const id = generateId('act');
       const now = new Date().toISOString();
       if (authMode === 'cloud' && cloudUser) {
-        setDataset((prev) => ({
-          ...prev,
-          activityLogs: [
-            { id, ownerId: cloudUser.uid, ...entry, createdAt: now },
-            ...prev.activityLogs,
-          ].slice(0, 100),
-        }));
-        await appendActivityLogFirestore(cloudUser.uid, { id, ...entry });
+        const result = await appendActivityLogFirestore(cloudUser.uid, { id, ...entry });
+        if (result.ok) {
+          setDataset((prev) => ({
+            ...prev,
+            activityLogs: [
+              { id, ownerId: cloudUser.uid, ...entry, createdAt: now },
+              ...prev.activityLogs,
+            ].slice(0, 100),
+          }));
+        } else {
+          console.warn(
+            `Activity log could not be saved for ${entry.action} (primary action succeeded):`,
+            result.error
+          );
+        }
       } else if (authMode === 'sandbox' && sandboxActiveRef.current) {
         updateSandboxDataset((prev) => ({
           ...prev,
@@ -1476,7 +1547,10 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
       if (authMode === 'cloud') {
         requireCloudUid();
-        await updateInvoiceStatusFirestore(invoiceId, status);
+        await updateInvoiceStatusFirestore(invoiceId, status, {
+          previousStatus: target.status,
+          ownerId: target.ownerId,
+        });
         setDataset((prev) => ({
           ...prev,
           invoices: prev.invoices.map((i) => (i.id === invoiceId ? { ...i, status } : i)),
@@ -1717,7 +1791,13 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const importInvoices = useCallback(
     async (
       rows: ParsedInvoiceImportRow[]
-    ): Promise<{ imported: number; skipped: number; clientsCreated: number }> => {
+    ): Promise<{
+      imported: number;
+      skipped: number;
+      clientsCreated: number;
+      failed: number;
+      failureReasons: string[];
+    }> => {
       if (authMode === 'guest') {
         throw new Error('Sign in or start Demo Mode to import documents.');
       }
@@ -1970,7 +2050,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
             skipped > 0 ? `${skipped} duplicate invoice numbers were skipped.` : undefined,
           variant: 'info',
         });
-        return { imported: 0, skipped, clientsCreated: 0 };
+        return { imported: 0, skipped, clientsCreated: 0, failed: 0, failureReasons: [] };
       }
 
       const settingsPatch: Partial<Pick<ApplicationSettings, 'nextInvoiceNumber' | 'nextQuoteNumber'>> = {};
@@ -2013,7 +2093,15 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
               ? { ...prev.settings, ...settingsPatch }
               : prev.settings,
         }));
-        if (!applied) return { imported: 0, skipped, clientsCreated: 0 };
+        if (!applied) {
+          return {
+            imported: 0,
+            skipped,
+            clientsCreated: 0,
+            failed: newInvoices.length,
+            failureReasons: ['Sandbox session changed before import could finish.'],
+          };
+        }
       }
 
       await appendActivityLog({
@@ -2039,7 +2127,13 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
             .join(' · ') || undefined,
         variant: 'success',
       });
-      return { imported: newInvoices.length, skipped, clientsCreated: newClients.length };
+      return {
+        imported: newInvoices.length,
+        skipped,
+        clientsCreated: newClients.length,
+        failed: 0,
+        failureReasons: [],
+      };
     },
     [
       authMode,
@@ -2676,59 +2770,218 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         throw new Error('Add a client before recording a standalone verified UPI payment.');
       }
 
-      const recorded = await recordPayment({
-        invoiceId: linkedInv ? linkedInv.id : '',
-        invoiceNumber: linkedInv ? linkedInv.invoiceNumber : '',
-        clientId: linkedInv ? linkedInv.clientId : fallbackClient!.id,
-        clientName: linkedInv
-          ? formatClientPrimaryLabel(linkedInv.clientSnapshot)
-          : req.customerName || formatClientPrimaryLabel(fallbackClient!),
-        amount: req.amount,
-        currency: 'INR',
-        paymentDate: confirmation.paymentDate || toLocalIsoDate(),
-        method: 'UPI',
-        referenceNumber: safeRef,
-        notes:
-          confirmation.notes?.trim() ||
-          `Verified UPI QR payment (${req.upiId})${req.paymentDescription ? ` · ${req.paymentDescription}` : ''}`,
-      });
+      const { paymentId: deterministicPayId, transactionId: deterministicTxId } =
+        deriveDeterministicUpiPaymentIds(paymentId);
+      const existingByDeterministicId = dataset.payments.find(
+        (p) => p.id === deterministicPayId
+      );
 
-      const now = new Date().toISOString();
-      if (authMode === 'cloud') {
-        const targetUid = requireCloudUid();
-        await markUpiPaymentRequestPaidFirestore(targetUid, paymentId, safeRef, recorded.id);
-        setDataset((prev) => ({
-          ...prev,
-          upiPaymentRequests: (prev.upiPaymentRequests ?? []).map((r) =>
-            r.paymentId === paymentId
-              ? {
-                  ...r,
-                  paymentStatus: 'Paid',
-                  transactionReference: safeRef,
-                  linkedPaymentId: recorded.id,
-                  updatedAt: now,
-                }
-              : r
-          ),
-        }));
-      } else {
-        updateSandboxDataset((prev) => ({
-          ...prev,
-          upiPaymentRequests: (prev.upiPaymentRequests ?? []).map((r) =>
-            r.paymentId === paymentId
-              ? {
-                  ...r,
-                  paymentStatus: 'Paid',
-                  transactionReference: safeRef,
-                  linkedPaymentId: recorded.id,
-                  updatedAt: now,
-                }
-              : r
-          ),
-        }));
+      if (linkedInv && !existingByDeterministicId) {
+        if (linkedInv.status === 'Cancelled' || linkedInv.status === 'Draft') {
+          throw new Error(`Cannot record payment on ${linkedInv.status} invoice.`);
+        }
+        if (req.amount > linkedInv.outstandingBalance + 0.009) {
+          throw new Error('Payment exceeds outstanding balance.');
+        }
+        const dupRef = dataset.payments.some(
+          (p) =>
+            p.id !== deterministicPayId &&
+            p.invoiceId === linkedInv.id &&
+            p.referenceNumber?.trim().toLowerCase() === safeRef.toLowerCase()
+        );
+        if (dupRef) {
+          throw new Error('Duplicate payment reference for this invoice.');
+        }
       }
 
-      return recorded;
+      const now = new Date().toISOString();
+      const targetOwnerId = authMode === 'cloud' ? requireCloudUid() : 'sandbox';
+      const currency = linkedInv?.currency || 'INR';
+      const clientId = linkedInv ? linkedInv.clientId : fallbackClient!.id;
+      const clientName = linkedInv
+        ? formatClientPrimaryLabel(linkedInv.clientSnapshot)
+        : req.customerName || formatClientPrimaryLabel(fallbackClient!);
+      const roundedAmount = roundCurrency(req.amount, currency);
+      const receiptNumber =
+        existingByDeterministicId?.receiptNumber || computeNextReceiptNumber(dataset.payments);
+      const paymentDate = confirmation.paymentDate || toLocalIsoDate();
+      const paymentNotes =
+        confirmation.notes?.trim() ||
+        `Verified UPI QR payment (${req.upiId})${req.paymentDescription ? ` · ${req.paymentDescription}` : ''}`;
+
+      const candidatePayment: Payment = existingByDeterministicId ?? {
+        id: deterministicPayId,
+        ownerId: targetOwnerId,
+        receiptNumber,
+        invoiceId: linkedInv ? linkedInv.id : '',
+        invoiceNumber: linkedInv ? linkedInv.invoiceNumber : '',
+        clientId,
+        clientName,
+        amount: roundedAmount,
+        currency,
+        paymentDate,
+        method: 'UPI',
+        referenceNumber: safeRef,
+        notes: paymentNotes,
+        createdAt: now,
+      };
+
+      const candidateTx: Transaction = {
+        id: deterministicTxId,
+        ownerId: targetOwnerId,
+        date: paymentDate,
+        description: linkedInv
+          ? `Payment for ${linkedInv.invoiceNumber} (${clientName})`
+          : `Payment receipt ${receiptNumber} (${clientName})`,
+        clientId,
+        clientName,
+        invoiceId: linkedInv ? linkedInv.id : '',
+        invoiceNumber: linkedInv ? linkedInv.invoiceNumber : '',
+        paymentId: deterministicPayId,
+        type: 'Income',
+        amount: roundedAmount,
+        currency,
+        method: 'UPI',
+        notes: safeRef || paymentNotes || receiptNumber,
+        createdAt: now,
+      };
+
+      if (authMode === 'cloud') {
+        // Atomic single-transaction commit: payment + transaction + invoice balance + UPI request status
+        // succeed or fail together, and retrying after any transient error converges without duplicates.
+        const result = await markUpiPaymentRequestPaidAtomicFirestore({
+          uid: targetOwnerId,
+          upiRequestId: paymentId,
+          transactionReference: safeRef,
+          payment: candidatePayment,
+          transaction: candidateTx,
+        });
+
+        setDataset((prev) => ({
+          ...prev,
+          payments: prev.payments.some((p) => p.id === result.payment.id)
+            ? prev.payments
+            : [result.payment, ...prev.payments],
+          transactions:
+            result.transaction && !prev.transactions.some((t) => t.id === result.transaction!.id)
+              ? [result.transaction, ...prev.transactions]
+              : prev.transactions,
+          invoices: result.invoiceUpdate
+            ? prev.invoices.map((i) =>
+                i.id === result.invoiceUpdate!.invoiceId
+                  ? {
+                      ...i,
+                      amountPaid: result.invoiceUpdate!.amountPaid,
+                      outstandingBalance: result.invoiceUpdate!.outstandingBalance,
+                      status: result.invoiceUpdate!.status,
+                    }
+                  : i
+              )
+            : prev.invoices,
+          upiPaymentRequests: (prev.upiPaymentRequests ?? []).map((r) =>
+            r.paymentId === paymentId
+              ? {
+                  ...r,
+                  paymentStatus: 'Paid',
+                  transactionReference: safeRef,
+                  linkedPaymentId: result.paymentId,
+                  updatedAt: now,
+                }
+              : r
+          ),
+        }));
+
+        if (result.alreadyPaid) {
+          pushToast({
+            title: 'Already verified',
+            description: `Payment ${result.payment.receiptNumber || result.paymentId} was already recorded for this request.`,
+            variant: 'info',
+          });
+        } else if (result.recoveredExistingPayment) {
+          pushToast({
+            title: 'UPI request reconciled',
+            description: `Linked existing payment ${result.payment.receiptNumber || result.paymentId} without creating a duplicate.`,
+            variant: 'success',
+          });
+        } else {
+          await appendActivityLog({
+            action: 'PAYMENT_RECORDED',
+            entityType: 'payment',
+            entityId: result.payment.id,
+            entityLabel: linkedInv ? linkedInv.invoiceNumber : receiptNumber,
+            summary: linkedInv
+              ? `Verified UPI payment ${receiptNumber} of ${roundedAmount} ${currency} on ${linkedInv.invoiceNumber}.`
+              : `Verified standalone UPI payment ${receiptNumber} of ${roundedAmount} ${currency} for ${clientName}.`,
+          });
+          pushToast({
+            title: linkedInv ? 'Payment recorded' : 'Payment receipt created',
+            description: `${receiptNumber}${linkedInv ? ` · ${linkedInv.invoiceNumber} updated` : ''}`,
+            variant: 'success',
+          });
+        }
+
+        return result.payment;
+      }
+
+      // Sandbox mode: deterministic IDs guarantee retries never double-record.
+      const invoiceUpdate =
+        linkedInv && !existingByDeterministicId
+          ? (() => {
+              const newPaid = roundCurrency(linkedInv.amountPaid + roundedAmount, linkedInv.currency);
+              const newOutstanding = roundCurrency(
+                Math.max(0, linkedInv.grandTotal - newPaid),
+                linkedInv.currency
+              );
+              const newStatus = computeInvoiceStatus({
+                currentStatus: linkedInv.status === 'Draft' ? 'Sent' : linkedInv.status,
+                grandTotal: linkedInv.grandTotal,
+                amountPaid: newPaid,
+                dueDate: linkedInv.dueDate,
+                currency: linkedInv.currency,
+              });
+              return {
+                amountPaid: newPaid,
+                outstandingBalance: newOutstanding,
+                status: newStatus,
+              };
+            })()
+          : undefined;
+
+      updateSandboxDataset((prev) => {
+        const alreadyHasPayment = prev.payments.some((p) => p.id === deterministicPayId);
+        return {
+          ...prev,
+          payments: alreadyHasPayment ? prev.payments : [candidatePayment, ...prev.payments],
+          transactions:
+            alreadyHasPayment || prev.transactions.some((t) => t.id === deterministicTxId)
+              ? prev.transactions
+              : [candidateTx, ...prev.transactions],
+          invoices:
+            !alreadyHasPayment && linkedInv && invoiceUpdate
+              ? prev.invoices.map((i) =>
+                  i.id === linkedInv.id ? { ...i, ...invoiceUpdate } : i
+                )
+              : prev.invoices,
+          upiPaymentRequests: (prev.upiPaymentRequests ?? []).map((r) =>
+            r.paymentId === paymentId
+              ? {
+                  ...r,
+                  paymentStatus: 'Paid',
+                  transactionReference: safeRef,
+                  linkedPaymentId: deterministicPayId,
+                  updatedAt: now,
+                }
+              : r
+          ),
+        };
+      });
+
+      pushToast({
+        title: existingByDeterministicId ? 'UPI request reconciled' : 'Payment recorded',
+        description: `${candidatePayment.receiptNumber}${linkedInv ? ` · ${linkedInv.invoiceNumber} updated` : ''}`,
+        variant: 'success',
+      });
+      return candidatePayment;
     },
     [
       authMode,
@@ -2736,7 +2989,9 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       dataset.upiPaymentRequests,
       dataset.invoices,
       dataset.clients,
-      recordPayment,
+      dataset.payments,
+      appendActivityLog,
+      pushToast,
       updateSandboxDataset,
     ]
   );

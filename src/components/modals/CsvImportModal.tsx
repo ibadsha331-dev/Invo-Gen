@@ -41,6 +41,8 @@ export const CsvImportModal: React.FC<{
     skipped: number;
     clientsCreated: number;
     invalidCount: number;
+    failedCount: number;
+    failureReasons: string[];
     errors: { rowNumber: number; message: string }[];
   } | null>(null);
 
@@ -221,6 +223,8 @@ export const CsvImportModal: React.FC<{
           skipped: res.skipped,
           clientsCreated: 0,
           invalidCount: clientPreview.errors.length,
+          failedCount: 0,
+          failureReasons: [],
           errors: clientPreview.errors,
         });
       } else if (mode === 'invoices' && invoicePreview) {
@@ -230,6 +234,8 @@ export const CsvImportModal: React.FC<{
           skipped: res.skipped,
           clientsCreated: res.clientsCreated,
           invalidCount: invoicePreview.errors.length,
+          failedCount: res.failed ?? 0,
+          failureReasons: res.failureReasons ?? [],
           errors: invoicePreview.errors,
         });
       }
@@ -286,10 +292,18 @@ export const CsvImportModal: React.FC<{
               <div className="space-y-4">
                 <div className="rounded-[16px] border border-[var(--line)] bg-[var(--c2)] p-4 sm:p-5 space-y-3">
                   <div className="flex items-center gap-2.5">
-                    <CheckCircle2 className="w-5 h-5 text-[var(--ok)] shrink-0" />
+                    {importResult.failedCount > 0 || (importResult.imported === 0 && importResult.invalidCount > 0) ? (
+                      <AlertCircle className="w-5 h-5 text-[var(--warn)] shrink-0" />
+                    ) : (
+                      <CheckCircle2 className="w-5 h-5 text-[var(--ok)] shrink-0" />
+                    )}
                     <div>
                       <p className="font-display text-base font-semibold text-[var(--ink)]">
-                        Import completed
+                        {importResult.failedCount > 0
+                          ? 'Import completed with errors'
+                          : importResult.imported === 0 && importResult.invalidCount > 0
+                            ? 'No records imported'
+                            : 'Import completed'}
                       </p>
                       <p className="text-xs text-[var(--mute)]">
                         Summary of processed CSV records
@@ -318,12 +332,22 @@ export const CsvImportModal: React.FC<{
                       <p className="text-[11px] text-[var(--mute)]">Duplicates skipped</p>
                     </div>
                     <div className="rounded-[12px] bg-[var(--card)] border border-[var(--line)] p-3">
-                      <p className={`font-inter-num text-lg font-bold ${importResult.invalidCount > 0 ? 'text-[var(--warn)]' : 'text-[var(--ink)]'}`}>
-                        {importResult.invalidCount}
+                      <p className={`font-inter-num text-lg font-bold ${importResult.invalidCount + importResult.failedCount > 0 ? 'text-[var(--warn)]' : 'text-[var(--ink)]'}`}>
+                        {importResult.invalidCount + importResult.failedCount}
                       </p>
-                      <p className="text-[11px] text-[var(--mute)]">Invalid rows</p>
+                      <p className="text-[11px] text-[var(--mute)]">
+                        {importResult.failedCount > 0 ? 'Invalid / Failed' : 'Invalid rows'}
+                      </p>
                     </div>
                   </div>
+                  {importResult.failureReasons.length > 0 && (
+                    <div className="text-xs text-[var(--bad)] bg-[color-mix(in_srgb,var(--bad)_10%,transparent)] border border-[color-mix(in_srgb,var(--bad)_25%,transparent)] rounded-[12px] p-3 space-y-1 max-h-36 overflow-y-auto">
+                      <p className="font-semibold">Records that failed to save:</p>
+                      {importResult.failureReasons.slice(0, 12).map((reason, idx) => (
+                        <p key={idx}>{reason}</p>
+                      ))}
+                    </div>
+                  )}
                   {importResult.errors.length > 0 && (
                     <div className="text-xs text-[var(--warn)] bg-[color-mix(in_srgb,var(--warn)_10%,transparent)] border border-[color-mix(in_srgb,var(--warn)_25%,transparent)] rounded-[12px] p-3 space-y-1 max-h-36 overflow-y-auto">
                       <p className="font-semibold">Rows not imported due to validation errors:</p>

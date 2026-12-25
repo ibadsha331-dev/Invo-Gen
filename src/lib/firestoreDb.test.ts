@@ -546,8 +546,13 @@ test('serialized Invoice, Item, Client, and ColorTheme payloads match live fires
     return [...match[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
   };
 
-  const assertRuleKeys = (label: string, payload: Record<string, unknown>, fnSig: string) => {
-    const hasAll = extractList(fnSig, 'hasAll');
+  const assertRuleKeys = (
+    label: string,
+    payload: Record<string, unknown>,
+    fnSig: string,
+    requiredOverride?: string[]
+  ) => {
+    const hasAll = requiredOverride ?? extractList(fnSig, 'hasAll');
     const hasOnly = extractList(fnSig, 'hasOnly');
     const keys = Object.keys(payload);
     const missing = hasAll.filter((k) => !keys.includes(k));
@@ -628,9 +633,50 @@ test('serialized Invoice, Item, Client, and ColorTheme payloads match live fires
   };
 
   assert.equal(invoiceDoc.ownerId, authUid);
-  assertRuleKeys('Invoice', invoiceDoc, 'isValidInvoice(');
-  assertRuleKeys('ColorTheme', invoiceDoc.colorTheme as Record<string, unknown>, 'isValidColorTheme(');
-  assert.ok(Object.keys(invoiceDoc.upiSnapshot as object).length <= 8);
+  const requiredInvoiceKeys = [
+    'ownerId',
+    'clientId',
+    'invoiceNumber',
+    'templateId',
+    'status',
+    'issueDate',
+    'dueDate',
+    'currency',
+    'grandTotal',
+    'amountPaid',
+    'outstandingBalance',
+    'createdAt',
+    'updatedAt',
+  ];
+  assertRuleKeys('Invoice', invoiceDoc, 'isValidInvoice(', requiredInvoiceKeys);
+  const invStart = rulesText.indexOf('function isValidInvoiceFieldValues(');
+  const invEnd = rulesText.indexOf('function isValidInvoiceCancelAction(');
+  const invRuleSlice = rulesText.slice(invStart, invEnd);
+  for (const key of requiredInvoiceKeys) {
+    assert.ok(invRuleSlice.includes(`data.${key}`), `Expected direct access for required field data.${key}`);
+  }
+  const colorThemeKeys = Object.keys(invoiceDoc.colorTheme as Record<string, unknown>);
+  const requiredColorThemeKeys = [
+    'name',
+    'primary',
+    'darkPrimary',
+    'secondary',
+    'lightBg',
+    'surface',
+    'tableHeader',
+    'totalHighlight',
+    'border',
+    'textPrimary',
+    'textInverse',
+  ];
+  const allowedColorThemeKeys = new Set([...requiredColorThemeKeys, 'presetId']);
+  for (const key of requiredColorThemeKeys) {
+    assert.ok(colorThemeKeys.includes(key), `ColorTheme missing required key ${key}`);
+  }
+  for (const key of colorThemeKeys) {
+    assert.ok(allowedColorThemeKeys.has(key), `ColorTheme has unexpected key ${key}`);
+  }
+  assert.ok(Object.keys(invoiceDoc.upiSnapshot as object).length <= 6);
   assert.ok(Object.keys(invoiceDoc.businessSnapshot as object).length <= 12);
   assert.ok(Object.keys(invoiceDoc.clientSnapshot as object).length <= 12);
 
@@ -894,3 +940,60 @@ test('extractReadableError includes Firebase code/path/phase, detects expired se
   assert.match(firebaseSrc, /isAuthenticated:\s*Boolean\(currentUser\?\.uid\)/);
   assert.match(firebaseSrc, /hasEmail:\s*Boolean\(currentUser\?\.email\)/);
 });
+
+test('extractReadableError surfaces uid, writeTargets, firstFailingStage, partialSummary, and checks without masking plain errors', () => {
+  const atomicMsg = extractReadableError(
+    new Error(
+      JSON.stringify({
+        code: 'permission-denied',
+        error: 'Missing or insufficient permissions.',
+        operationType: 'write',
+        path: 'payments/pay_123',
+        phase: 'record-payment-atomic-commit',
+        authInfo: { userId: 'uid_owner_99', isAuthenticated: true },
+        diagnostics: {
+          workflowStage: 'record-payment-atomic-commit',
+          writeTargets: ['UPDATE invoices/inv_1', 'CREATE payments/pay_123', 'CREATE transactions/tx_123'],
+          checks: { invoiceOwnerMatchesUid: true, paymentOwnerMatchesUid: true },
+        },
+      })
+    )
+  );
+  assert.match(atomicMsg, /permission-denied/);
+  assert.match(atomicMsg, /payments\/pay_123/);
+  assert.match(atomicMsg, /\[record-payment-atomic-commit\]/);
+  assert.match(atomicMsg, /uid=uid_owner_99/);
+  assert.match(atomicMsg, /UPDATE invoices\/inv_1/);
+  assert.match(atomicMsg, /invoiceOwnerMatchesUid=true/);
+
+  const csvPartialMsg = extractReadableError(
+    new Error(
+      JSON.stringify({
+        code: 'permission-denied',
+        error: 'Missing or insufficient permissions.',
+        operationType: 'update',
+        path: 'invoices/inv_9',
+        phase: 'csv-invoice-status-promote',
+        authInfo: { userId: 'uid_owner_99', isAuthenticated: true },
+        diagnostics: {
+          firstFailingStage: 'csv-invoice-status-promote',
+          batchSize: 5,
+          totalBatchOps: 30,
+          partialSummary: '1 invoice(s) finalized before failure at csv-invoice-status-promote',
+        },
+      })
+    )
+  );
+  assert.match(csvPartialMsg, /firstFailingStage=csv-invoice-status-promote/);
+  assert.match(csvPartialMsg, /batchSize=5/);
+  assert.match(csvPartialMsg, /totalBatchOps=30/);
+  assert.match(csvPartialMsg, /1 invoice\(s\) finalized before failure/);
+
+  const dbSrc = fs.readFileSync('src/lib/firestoreDb.ts', 'utf8');
+  assert.match(dbSrc, /export const MAX_INVOICE_PROMOTE_BATCH_OPS = 5;/);
+  assert.match(dbSrc, /stagedPromotions\.length; i \+= MAX_INVOICE_PROMOTE_BATCH_OPS/);
+
+  const plainBizMsg = extractReadableError(new Error('Payment exceeds outstanding invoice balance.'));
+  assert.equal(plainBizMsg, 'Payment exceeds outstanding invoice balance.');
+});
+

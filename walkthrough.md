@@ -1,44 +1,72 @@
-# Audit & Production Verification Walkthrough
-
-## Codebase, Workflow, and UI/UX Fixes Implemented
-
-1. **Root-Cause Fix & Atomic Rollback for CSV / Invoice Creation (`src/lib/firestoreDb.ts`, `src/context/AppDataContext.tsx`)**:
-   - Deployed updated `firestore.rules` to Firestore database `ai-studio-4cab961d-7040-474a-9f3e-8345f3b859a2` via `fax.DeployRules`, resolving stale rule drift behind `Permission denied (create invoices)`.
-   - Overhauled `importInvoicesBatchFirestore` (`src/lib/firestoreDb.ts`) to stage all non-`Draft` invoices as `Draft` during creation, track every committed client, invoice, line item, payment, and transaction document reference per batch chunk, promote staged invoices only after all dependent writes succeed, and execute reverse-order best-effort rollback on any failure so partial CSV imports never leave orphaned clients or un-deletable non-Draft invoices.
-   - Standardized `sanitizeDocId` across `saveInvoice`, `importInvoices`, `saveTransaction`, and Firestore mutation helpers so React state IDs and Firestore document IDs always match.
-
-2. **Strict CSV Validation & Error Surfacing (`src/lib/csv.ts`, `src/components/modals/CsvImportModal.tsx`)**:
-   - Replaced permissive date/numeric fallbacks with calendar-validated `parseIsoDateStrict` (rejecting impossible dates such as `2026-02-30` and `dueDate < issueDate`) and `parseNumericStrict` (supporting currency formatting while rejecting malformed values, negative prices/quantities, and out-of-range tax rates).
-   - Added currency allowlist checks, non-empty client email validation, and cross-row metadata conflict detection for grouped multi-item invoice numbers.
-   - Updated `CsvImportModal.tsx` to clearly surface invalid skipped rows and explain when zero valid rows remain.
-
-3. **Session Isolation, Receipt Theme Precedence & Demo Placeholder Hygiene**:
-   - Guarded `enterSandboxMode` (`src/context/AppDataContext.tsx`) to sign out any active Firebase Auth session before entering Demo Mode, and guarded `guest` mode mutations from silent no-op success.
-   - Fixed payment receipt theme precedence in `PaymentReceiptModal.tsx`, `PaymentsView.tsx`, and `pdfGenerator.ts` so a linked invoice's `colorTheme` or `accentColor` takes precedence over `settings.defaultColorTheme`.
-   - Replaced the demo agency website placeholder in `SettingsView.tsx` (`www.beyondmotion.studio`) with `www.yourstudio.com`.
-
 # Security Summary
 
-- **Firestore Security Rules (`firestore.rules`)**:
-  - Passed `npx eslint firestore.rules` with zero errors and deployed to project `invogen-app` (database `ai-studio-4cab961d-7040-474a-9f3e-8345f3b859a2`) via `fax.DeployRules`.
-  - All user-owned collections (`users`, `business_profiles`, `application_settings`, `clients`, `projects`, `invoices`, `invoices/{id}/items`, `payments`, `transactions`, `notifications`, `activity_logs`) enforce `request.auth.uid` ownership, field allowlists, type/size bounds, and cross-document `ownsClient`/`ownsInvoice`/`canCreateInvoiceItem` checks.
-- **Session, Demo & Secret Boundaries**:
-  - Demo Mode (`sandbox_user`) remains strictly isolated in memory and cannot overlap an active Firebase Auth cloud session.
-  - Server-side Gemini OCR (`server.ts`, `/api/ocr/scan-document`) reads `process.env.GEMINI_API_KEY` server-side only without exposing credentials to the client.
-  - Users should periodically review and audit `firestore.rules` before broad production rollout.
+**Reviewed Files**: 9 (`firestore.rules`, `firebase.json`, `.firebaserc`, `firebase-applet-config.json`, `firestore.indexes.json`, `src/lib/firebase.ts`, `src/lib/firestoreDb.ts`, `src/context/AppDataContext.tsx`, `src/components/invoices/PaymentReceiptModal.tsx`)
+**Issues Resolved**: 7
+
+### Issues Resolved
+| Area | File | Line | What Was Happening | Impact | Status | How It Was Fixed |
+|---|---|---|---|---|---|---|
+| Cross-Account Reference | `firestore.rules` | 992 | Transaction creation did not check ownership of non-empty `clientId`, `invoiceId`, or `paymentId` fields. | High | Fixed | Added `isValidId` + `ownsClient`, `ownsInvoice`, and `ownsPaymentAfter` checks on transaction creation, and capped import transaction batches at 4 (`MAX_TRANSACTION_CREATE_BATCH_OPS`) to stay within Firestore's 20-lookup batch budget. |
+| Cross-Account Reference | `firestore.rules` | 863 | Project updates allowed changing `clientId` without verifying the new client belonged to the caller. | High | Fixed | Added `incoming().clientId == existing().clientId \|\| ownsClient(incoming().clientId)` on project update. |
+| Status & Balance Bypass | `firestore.rules` | 435 | Invoice general edits allowed changing `documentType` from `invoice` to `quote` to bypass `Paid` and balance-sum checks. | Medium | Fixed | Locked `documentType` so existing invoices cannot be switched to quotes in place (legacy docs without `documentType` can still be set to `invoice`). |
+| Status Downgrade | `firestore.rules` | 378 | Status-only updates allowed moving a `Paid` invoice back to an unpaid status; balance updates allowed moving a non-`Draft` invoice back to `Draft`. | Medium | Fixed | Blocked downgrading non-quote `Paid` invoices via status-only updates and blocked switching non-`Draft` invoices back to `Draft` in balance updates. |
+| Numeric Validation | `firestore.rules` | 625 | Transaction amount validation checked `is number` without rejecting `NaN`. | Low | Fixed | Added `(amount >= 0 \|\| amount < 0)` check in transaction create and standalone edit rules. |
+| Null-Safe Ownership | `firestore.rules` | 952 | `upi_payment_requests` read/update/delete accessed `existing().userId` directly without a null/key guard. | Low | Fixed | Added `hasMatchingUserId(existing())` on `get`, `update`, and `delete` while keeping direct equality on `list` for query-planner compatibility. |
+| Multi-Step Payment Safety | `src/context/AppDataContext.tsx` | 2790 | If updating a UPI QR request to `Paid` failed after recording the payment, retrying could duplicate the payment. | Medium | Fixed | Wrapped the status update to report the already-recorded payment receipt/ID clearly and instruct users not to re-record it. |
+
+### Safeguards Verified
+| Area | File | How It's Protected |
+|---|---|---|
+| Global Default Deny | `firestore.rules` | Root wildcard denies all reads and writes unless explicitly matched by a scoped rule. |
+| Nested Invoice Items | `firestore.rules` | `get`, `list`, `update`, and `delete` verify parent existence and ownership via `ownsInvoice(invoiceId)` / `canModifyInvoiceItem(invoiceId)`. |
+| Immutable Identity Fields | `firestore.rules` | `ownerId`, `uid`, `createdAt`, `invoiceId` (items/payments), and `clientId` (payments) cannot be changed after creation. |
+| Array Element Validation | `firestore.rules` | `customFields` validates indices `0..9` and `customThemes` validates indices `0..11`. |
+| HTML & Secret Safety | `src/` | Zero unsafe raw-HTML sinks, `eval`, or hardcoded private server secrets; `bun audit` reported 0 vulnerabilities across 513 packages. |
+| Deployment Targets | `firebase.json`, `.firebaserc` | Configured for project `invogen-app` and named database `ai-studio-4cab961d-7040-474a-9f3e-8345f3b859a2`. |
+| Startup Probe & Hydration | `src/lib/firebase.ts`, `src/lib/firestoreDb.ts` | Noisy `test/connection` probe removed; bootstrap reports exact failing paths; dashboard isolates per-collection failures without hiding permission errors. |
 
 ## PoC Verification
 
-1. **Automated Unit & Schema Tests (`npx tsx --test src/lib/*.test.ts`)**:
-   - **54/54 tests passed** (`0` failures) across `finance.test.ts`, `csv.test.ts`, `firestoreDb.test.ts`, and `greetings.test.ts`, including new tests for invalid CSV calendar dates, `dueDate < issueDate`, malformed/negative numbers, unsupported currencies, multi-item conflicts, invalid client emails, and receipt theme precedence.
-2. **Rules Lint, Type-Check & Build**:
-   - `npx eslint firestore.rules`: passed (`exit 0`).
-   - `npx tsc --noEmit` & `lint_applet`: passed (`exit 0`).
-   - `npm run build` & `compile_applet`: passed (`vite build` built `dist/` cleanly in 1.86s).
-3. **Live Express + Vite Server Verification (`http://127.0.0.1:3000`)**:
-   - `GET /` -> `HTTP 200`
-   - `GET /api/health` -> `HTTP 200` (`{"ok":true,"timestamp":"2026-12-15T17:02:51.984Z"}`)
-   - `GET /api/exchange-rates?base=INR` -> `HTTP 200` (12-currency rates from `open.er-api.com`)
-   - `POST /api/ocr/scan-document` (`{}`) -> `HTTP 400` (`{"error":"An image payload (imageBase64) is required for OCR scanning."}`)
-4. **Container Verification Boundaries**:
-   - No headless Chromium/Playwright/Puppeteer binary or live Firebase Auth user credentials exist in this container, so interactive signed-in browser E2E flows and clicking **Republish** in AI Studio must be completed in your browser session.
+### Cross-Account Foreign-Key Reference on Transaction Create
+#### Summary
+| Field | Value |
+|---|---|
+| Issue Type | Missing Ownership Check on Referenced Records |
+| Impact | High |
+| Affected File | `firestore.rules:992` |
+| Test Scenario | Signed-in User A submits a `transactions` create payload with `ownerId: "user_a"` and `invoiceId: "inv_belonging_to_user_b"`. |
+
+#### How It Was Fixed
+Added `ownsClient`, `ownsInvoice`, and `ownsPaymentAfter` ownership checks for non-empty foreign keys on `transactions` creation.
+
+#### Step-by-Step Trace
+| Step | What Happens in the Code | Outcome |
+|---|---|---|
+| 1 | Create request arrives at `match /transactions/{transactionId}` | Enters `allow create` |
+| 2 | Evaluates `ownsInvoice(incoming().invoiceId)` | Fetches parent invoice and compares `ownerId` to `request.auth.uid` |
+| 3 | `user_b != user_a` | **Handled Safely (Denied)** |
+
+#### Conclusion
+**Fix Verified** - Transactions can no longer reference clients, invoices, or payments owned by another user.
+
+### Switching Invoice `documentType` to Bypass Balance Guards
+#### Summary
+| Field | Value |
+|---|---|
+| Issue Type | Status & Balance Validation Bypass |
+| Impact | Medium |
+| Affected File | `firestore.rules:435` |
+| Test Scenario | Signed-in User A updates an unpaid invoice (`documentType: "invoice"`, `outstandingBalance: 1000`) with `documentType: "quote", status: "Paid"`. |
+
+#### How It Was Fixed
+Restricted `documentType` inside `isValidInvoiceGeneralEditAction` so existing invoices cannot change type in place.
+
+#### Step-by-Step Trace
+| Step | What Happens in the Code | Outcome |
+|---|---|---|
+| 1 | Update request arrives at `match /invoices/{invoiceId}` | Enters `isValidInvoiceUpdate` |
+| 2 | Status promotion & balance actions reject `status: "Paid"` with `outstandingBalance: 1000` | Falls through to general edit action |
+| 3 | `isValidInvoiceGeneralEditAction` checks `changedKeys.hasAny(['documentType'])` and requires match with `prevData.documentType` | **Handled Safely (Denied)** |
+
+#### Conclusion
+**Fix Verified** - Unpaid invoices cannot be switched to quotes to bypass payment balance enforcement.

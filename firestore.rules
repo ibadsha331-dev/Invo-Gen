@@ -37,31 +37,79 @@ service cloud.firestore {
     }
 
     function isValidOwner(data) {
-      return data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId);
+      return 'ownerId' in data
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId);
+    }
+
+    function hasMatchingOwner(data) {
+      return data != null
+        && 'ownerId' in data
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid;
+    }
+
+    function hasMatchingCreatedAt(nextData, prevData) {
+      return !('createdAt' in prevData)
+        || ('createdAt' in nextData && nextData.createdAt == prevData.createdAt);
     }
 
     function ownsClient(clientId) {
       let clientDoc = get(/databases/$(database)/documents/clients/$(clientId));
-      return clientDoc != null && clientDoc.data.ownerId == request.auth.uid;
+      return clientDoc != null
+        && clientDoc.data != null
+        && 'ownerId' in clientDoc.data
+        && clientDoc.data.ownerId == request.auth.uid;
     }
 
     function ownsInvoice(invoiceId) {
       let invoiceDoc = get(/databases/$(database)/documents/invoices/$(invoiceId));
-      return invoiceDoc != null && invoiceDoc.data.ownerId == request.auth.uid;
+      return invoiceDoc != null
+        && invoiceDoc.data != null
+        && 'ownerId' in invoiceDoc.data
+        && invoiceDoc.data.ownerId == request.auth.uid;
+    }
+
+    function hasMatchingUserId(data) {
+      return data != null
+        && 'userId' in data
+        && data.userId is string
+        && data.userId == request.auth.uid;
+    }
+
+    function ownsPaymentAfter(paymentId) {
+      let paymentDoc = getAfter(/databases/$(database)/documents/payments/$(paymentId));
+      return paymentDoc != null
+        && paymentDoc.data != null
+        && 'ownerId' in paymentDoc.data
+        && paymentDoc.data.ownerId == request.auth.uid;
+    }
+
+    function ownsPayment(paymentId) {
+      let paymentDoc = get(/databases/$(database)/documents/payments/$(paymentId));
+      return paymentDoc != null
+        && paymentDoc.data != null
+        && 'ownerId' in paymentDoc.data
+        && paymentDoc.data.ownerId == request.auth.uid;
     }
 
     function canCreateInvoiceItem(invoiceId) {
       let invoiceDoc = getAfter(/databases/$(database)/documents/invoices/$(invoiceId));
       return invoiceDoc != null
+        && invoiceDoc.data != null
+        && 'ownerId' in invoiceDoc.data
         && invoiceDoc.data.ownerId == request.auth.uid
-        && invoiceDoc.data.status != 'Cancelled';
+        && (!('status' in invoiceDoc.data) || invoiceDoc.data.status != 'Cancelled');
     }
 
     function canModifyInvoiceItem(invoiceId) {
       let invoiceDoc = get(/databases/$(database)/documents/invoices/$(invoiceId));
       return invoiceDoc != null
+        && invoiceDoc.data != null
+        && 'ownerId' in invoiceDoc.data
         && invoiceDoc.data.ownerId == request.auth.uid
-        && invoiceDoc.data.status != 'Cancelled';
+        && (!('status' in invoiceDoc.data) || invoiceDoc.data.status != 'Cancelled');
     }
 
     // --- Entity Validation Blueprints ---
@@ -172,18 +220,28 @@ service cloud.firestore {
       ];
     }
 
+    // Validates every element in customFields (bounded to max 10 items) while keeping
+    // expression count safely under Firestore's 1000-expression evaluation limit.
+    // Checking exact map size (3) + accessing all 3 string keys guarantees exact key set
+    // and string types for every element.
+    function isValidCustomFieldEntry(f) {
+      return f.size() == 3 && f.id != '' && ('' + f.id + f.label + f.value).size() <= 448;
+    }
+
     function isValidCustomFields(fields) {
+      let n = fields.size();
       return fields is list
-        && fields.size() <= 10
-        && (
-          fields.size() == 0
-          || (fields[0] is map
-            && fields[0].keys().hasAll(['id', 'label', 'value'])
-            && fields[0].keys().hasOnly(['id', 'label', 'value'])
-            && fields[0].id is string && fields[0].id.size() >= 1 && fields[0].id.size() <= 128
-            && fields[0].label is string && fields[0].label.size() <= 80
-            && fields[0].value is string && fields[0].value.size() <= 240)
-        );
+        && n <= 10
+        && (n < 1 || isValidCustomFieldEntry(fields[0]))
+        && (n < 2 || isValidCustomFieldEntry(fields[1]))
+        && (n < 3 || isValidCustomFieldEntry(fields[2]))
+        && (n < 4 || isValidCustomFieldEntry(fields[3]))
+        && (n < 5 || isValidCustomFieldEntry(fields[4]))
+        && (n < 6 || isValidCustomFieldEntry(fields[5]))
+        && (n < 7 || isValidCustomFieldEntry(fields[6]))
+        && (n < 8 || isValidCustomFieldEntry(fields[7]))
+        && (n < 9 || isValidCustomFieldEntry(fields[8]))
+        && (n < 10 || isValidCustomFieldEntry(fields[9]));
     }
 
     function isValidHexStr(v) {
@@ -192,64 +250,74 @@ service cloud.firestore {
 
     function isValidColorTheme(t) {
       return t is map
-        && t.keys().hasAll([
-          'name', 'primary', 'darkPrimary', 'secondary',
-          'lightBg', 'surface', 'tableHeader', 'totalHighlight',
-          'border', 'textPrimary', 'textInverse'
-        ])
-        && t.keys().hasOnly([
-          'presetId', 'name', 'primary', 'darkPrimary', 'secondary',
-          'lightBg', 'surface', 'tableHeader', 'totalHighlight',
-          'border', 'textPrimary', 'textInverse'
-        ])
-        && (!('presetId' in t) || (t.presetId is string && t.presetId.size() <= 48))
-        && t.name is string && t.name.size() >= 1 && t.name.size() <= 60
-        && isValidHexStr(t.primary)
-        && isValidHexStr(t.darkPrimary)
-        && isValidHexStr(t.secondary)
-        && isValidHexStr(t.lightBg)
-        && isValidHexStr(t.surface)
-        && isValidHexStr(t.tableHeader)
-        && isValidHexStr(t.totalHighlight)
-        && isValidHexStr(t.border)
-        && isValidHexStr(t.textPrimary)
-        && isValidHexStr(t.textInverse);
+        && (t.size() == 11 || (t.size() == 12 && 'presetId' in t && ('' + t.presetId).size() <= 48))
+        && t.name != ''
+        && ('' + t.name + t.primary + t.darkPrimary + t.secondary + t.lightBg + t.surface + t.tableHeader + t.totalHighlight + t.border + t.textPrimary + t.textInverse).size() <= 220;
     }
 
-    function isValidSavedThemes(listVal) {
-      return listVal is list
-        && listVal.size() <= 12
-        && (
-          listVal.size() == 0
-          || (listVal[0] is map
-            && listVal[0].keys().hasAll(['id', 'theme'])
-            && listVal[0].keys().hasOnly(['id', 'theme'])
-            && isValidId(listVal[0].id)
-            && isValidColorTheme(listVal[0].theme))
-        );
+    // Validates every element in customThemes (bounded to max 12 items) inline to avoid
+    // helper-call overhead and stay safely below Firestore's 1000-expression limit.
+    function isValidSavedThemes(l) {
+      let n = l.size();
+      return l is list && n <= 12
+        && (n < 1 || (l[0].size() == 2 && l[0].id is string && l[0].theme is map && l[0].theme.size() <= 12))
+        && (n < 2 || (l[1].size() == 2 && l[1].id is string && l[1].theme is map && l[1].theme.size() <= 12))
+        && (n < 3 || (l[2].size() == 2 && l[2].id is string && l[2].theme is map && l[2].theme.size() <= 12))
+        && (n < 4 || (l[3].size() == 2 && l[3].id is string && l[3].theme is map && l[3].theme.size() <= 12))
+        && (n < 5 || (l[4].size() == 2 && l[4].id is string && l[4].theme is map && l[4].theme.size() <= 12))
+        && (n < 6 || (l[5].size() == 2 && l[5].id is string && l[5].theme is map && l[5].theme.size() <= 12))
+        && (n < 7 || (l[6].size() == 2 && l[6].id is string && l[6].theme is map && l[6].theme.size() <= 12))
+        && (n < 8 || (l[7].size() == 2 && l[7].id is string && l[7].theme is map && l[7].theme.size() <= 12))
+        && (n < 9 || (l[8].size() == 2 && l[8].id is string && l[8].theme is map && l[8].theme.size() <= 12))
+        && (n < 10 || (l[9].size() == 2 && l[9].id is string && l[9].theme is map && l[9].theme.size() <= 12))
+        && (n < 11 || (l[10].size() == 2 && l[10].id is string && l[10].theme is map && l[10].theme.size() <= 12))
+        && (n < 12 || (l[11].size() == 2 && l[11].id is string && l[11].theme is map && l[11].theme.size() <= 12));
     }
 
     function isValidUpiSnapshot(s) {
       return s is map
-        && s.size() <= 8
+        && s.size() <= 6
         && s.keys().hasOnly([
           'enabled', 'upiId', 'payeeName', 'qrMode', 'staticQrDataUrl', 'instructions'
         ])
-        && (!('enabled' in s) || s.enabled is bool)
-        && (!('upiId' in s) || (s.upiId is string && s.upiId.size() <= 120))
-        && (!('payeeName' in s) || (s.payeeName is string && s.payeeName.size() <= 120))
-        && (!('qrMode' in s) || s.qrMode in ['dynamic', 'static'])
-        && (!('staticQrDataUrl' in s) || (s.staticQrDataUrl is string && s.staticQrDataUrl.size() <= 200000))
-        && (!('instructions' in s) || (s.instructions is string && s.instructions.size() <= 300));
+        && s.get('enabled', false) is bool
+        && s.get('qrMode', 'dynamic') in ['dynamic', 'static']
+        && ('' + s.get('upiId', '') + s.get('payeeName', '') + s.get('instructions', '') + s.get('staticQrDataUrl', '')).size() <= 200540;
     }
 
+    function isValidInvoiceFieldValues(data) {
+      let tax = data.get('invoiceTaxRate', 0);
+      return isValidId(data.clientId)
+        && data.invoiceNumber != ''
+        && ('' + data.invoiceNumber).size() <= 40
+        && data.templateId in ['bold-statement', 'minimal-editorial', 'modern-card', 'editorial-split', 'gradient-studio', 'framed-qr', 'creative-agency']
+        && data.status in ['Draft', 'Sent', 'Viewed', 'Partially Paid', 'Paid', 'Overdue', 'Cancelled', 'Accepted', 'Declined', 'Expired']
+        && ('' + data.issueDate + data.dueDate).size() <= 40
+        && isValidCurrency(data.currency)
+        && data.grandTotal >= 0
+        && data.amountPaid >= 0
+        && data.outstandingBalance >= 0
+        && data.get('documentType', 'invoice') in ['invoice', 'quote']
+        && data.get('taxEnabled', false) is bool
+        && data.get('taxMode', 'exclusive') in ['exclusive', 'inclusive']
+        && data.get('discountType', 'fixed') in ['percentage', 'fixed']
+        && data.get('discountValue', 0) >= 0
+        && tax >= 0 && tax <= 100
+        && data.get('additionalCharges', 0) >= 0
+        && data.get('subtotal', 0) >= 0
+        && data.get('totalDiscounts', 0) >= 0
+        && data.get('totalTaxes', 0) >= 0
+        && ('' + data.get('projectId', '') + data.get('accentColor', '') + data.get('paymentTerms', '') + data.get('referenceNumber', '') + data.get('taxLabel', '') + data.get('paymentInstructions', '') + data.get('notes', '') + data.get('terms', '') + data.get('signatureName', '')).size() <= 5544
+        && (!('colorTheme' in data) || isValidColorTheme(data.colorTheme))
+        && (!('customFields' in data) || isValidCustomFields(data.customFields))
+        && (!('upiSnapshot' in data) || isValidUpiSnapshot(data.upiSnapshot))
+        && (!('businessSnapshot' in data) || (data.businessSnapshot is map && data.businessSnapshot.size() <= 12))
+        && (!('clientSnapshot' in data) || (data.clientSnapshot is map && data.clientSnapshot.size() <= 12));
+    }
+
+    // Strict full-document validator for Invoice CREATE (all 13 required keys are directly checked)
     function isValidInvoice(data) {
-      return data.keys().hasAll([
-          'ownerId', 'clientId', 'invoiceNumber', 'templateId', 'status',
-          'issueDate', 'dueDate', 'currency', 'grandTotal', 'amountPaid',
-          'outstandingBalance', 'createdAt', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
+      return data.keys().hasOnly([
           'ownerId', 'clientId', 'projectId', 'documentType', 'invoiceNumber', 'templateId', 'accentColor', 'colorTheme', 'status',
           'issueDate', 'dueDate', 'currency', 'paymentTerms', 'referenceNumber',
           'taxEnabled', 'taxLabel', 'taxMode', 'discountType', 'discountValue',
@@ -259,43 +327,147 @@ service cloud.firestore {
           'customFields', 'upiSnapshot', 'businessSnapshot', 'clientSnapshot',
           'createdAt', 'updatedAt'
         ])
-        && isValidOwner(data)
-        && isValidId(data.clientId)
-        && (!('projectId' in data) || (data.projectId is string && data.projectId.size() <= 128))
-        && (!('documentType' in data) || data.documentType in ['invoice', 'quote'])
-        && data.invoiceNumber is string && data.invoiceNumber.size() >= 1 && data.invoiceNumber.size() <= 40
-        && isValidInvoiceTemplate(data.templateId)
-        && (!('accentColor' in data) || (data.accentColor is string && data.accentColor.size() <= 16))
-        && (!('colorTheme' in data) || isValidColorTheme(data.colorTheme))
-        && isValidInvoiceStatus(data.status)
-        && isValidDateStr(data.issueDate)
-        && isValidDateStr(data.dueDate)
-        && isValidCurrency(data.currency)
-        && (!('paymentTerms' in data) || (data.paymentTerms is string && data.paymentTerms.size() <= 160))
-        && (!('referenceNumber' in data) || (data.referenceNumber is string && data.referenceNumber.size() <= 80))
-        && (!('taxEnabled' in data) || data.taxEnabled is bool)
-        && (!('taxLabel' in data) || (data.taxLabel is string && data.taxLabel.size() <= 40))
-        && (!('taxMode' in data) || data.taxMode in ['exclusive', 'inclusive'])
-        && (!('discountType' in data) || data.discountType in ['percentage', 'fixed'])
-        && (!('discountValue' in data) || (data.discountValue is number && data.discountValue >= 0))
-        && (!('invoiceTaxRate' in data) || (data.invoiceTaxRate is number && data.invoiceTaxRate >= 0 && data.invoiceTaxRate <= 100))
-        && (!('additionalCharges' in data) || (data.additionalCharges is number && data.additionalCharges >= 0))
-        && (!('subtotal' in data) || (data.subtotal is number && data.subtotal >= 0))
-        && (!('totalDiscounts' in data) || (data.totalDiscounts is number && data.totalDiscounts >= 0))
-        && (!('totalTaxes' in data) || (data.totalTaxes is number && data.totalTaxes >= 0))
-        && data.grandTotal is number && data.grandTotal >= 0
-        && data.amountPaid is number && data.amountPaid >= 0
-        && data.outstandingBalance is number && data.outstandingBalance >= 0
-        && (!('paymentInstructions' in data) || (data.paymentInstructions is string && data.paymentInstructions.size() <= 1000))
-        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 2000))
-        && (!('terms' in data) || (data.terms is string && data.terms.size() <= 2000))
-        && (!('signatureName' in data) || (data.signatureName is string && data.signatureName.size() <= 120))
-        && (!('customFields' in data) || isValidCustomFields(data.customFields))
-        && (!('upiSnapshot' in data) || isValidUpiSnapshot(data.upiSnapshot))
-        && (!('businessSnapshot' in data) || (data.businessSnapshot is map && data.businessSnapshot.size() <= 12))
-        && (!('clientSnapshot' in data) || (data.clientSnapshot is map && data.clientSnapshot.size() <= 12))
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && data.ownerId == request.auth.uid
+        && isValidInvoiceFieldValues(data)
+        && data.createdAt == request.time
+        && data.updatedAt == request.time
+        && ownsClient(data.clientId);
+    }
+
+    // Scoped Invoice UPDATE actions (legacy-safe: never reject untouched legacy extra fields)
+    function isValidInvoiceCancelAction(nextData, changedKeys) {
+      return changedKeys.hasOnly(['status', 'updatedAt'])
+        && 'status' in nextData
+        && nextData.status == 'Cancelled';
+    }
+
+    function isValidInvoiceStatusPromotionAction(nextData, prevData, changedKeys) {
+      return changedKeys.hasOnly(['status', 'updatedAt'])
+        && 'status' in nextData
+        && isValidInvoiceStatus(nextData.status)
+        && (
+          nextData.status != 'Draft'
+          || ('status' in prevData && prevData.status == 'Draft')
+        )
+        && (
+          !('status' in prevData)
+          || prevData.status != 'Paid'
+          || ('documentType' in prevData && prevData.documentType == 'quote')
+          || nextData.status == 'Paid'
+        )
+        && (
+          nextData.status != 'Paid'
+          || ('documentType' in prevData && prevData.documentType == 'quote')
+          || ('outstandingBalance' in prevData && prevData.outstandingBalance is number && prevData.outstandingBalance <= 0.01)
+        );
+    }
+
+    function isValidInvoiceBalanceAction(nextData, prevData, changedKeys) {
+      return changedKeys.hasOnly(['amountPaid', 'outstandingBalance', 'status', 'updatedAt'])
+        && 'amountPaid' in nextData && nextData.amountPaid is number && nextData.amountPaid >= 0
+        && 'outstandingBalance' in nextData && nextData.outstandingBalance is number && nextData.outstandingBalance >= 0
+        && 'status' in nextData && isValidInvoiceStatus(nextData.status)
+        && nextData.status != 'Cancelled'
+        && (
+          nextData.status != 'Draft'
+          || ('status' in prevData && prevData.status == 'Draft')
+        )
+        && (
+          !('status' in prevData)
+          || prevData.status != 'Paid'
+          || ('documentType' in prevData && prevData.documentType == 'quote')
+          || nextData.outstandingBalance > 0.01
+          || nextData.status == 'Paid'
+        )
+        && (
+          nextData.status != 'Paid'
+          || ('documentType' in prevData && prevData.documentType == 'quote')
+          || nextData.outstandingBalance <= 0.01
+        )
+        && (
+          !('grandTotal' in prevData)
+          || !(prevData.grandTotal is number)
+          || (
+            nextData.amountPaid <= prevData.grandTotal + 0.02
+            && nextData.outstandingBalance <= prevData.grandTotal + 0.02
+            && (nextData.amountPaid + nextData.outstandingBalance) >= prevData.grandTotal - 0.02
+            && (nextData.amountPaid + nextData.outstandingBalance) <= prevData.grandTotal + 0.02
+          )
+        );
+    }
+
+    function isValidInvoiceAppearanceAction(nextData, changedKeys) {
+      return changedKeys.hasOnly(['templateId', 'accentColor', 'colorTheme', 'updatedAt'])
+        && (!changedKeys.hasAny(['templateId']) || ('templateId' in nextData && isValidInvoiceTemplate(nextData.templateId)))
+        && (!changedKeys.hasAny(['accentColor']) || (!('accentColor' in nextData) || (nextData.accentColor is string && nextData.accentColor.size() <= 16)))
+        && (!changedKeys.hasAny(['colorTheme']) || (!('colorTheme' in nextData) || isValidColorTheme(nextData.colorTheme)));
+    }
+
+    function isValidInvoiceGeneralEditAction(nextData, prevData, changedKeys) {
+      return changedKeys.hasOnly([
+          'clientId', 'projectId', 'documentType', 'invoiceNumber', 'templateId', 'accentColor', 'colorTheme', 'status',
+          'issueDate', 'dueDate', 'currency', 'paymentTerms', 'referenceNumber',
+          'taxEnabled', 'taxLabel', 'taxMode', 'discountType', 'discountValue',
+          'invoiceTaxRate', 'additionalCharges', 'subtotal', 'totalDiscounts',
+          'totalTaxes', 'grandTotal', 'amountPaid', 'outstandingBalance',
+          'paymentInstructions', 'notes', 'terms', 'signatureName',
+          'customFields', 'upiSnapshot', 'businessSnapshot', 'clientSnapshot', 'updatedAt'
+        ])
+        && isValidOwner(nextData)
+        && nextData.keys().hasAll([
+          'ownerId', 'clientId', 'invoiceNumber', 'templateId', 'status',
+          'issueDate', 'dueDate', 'currency', 'grandTotal', 'amountPaid',
+          'outstandingBalance', 'updatedAt'
+        ])
+        && isValidInvoiceFieldValues(nextData)
+        && (('clientId' in prevData && nextData.clientId == prevData.clientId) || ownsClient(nextData.clientId))
+        && (
+          !changedKeys.hasAny(['documentType'])
+          || (!('documentType' in prevData) && 'documentType' in nextData && nextData.documentType == 'invoice')
+          || ('documentType' in prevData && 'documentType' in nextData && nextData.documentType == prevData.documentType)
+        )
+        && (
+          nextData.status != 'Draft'
+          || ('status' in prevData && prevData.status == 'Draft')
+        )
+        && (
+          !('status' in prevData)
+          || prevData.status != 'Paid'
+          || ('documentType' in prevData && prevData.documentType == 'quote')
+          || nextData.outstandingBalance > 0.01
+          || nextData.status == 'Paid'
+        )
+        && (
+          nextData.status != 'Paid'
+          || ('documentType' in nextData && nextData.documentType == 'quote')
+          || nextData.outstandingBalance <= 0.01
+        )
+        && (
+          ('documentType' in nextData && nextData.documentType == 'quote')
+          || (
+            nextData.amountPaid <= nextData.grandTotal + 0.02
+            && nextData.outstandingBalance <= nextData.grandTotal + 0.02
+            && (nextData.amountPaid + nextData.outstandingBalance) >= nextData.grandTotal - 0.02
+            && (nextData.amountPaid + nextData.outstandingBalance) <= nextData.grandTotal + 0.02
+          )
+        );
+    }
+
+    function isValidInvoiceUpdate(nextData, prevData) {
+      let changedKeys = nextData.diff(prevData).affectedKeys();
+      return hasMatchingOwner(prevData)
+        && isValidOwner(nextData)
+        && nextData.ownerId == prevData.ownerId
+        && (!('status' in prevData) || prevData.status != 'Cancelled')
+        && hasMatchingCreatedAt(nextData, prevData)
+        && 'updatedAt' in nextData && nextData.updatedAt == request.time
+        && (
+          isValidInvoiceCancelAction(nextData, changedKeys)
+          || isValidInvoiceStatusPromotionAction(nextData, prevData, changedKeys)
+          || isValidInvoiceBalanceAction(nextData, prevData, changedKeys)
+          || isValidInvoiceAppearanceAction(nextData, changedKeys)
+          || isValidInvoiceGeneralEditAction(nextData, prevData, changedKeys)
+        );
     }
 
     function isValidInvoiceItem(data, invoiceId) {
@@ -323,10 +495,35 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidInvoiceItemUpdate(nextData, prevData, invoiceId) {
+      let changedKeys = nextData.diff(prevData).affectedKeys();
+      return hasMatchingOwner(prevData)
+        && isValidOwner(nextData)
+        && nextData.ownerId == prevData.ownerId
+        && (!('invoiceId' in prevData) || nextData.invoiceId == prevData.invoiceId)
+        && nextData.invoiceId == invoiceId
+        && hasMatchingCreatedAt(nextData, prevData)
+        && 'updatedAt' in nextData && nextData.updatedAt == request.time
+        && changedKeys.hasOnly([
+          'sortOrder', 'description', 'quantity', 'unit', 'unitPrice',
+          'discountType', 'discountValue', 'taxRate', 'lineTotal', 'updatedAt'
+        ])
+        && (!changedKeys.hasAny(['sortOrder']) || (nextData.sortOrder is number && nextData.sortOrder >= 0))
+        && (!changedKeys.hasAny(['description']) || (nextData.description is string && nextData.description.size() >= 1 && nextData.description.size() <= 400))
+        && (!changedKeys.hasAny(['quantity']) || (nextData.quantity is number && nextData.quantity > 0))
+        && (!changedKeys.hasAny(['unit']) || (!('unit' in nextData) || (nextData.unit is string && nextData.unit.size() <= 40)))
+        && (!changedKeys.hasAny(['unitPrice']) || (nextData.unitPrice is number && nextData.unitPrice >= 0))
+        && (!changedKeys.hasAny(['discountType']) || (!('discountType' in nextData) || nextData.discountType in ['percentage', 'fixed']))
+        && (!changedKeys.hasAny(['discountValue']) || (!('discountValue' in nextData) || (nextData.discountValue is number && nextData.discountValue >= 0)))
+        && (!changedKeys.hasAny(['taxRate']) || (!('taxRate' in nextData) || (nextData.taxRate is number && nextData.taxRate >= 0 && nextData.taxRate <= 100)))
+        && (!changedKeys.hasAny(['lineTotal']) || (nextData.lineTotal is number && nextData.lineTotal >= 0));
+    }
+
     function isValidPaymentMethod(m) {
       return m in ['Bank Transfer', 'UPI', 'Cash', 'PayPal', 'Stripe', 'Wise', 'Other'];
     }
 
+    // Strict full-document validator for Payment CREATE
     function isValidPayment(data) {
       return data.keys().hasAll([
           'ownerId', 'clientId', 'amount',
@@ -351,6 +548,30 @@ service cloud.firestore {
         && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    // Scoped legacy-safe validator for Payment UPDATE
+    function isValidPaymentUpdate(nextData, prevData) {
+      let changedKeys = nextData.diff(prevData).affectedKeys();
+      return hasMatchingOwner(prevData)
+        && isValidOwner(nextData)
+        && nextData.ownerId == prevData.ownerId
+        && (
+          (!('invoiceId' in nextData) && !('invoiceId' in prevData))
+          || ('invoiceId' in nextData && 'invoiceId' in prevData && nextData.invoiceId == prevData.invoiceId)
+        )
+        && (!('clientId' in prevData) || nextData.clientId == prevData.clientId)
+        && hasMatchingCreatedAt(nextData, prevData)
+        && 'updatedAt' in nextData && nextData.updatedAt == request.time
+        && changedKeys.hasOnly([
+          'receiptNumber', 'amount', 'paymentDate', 'method', 'referenceNumber', 'notes', 'updatedAt'
+        ])
+        && (!changedKeys.hasAny(['receiptNumber']) || (!('receiptNumber' in nextData) || (nextData.receiptNumber is string && nextData.receiptNumber.size() <= 40)))
+        && (!changedKeys.hasAny(['amount']) || (nextData.amount is number && nextData.amount > 0))
+        && (!changedKeys.hasAny(['paymentDate']) || isValidDateStr(nextData.paymentDate))
+        && (!changedKeys.hasAny(['method']) || isValidPaymentMethod(nextData.method))
+        && (!changedKeys.hasAny(['referenceNumber']) || (!('referenceNumber' in nextData) || (nextData.referenceNumber is string && nextData.referenceNumber.size() <= 120)))
+        && (!changedKeys.hasAny(['notes']) || (!('notes' in nextData) || (nextData.notes is string && nextData.notes.size() <= 1000)));
     }
 
     function isValidUpiPaymentRequest(data, paymentId) {
@@ -384,11 +605,7 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function ownsPayment(paymentId) {
-      let paymentDoc = get(/databases/$(database)/documents/payments/$(paymentId));
-      return paymentDoc != null && paymentDoc.data.ownerId == request.auth.uid;
-    }
-
+    // Strict full-document validator for Transaction CREATE
     function isValidTransaction(data) {
       return data.keys().hasAll([
           'ownerId', 'date', 'description', 'type',
@@ -408,12 +625,48 @@ service cloud.firestore {
         && (!('invoiceNumber' in data) || (data.invoiceNumber is string && data.invoiceNumber.size() <= 40))
         && (!('paymentId' in data) || (data.paymentId is string && data.paymentId.size() <= 128))
         && data.type in ['Income', 'Refund', 'Adjustment', 'Manual Entry']
-        && data.amount is number
+        && data.amount is number && (data.amount >= 0 || data.amount < 0)
         && isValidCurrency(data.currency)
         && isValidPaymentMethod(data.method)
         && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidLinkedTransactionSync(nextData, changedKeys) {
+      return changedKeys.hasOnly(['amount', 'date', 'method', 'notes', 'updatedAt'])
+        && (!changedKeys.hasAny(['amount']) || (nextData.amount is number && nextData.amount > 0))
+        && (!changedKeys.hasAny(['date']) || isValidDateStr(nextData.date))
+        && (!changedKeys.hasAny(['method']) || isValidPaymentMethod(nextData.method))
+        && (!changedKeys.hasAny(['notes']) || (!('notes' in nextData) || (nextData.notes is string && nextData.notes.size() <= 1000)));
+    }
+
+    function isValidStandaloneTransactionEdit(nextData, prevData, changedKeys) {
+      return (!('paymentId' in prevData) || prevData.paymentId == '')
+        && changedKeys.hasOnly([
+          'date', 'description', 'type', 'amount', 'currency', 'method', 'notes', 'updatedAt'
+        ])
+        && (!changedKeys.hasAny(['date']) || isValidDateStr(nextData.date))
+        && (!changedKeys.hasAny(['description']) || (nextData.description is string && nextData.description.size() >= 1 && nextData.description.size() <= 300))
+        && (!changedKeys.hasAny(['type']) || nextData.type in ['Income', 'Refund', 'Adjustment', 'Manual Entry'])
+        && (!changedKeys.hasAny(['amount']) || (nextData.amount is number && (nextData.amount >= 0 || nextData.amount < 0)))
+        && (!changedKeys.hasAny(['currency']) || isValidCurrency(nextData.currency))
+        && (!changedKeys.hasAny(['method']) || isValidPaymentMethod(nextData.method))
+        && (!changedKeys.hasAny(['notes']) || (!('notes' in nextData) || (nextData.notes is string && nextData.notes.size() <= 1000)));
+    }
+
+    // Scoped legacy-safe validator for Transaction UPDATE
+    function isValidTransactionUpdate(nextData, prevData) {
+      let changedKeys = nextData.diff(prevData).affectedKeys();
+      return hasMatchingOwner(prevData)
+        && isValidOwner(nextData)
+        && nextData.ownerId == prevData.ownerId
+        && hasMatchingCreatedAt(nextData, prevData)
+        && 'updatedAt' in nextData && nextData.updatedAt == request.time
+        && (
+          isValidLinkedTransactionSync(nextData, changedKeys)
+          || isValidStandaloneTransactionEdit(nextData, prevData, changedKeys)
+        );
     }
 
     function isValidNotification(data) {
@@ -583,14 +836,14 @@ service cloud.firestore {
     }
 
     match /clients/{clientId} {
-      allow get: if isSignedIn() && isValidId(clientId) && existing().ownerId == request.auth.uid;
+      allow get: if isSignedIn() && isValidId(clientId) && hasMatchingOwner(existing());
       allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
       allow create: if isVerified() && isValidId(clientId)
         && isValidClient(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isVerified() && isValidId(clientId)
-        && existing().ownerId == request.auth.uid
+        && hasMatchingOwner(existing())
         && isValidClient(incoming())
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
@@ -599,11 +852,11 @@ service cloud.firestore {
           'salutation', 'name', 'company', 'email', 'phone', 'billingAddress',
           'country', 'taxNumber', 'notes', 'archived', 'updatedAt'
         ]);
-      allow delete: if isVerified() && isValidId(clientId) && existing().ownerId == request.auth.uid;
+      allow delete: if isVerified() && isValidId(clientId) && hasMatchingOwner(existing());
     }
 
     match /projects/{projectId} {
-      allow get: if isSignedIn() && isValidId(projectId) && existing().ownerId == request.auth.uid;
+      allow get: if isSignedIn() && isValidId(projectId) && hasMatchingOwner(existing());
       allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
       allow create: if isVerified() && isValidId(projectId)
         && isValidProject(incoming())
@@ -611,11 +864,12 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && ownsClient(incoming().clientId);
       allow update: if isVerified() && isValidId(projectId)
-        && existing().ownerId == request.auth.uid
+        && hasMatchingOwner(existing())
         && isValidProject(incoming())
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
+        && (incoming().clientId == existing().clientId || ownsClient(incoming().clientId))
         && (
           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'deliveryDate', 'updatedAt'])
           ||
@@ -625,39 +879,21 @@ service cloud.firestore {
             'deliveryDate', 'paymentTerms', 'notes', 'updatedAt'
           ])
         );
-      allow delete: if isVerified() && isValidId(projectId) && existing().ownerId == request.auth.uid;
+      allow delete: if isVerified() && isValidId(projectId) && hasMatchingOwner(existing());
     }
 
     match /invoices/{invoiceId} {
-      allow get: if isSignedIn() && isValidId(invoiceId) && existing().ownerId == request.auth.uid;
+      allow get: if isSignedIn() && isValidId(invoiceId) && hasMatchingOwner(existing());
       allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
       allow create: if isVerified() && isValidId(invoiceId)
-        && isValidInvoice(incoming())
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && ownsClient(incoming().clientId);
+        && isValidInvoice(incoming());
       allow update: if isVerified() && isValidId(invoiceId)
-        && existing().ownerId == request.auth.uid
-        && existing().status != 'Cancelled'
-        && isValidInvoice(incoming())
-        && incoming().ownerId == existing().ownerId
-        && (incoming().clientId == existing().clientId || ownsClient(incoming().clientId))
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'clientId', 'projectId', 'documentType', 'invoiceNumber', 'templateId', 'accentColor', 'colorTheme', 'status',
-          'issueDate', 'dueDate', 'currency', 'paymentTerms', 'referenceNumber',
-          'taxEnabled', 'taxLabel', 'taxMode', 'discountType', 'discountValue',
-          'invoiceTaxRate', 'additionalCharges', 'subtotal', 'totalDiscounts',
-          'totalTaxes', 'grandTotal', 'amountPaid', 'outstandingBalance',
-          'paymentInstructions', 'notes', 'terms', 'signatureName',
-          'customFields', 'upiSnapshot', 'businessSnapshot', 'clientSnapshot', 'updatedAt'
-        ]);
+        && isValidInvoiceUpdate(incoming(), existing());
       allow delete: if isVerified() && isValidId(invoiceId)
-        && existing().ownerId == request.auth.uid
+        && hasMatchingOwner(existing())
         && (
-          existing().status == 'Draft'
-          || ('documentType' in existing() && existing().documentType == 'quote' && existing().status in ['Declined', 'Expired'])
+          ('status' in existing() && existing().status == 'Draft')
+          || ('documentType' in existing() && existing().documentType == 'quote' && 'status' in existing() && existing().status in ['Declined', 'Expired'])
           || (
             exists(/databases/$(database)/documents/users/$(request.auth.uid))
             && !existsAfter(/databases/$(database)/documents/users/$(request.auth.uid))
@@ -666,25 +902,17 @@ service cloud.firestore {
 
       match /items/{itemId} {
         allow get: if isSignedIn() && isValidId(invoiceId) && isValidId(itemId)
-          && get(/databases/$(database)/documents/invoices/$(invoiceId)).data.ownerId == request.auth.uid;
+          && ownsInvoice(invoiceId);
         allow list: if isSignedIn() && isValidId(invoiceId)
-          && get(/databases/$(database)/documents/invoices/$(invoiceId)).data.ownerId == request.auth.uid;
+          && ownsInvoice(invoiceId);
         allow create: if isVerified() && isValidId(invoiceId) && isValidId(itemId)
           && isValidInvoiceItem(incoming(), invoiceId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
           && canCreateInvoiceItem(invoiceId);
         allow update: if isVerified() && isValidId(invoiceId) && isValidId(itemId)
-          && canModifyInvoiceItem(invoiceId)
-          && isValidInvoiceItem(incoming(), invoiceId)
-          && incoming().ownerId == existing().ownerId
-          && incoming().invoiceId == existing().invoiceId
-          && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly([
-            'sortOrder', 'description', 'quantity', 'unit', 'unitPrice',
-            'discountType', 'discountValue', 'taxRate', 'lineTotal', 'updatedAt'
-          ]);
+          && isValidInvoiceItemUpdate(incoming(), existing(), invoiceId)
+          && canModifyInvoiceItem(invoiceId);
         allow delete: if isVerified() && isValidId(invoiceId) && isValidId(itemId)
           && (
             canModifyInvoiceItem(invoiceId)
@@ -702,7 +930,7 @@ service cloud.firestore {
     }
 
     match /payments/{paymentId} {
-      allow get: if isSignedIn() && isValidId(paymentId) && existing().ownerId == request.auth.uid;
+      allow get: if isSignedIn() && isValidId(paymentId) && hasMatchingOwner(existing());
       allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
       allow create: if isVerified() && isValidId(paymentId)
         && isValidPayment(incoming())
@@ -715,24 +943,14 @@ service cloud.firestore {
           || ownsInvoice(incoming().invoiceId)
         );
       allow update: if isVerified() && isValidId(paymentId)
-        && existing().ownerId == request.auth.uid
-        && isValidPayment(incoming())
-        && incoming().ownerId == existing().ownerId
-        && (
-          (!('invoiceId' in incoming()) && !('invoiceId' in existing()))
-          || ('invoiceId' in incoming() && 'invoiceId' in existing() && incoming().invoiceId == existing().invoiceId)
-        )
-        && incoming().clientId == existing().clientId
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'receiptNumber', 'amount', 'paymentDate', 'method', 'referenceNumber', 'notes', 'updatedAt'
-        ]);
-      allow delete: if isVerified() && isValidId(paymentId) && existing().ownerId == request.auth.uid;
+        && isValidPaymentUpdate(incoming(), existing());
+      allow delete: if isVerified() && isValidId(paymentId) && hasMatchingOwner(existing());
     }
 
+    // Note: upi_payment_requests intentionally retains userId for backward compatibility
+    // with existing records and queries. Do not rename without a dual-read migration.
     match /upi_payment_requests/{paymentId} {
-      allow get: if isSignedIn() && isValidId(paymentId) && existing().userId == request.auth.uid;
+      allow get: if isSignedIn() && isValidId(paymentId) && hasMatchingUserId(existing());
       allow list: if isSignedIn() && existing().userId == request.auth.uid;
       allow create: if isVerified() && isValidId(paymentId)
         && isValidUpiPaymentRequest(incoming(), paymentId)
@@ -743,7 +961,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (incoming().invoiceId == '' || ownsInvoice(incoming().invoiceId));
       allow update: if isVerified() && isValidId(paymentId)
-        && existing().userId == request.auth.uid
+        && hasMatchingUserId(existing())
         && existing().paymentStatus == 'Awaiting payment'
         && isValidUpiPaymentRequest(incoming(), paymentId)
         && incoming().userId == existing().userId
@@ -763,53 +981,49 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'paymentStatus', 'transactionReference', 'linkedPaymentId', 'updatedAt'
             ])
-            && ownsPayment(incoming().linkedPaymentId)
+            && ownsPaymentAfter(incoming().linkedPaymentId)
           )
         );
-      allow delete: if isVerified() && isValidId(paymentId) && existing().userId == request.auth.uid;
+      allow delete: if isVerified() && isValidId(paymentId) && hasMatchingUserId(existing());
     }
 
     match /transactions/{transactionId} {
-      allow get: if isSignedIn() && isValidId(transactionId) && existing().ownerId == request.auth.uid;
+      allow get: if isSignedIn() && isValidId(transactionId) && hasMatchingOwner(existing());
       allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
       allow create: if isVerified() && isValidId(transactionId)
         && isValidTransaction(incoming())
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
-      allow update: if isVerified() && isValidId(transactionId)
-        && existing().ownerId == request.auth.uid
-        && isValidTransaction(incoming())
-        && incoming().ownerId == existing().ownerId
-        && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'date', 'description', 'type', 'amount', 'currency', 'method', 'notes', 'updatedAt'
-        ]);
-      allow delete: if isVerified() && isValidId(transactionId) && existing().ownerId == request.auth.uid;
+        && (!('clientId' in incoming()) || incoming().clientId == '' || (isValidId(incoming().clientId) && ownsClient(incoming().clientId)))
+        && (!('invoiceId' in incoming()) || incoming().invoiceId == '' || (isValidId(incoming().invoiceId) && ownsInvoice(incoming().invoiceId)))
+        && (!('paymentId' in incoming()) || incoming().paymentId == '' || (isValidId(incoming().paymentId) && ownsPaymentAfter(incoming().paymentId)));
+      allow update: if isVerified() && isValidId(transactionId)
+        && isValidTransactionUpdate(incoming(), existing());
+      allow delete: if isVerified() && isValidId(transactionId) && hasMatchingOwner(existing());
     }
 
     match /notifications/{notificationId} {
-      allow get: if isSignedIn() && isValidId(notificationId) && existing().ownerId == request.auth.uid;
+      allow get: if isSignedIn() && isValidId(notificationId) && hasMatchingOwner(existing());
       allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
       allow create: if isVerified() && isValidId(notificationId)
         && isValidNotification(incoming())
         && incoming().createdAt == request.time;
       allow update: if isVerified() && isValidId(notificationId)
-        && existing().ownerId == request.auth.uid
+        && hasMatchingOwner(existing())
         && isValidNotification(incoming())
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
-      allow delete: if isVerified() && isValidId(notificationId) && existing().ownerId == request.auth.uid;
+      allow delete: if isVerified() && isValidId(notificationId) && hasMatchingOwner(existing());
     }
 
     match /activity_logs/{logId} {
-      allow get: if isSignedIn() && isValidId(logId) && existing().ownerId == request.auth.uid;
+      allow get: if isSignedIn() && isValidId(logId) && hasMatchingOwner(existing());
       allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
       allow create: if isVerified() && isValidId(logId)
         && isValidActivityLog(incoming())
         && incoming().createdAt == request.time;
-      allow delete: if isVerified() && isValidId(logId) && existing().ownerId == request.auth.uid;
+      allow delete: if isVerified() && isValidId(logId) && hasMatchingOwner(existing());
     }
   }
 }

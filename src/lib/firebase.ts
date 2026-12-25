@@ -4,8 +4,6 @@ import {
   GoogleAuthProvider,
 } from 'firebase/auth';
 import {
-  doc,
-  getDocFromServer,
   getFirestore,
   initializeFirestore,
 } from 'firebase/firestore';
@@ -101,6 +99,59 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
+function formatSafeDiagnostics(diagnostics?: Record<string, unknown>): string {
+  if (!diagnostics || typeof diagnostics !== 'object') return '';
+  const safeKeys = [
+    'stage',
+    'firstFailingStage',
+    'workflowStage',
+    'ownerId',
+    'expectedOwnerId',
+    'ownerMatchesUid',
+    'clientId',
+    'invoiceId',
+    'paymentId',
+    'transactionId',
+    'upiRequestId',
+    'linkedPaymentId',
+    'previousStatus',
+    'targetStatus',
+    'invoiceStatus',
+    'paymentStatus',
+    'writeTargets',
+    'chunkPaths',
+    'referencedClientIds',
+    'referencedInvoiceIds',
+    'batchSize',
+    'totalBatchOps',
+    'checks',
+    'partialSummary',
+  ] as const;
+
+  const parts: string[] = [];
+  for (const key of safeKeys) {
+    if (!(key in diagnostics)) continue;
+    const value = diagnostics[key];
+    if (value === undefined || value === null || value === '') continue;
+    if (Array.isArray(value)) {
+      if (value.length === 0) continue;
+      const preview = value.slice(0, 4).map(String).join(', ');
+      parts.push(`${key}=[${preview}${value.length > 4 ? `, +${value.length - 4}` : ''}]`);
+    } else if (typeof value === 'object') {
+      const entries = Object.entries(value as Record<string, unknown>)
+        .filter(([, v]) => v !== undefined && v !== null)
+        .slice(0, 8)
+        .map(([k, v]) => `${k}=${String(v)}`);
+      if (entries.length > 0) {
+        parts.push(`${key}={${entries.join(', ')}}`);
+      }
+    } else {
+      parts.push(`${key}=${String(value)}`);
+    }
+  }
+  return parts.length > 0 ? ` Details: ${parts.join('; ')}.` : '';
+}
+
 export function extractReadableError(
   err: unknown,
   fallback = 'An unexpected error occurred. Please try again.'
@@ -116,6 +167,7 @@ export function extractReadableError(
       phase?: string;
       operationType?: string;
       path?: string;
+      diagnostics?: Record<string, unknown>;
       authInfo?: { userId?: string | null; isAuthenticated?: boolean };
     };
     if (parsed?.error || parsed?.code) {
@@ -125,6 +177,8 @@ export function extractReadableError(
       const pathLabel = parsed.path || 'record';
       const phaseSuffix = parsed.phase ? ` [${parsed.phase}]` : '';
       const codeSuffix = parsed.code ? ` (${parsed.code})` : '';
+      const uidSuffix = parsed.authInfo?.userId ? ` [uid=${parsed.authInfo.userId}]` : '';
+      const diagSuffix = formatSafeDiagnostics(parsed.diagnostics);
 
       if (code === 'unauthenticated' || lower.includes('unauthenticated')) {
         return 'Your session has expired. Please sign in again.';
@@ -133,13 +187,13 @@ export function extractReadableError(
         if (parsed.authInfo?.isAuthenticated === false || !parsed.authInfo?.userId) {
           return 'Your session has expired. Please sign in again before saving.';
         }
-        return `Permission denied${codeSuffix} while trying to ${opLabel} ${pathLabel}${phaseSuffix}. Confirm you are signed in with the owning account and that any referenced client exists, then refresh and try again.`;
+        return `Permission denied${codeSuffix} while trying to ${opLabel} ${pathLabel}${phaseSuffix}${uidSuffix}.${diagSuffix || ' Verify ownership, referenced records, and deployed Firestore security rules.'}`;
       }
       if (code === 'invalid-argument' || lower.includes('invalid argument') || lower.includes('invalid-argument')) {
-        return `Some details could not be saved${codeSuffix} (${opLabel} ${pathLabel}${phaseSuffix}). Please check required fields, dates, and numeric values and try again.`;
+        return `Some details could not be saved${codeSuffix} (${opLabel} ${pathLabel}${phaseSuffix})${uidSuffix}.${diagSuffix || ' Please check required fields, dates, and numeric values and try again.'}`;
       }
       if (code === 'failed-precondition' || lower.includes('failed-precondition')) {
-        return `Database precondition not met${codeSuffix} while trying to ${opLabel} ${pathLabel}${phaseSuffix}. Please refresh and try again.`;
+        return `Database precondition not met${codeSuffix} while trying to ${opLabel} ${pathLabel}${phaseSuffix}${uidSuffix}.${diagSuffix || ' Please refresh and try again.'}`;
       }
       if (code === 'unavailable' || lower.includes('unavailable') || lower.includes('offline')) {
         return 'Network connection interrupted while reaching Cloud Firestore. Please try again.';
@@ -154,16 +208,16 @@ export function extractReadableError(
         return 'Database request limit temporarily reached. Please wait a moment and retry.';
       }
       if (code === 'not-found' || lower.includes('not-found')) {
-        return `The requested record could not be found (${pathLabel}). It may have been deleted.`;
+        return `The requested record could not be found (${pathLabel})${phaseSuffix}.${diagSuffix}`;
       }
-      return parsed.error || fallback;
+      return `${parsed.error || fallback}${diagSuffix}`;
     }
   } catch {
     // Plain error message
   }
   const lowerRaw = raw.toLowerCase();
   if (lowerRaw.includes('permission-denied') || lowerRaw.includes('insufficient permissions')) {
-    return 'Permission denied while updating your workspace. Please sign in again or refresh.';
+    return raw || 'Permission denied while updating your workspace. Please sign in again or refresh.';
   }
   if (lowerRaw.includes('unauthenticated')) {
     return 'Your session has expired. Please sign in again.';
@@ -200,33 +254,9 @@ export function testConnection(): Promise<void> {
     }
 
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      return;
-    }
-
-    try {
-      await getDocFromServer(doc(db, 'test', 'connection'));
-    } catch (error) {
-      const code =
-        typeof error === 'object' && error !== null && 'code' in error
-          ? String((error as { code?: unknown }).code || '')
-          : '';
-      const message =
-        error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
-
-      // Default-deny rules reject test/connection, confirming the backend is reachable.
-      if (code === 'permission-denied' || message.includes('permission')) {
-        return;
-      }
-
-      if (
-        code === 'unavailable' ||
-        message.includes('the client is offline') ||
-        message.includes('could not reach cloud firestore')
-      ) {
-        console.warn(
-          'Cloud Firestore is temporarily unreachable during startup check; the client will reconnect automatically.'
-        );
-      }
+      console.warn(
+        'Device appears offline during startup; Cloud Firestore will reconnect automatically when back online.'
+      );
     }
   })();
 

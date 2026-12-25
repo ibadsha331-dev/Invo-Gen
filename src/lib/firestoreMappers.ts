@@ -1454,4 +1454,74 @@ export function buildSafeInvoiceRuleDiagnostics(
   };
 }
 
+export const INVOICE_ITEM_MUTABLE_KEYS = [
+  'sortOrder',
+  'description',
+  'quantity',
+  'unit',
+  'unitPrice',
+  'discountType',
+  'discountValue',
+  'taxRate',
+  'lineTotal',
+] as const;
 
+export interface InvoiceItemRollbackPlan {
+  restore: Record<string, unknown>;
+  removeKeys: string[];
+}
+
+/**
+ * Builds a rule-safe rollback patch for an existing invoice line item.
+ * Only touches keys allowed by isValidInvoiceItemUpdate() and removes any
+ * mutable optional key that was absent on the pre-edit snapshot.
+ */
+export function buildInvoiceItemRollbackSnapshot(
+  prevData: Record<string, unknown>
+): InvoiceItemRollbackPlan {
+  const restore: Record<string, unknown> = {};
+  const removeKeys: string[] = [];
+  for (const key of INVOICE_ITEM_MUTABLE_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(prevData, key) && prevData[key] !== undefined) {
+      restore[key] = prevData[key];
+    } else if (
+      key === 'unit' ||
+      key === 'discountType' ||
+      key === 'discountValue' ||
+      key === 'taxRate'
+    ) {
+      removeKeys.push(key);
+    }
+  }
+  return { restore, removeKeys };
+}
+
+function stableShortHash(input: string): string {
+  let h1 = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    h1 ^= input.charCodeAt(i);
+    h1 = Math.imul(h1, 0x01000193);
+  }
+  return (h1 >>> 0).toString(36);
+}
+
+/**
+ * Derives deterministic Firestore document IDs for a UPI payment request so
+ * retries converge on the same payment/transaction documents and can never
+ * double-record the same UPI request.
+ */
+export function deriveDeterministicUpiPaymentIds(upiRequestId: string): {
+  paymentId: string;
+  transactionId: string;
+} {
+  const safeBase = sanitizeDocId(upiRequestId, 'upiqr');
+  const maxBaseLen = 112; // 128 - 'pay_upi_'.length (8) with comfortable margin
+  const normalizedBase =
+    safeBase.length <= maxBaseLen
+      ? safeBase
+      : `${safeBase.slice(0, maxBaseLen - 9)}_${stableShortHash(safeBase)}`;
+  return {
+    paymentId: `pay_upi_${normalizedBase}`,
+    transactionId: `tx_upi_${normalizedBase}`,
+  };
+}

@@ -339,8 +339,8 @@ export async function importWorkspacePayloadToFirestore(
     (ref) => !failedInvoiceIds.has(ref.id)
   );
   if (cancelledRefsToRestore.length > 0) {
-    for (let i = 0; i < cancelledRefsToRestore.length; i += 400) {
-      const chunk = cancelledRefsToRestore.slice(i, i + 400);
+    for (let i = 0; i < cancelledRefsToRestore.length; i += 5) {
+      const chunk = cancelledRefsToRestore.slice(i, i + 5);
       const batch = writeBatch(db);
       for (const ref of chunk) {
         batch.update(ref, { status: 'Cancelled', updatedAt: serverTimestamp() });

@@ -63,7 +63,9 @@ import {
   toTransactionUpdateDoc,
   toUpiPaymentRequestCreateDoc,
   toUserCreateDoc,
+  buildInvoiceItemRollbackSnapshot,
   buildSafeInvoiceRuleDiagnostics,
+  deriveDeterministicUpiPaymentIds,
   validateInvoiceItemPayloadForRules,
   validateInvoicePayloadForRules,
 } from './firestoreMappers';
@@ -100,6 +102,8 @@ type BatchOp =
   | { type: 'update'; ref: DocumentReference; data: Record<string, unknown> }
   | { type: 'delete'; ref: DocumentReference };
 
+export const MAX_INVOICE_PROMOTE_BATCH_OPS = 5;
+
 async function commitBatchOps(
   ops: BatchOp[],
   opType: OperationType,
@@ -123,7 +127,14 @@ async function commitBatchOps(
     try {
       await batch.commit();
     } catch (error) {
-      handleFirestoreError(error, opType, path, meta);
+      handleFirestoreError(error, opType, path, {
+        phase: meta?.phase,
+        diagnostics: {
+          ...(meta?.diagnostics ?? {}),
+          batchSize: chunk.length,
+          totalBatchOps: ops.length,
+        },
+      });
     }
   }
 }
@@ -133,11 +144,13 @@ async function commitTrackedBatchOps(
   committedSetRefs: DocumentReference[],
   opType: OperationType,
   path: string,
-  chunkSize = MAX_PLAIN_BATCH_OPS
+  chunkSize = MAX_PLAIN_BATCH_OPS,
+  meta?: { phase?: string; diagnostics?: Record<string, unknown> }
 ): Promise<void> {
   const safeChunkSize = Math.max(1, Math.min(MAX_PLAIN_BATCH_OPS, chunkSize));
   for (let i = 0; i < ops.length; i += safeChunkSize) {
     const chunk = ops.slice(i, i + safeChunkSize);
+    const chunkPaths = chunk.map((op) => op.ref.path);
     const batch = writeBatch(db);
     for (const op of chunk) {
       if (op.type === 'set') {
@@ -156,8 +169,37 @@ async function commitTrackedBatchOps(
         }
       }
     } catch (error) {
-      handleFirestoreError(error, opType, path);
+      const targetPath = chunkPaths.length === 1 ? chunkPaths[0] : path;
+      handleFirestoreError(error, opType, targetPath, {
+        phase: meta?.phase,
+        diagnostics: {
+          ...(meta?.diagnostics ?? {}),
+          batchSize: chunk.length,
+          totalBatchOps: ops.length,
+          chunkPaths,
+        },
+      });
     }
+  }
+}
+
+function isFirestoreSdkError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    typeof (error as { code?: unknown }).code === 'string' &&
+    Boolean((error as { code: string }).code.trim())
+  );
+}
+
+function isStructuredFirestoreError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  try {
+    const parsed = JSON.parse(error.message) as { operationType?: unknown; authInfo?: unknown };
+    return Boolean(parsed && typeof parsed === 'object' && 'operationType' in parsed && 'authInfo' in parsed);
+  } catch {
+    return false;
   }
 }
 
@@ -170,11 +212,17 @@ async function deleteRefsBestEffort(refs: DocumentReference[], chunkSize = MAX_P
     chunk.forEach((ref) => batch.delete(ref));
     try {
       await batch.commit();
-    } catch {
-      // Best-effort rollback only
+    } catch (rollbackErr) {
+      console.warn(
+        'Best-effort rollback delete failed:',
+        chunk.map((r) => r.path),
+        rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr)
+      );
     }
   }
 }
+
+const MAX_TRANSACTION_CREATE_BATCH_OPS = 4;
 
 
 const recentlyMutatedInvoiceIds = new Map<string, number>();
@@ -273,22 +321,27 @@ export async function ensureFirestoreUserBootstrap(
     const bizRef = doc(db, 'business_profiles', uid);
     const settingsRef = doc(db, 'application_settings', uid);
 
-    let userSnap, bizSnap, settingsSnap;
-    try {
-      [userSnap, bizSnap, settingsSnap] = await Promise.all([
-        getDoc(userRef),
-        getDoc(bizRef),
-        getDoc(settingsRef),
-      ]);
-    } catch (error) {
-      handleFirestoreError(error, OperationType.GET, `users/${uid}`);
-    }
+    const readBootstrapDoc = async (ref: DocumentReference, path: string) => {
+      try {
+        return await getDoc(ref);
+      } catch (error) {
+        handleFirestoreError(error, OperationType.GET, path, { phase: 'bootstrap-read' });
+      }
+    };
+
+    const [userSnap, bizSnap, settingsSnap] = await Promise.all([
+      readBootstrapDoc(userRef, `users/${uid}`),
+      readBootstrapDoc(bizRef, `business_profiles/${uid}`),
+      readBootstrapDoc(settingsRef, `application_settings/${uid}`),
+    ]);
 
     const batch = writeBatch(db);
+    const writtenPaths: string[] = [];
     let hasWrites = false;
 
     if (!userSnap.exists()) {
       hasWrites = true;
+      writtenPaths.push(`users/${uid}`);
       batch.set(userRef, {
         ...toUserCreateDoc({ uid, displayName, email, photoUrl }),
         createdAt: serverTimestamp(),
@@ -310,6 +363,7 @@ export async function ensureFirestoreUserBootstrap(
         Boolean(existingData.createdAt)
       ) {
         hasWrites = true;
+        writtenPaths.push(`users/${uid}`);
         batch.update(userRef, {
           ...syncPatch,
           updatedAt: serverTimestamp(),
@@ -320,6 +374,7 @@ export async function ensureFirestoreUserBootstrap(
     let rebuildBizDoc: Record<string, unknown> | null = null;
     if (!bizSnap.exists()) {
       hasWrites = true;
+      writtenPaths.push(`business_profiles/${uid}`);
       batch.set(bizRef, {
         ...toBusinessProfileCreateDoc(uid, {
           ownerId: uid,
@@ -345,6 +400,7 @@ export async function ensureFirestoreUserBootstrap(
     let rebuildSettingsDoc: Record<string, unknown> | null = null;
     if (!settingsSnap.exists()) {
       hasWrites = true;
+      writtenPaths.push(`application_settings/${uid}`);
       batch.set(settingsRef, {
         ...toSettingsCreateDoc(uid, {
           ownerId: uid,
@@ -385,7 +441,12 @@ export async function ensureFirestoreUserBootstrap(
       try {
         await batch.commit();
       } catch (error) {
-        handleFirestoreError(error, OperationType.CREATE, `users/${uid}`);
+        const targetPath =
+          writtenPaths.length === 1 ? writtenPaths[0] : writtenPaths.join(', ');
+        handleFirestoreError(error, OperationType.WRITE, targetPath || `users/${uid}`, {
+          phase: 'bootstrap-write',
+          diagnostics: { writtenPaths },
+        });
       }
     }
 
@@ -424,52 +485,113 @@ export async function ensureFirestoreUserBootstrap(
   }
 }
 
-export async function fetchWorkspaceDataset(uid: string): Promise<Partial<WorkspaceDataset>> {
+export interface DatasetCollectionError {
+  collection: string;
+  path: string;
+  code?: string;
+  message: string;
+  isPermissionDenied: boolean;
+}
+
+export interface FetchWorkspaceDatasetResult {
+  data: Partial<WorkspaceDataset>;
+  errors: DatasetCollectionError[];
+  failedCollections: string[];
+}
+
+function toCollectionError(
+  collectionName: string,
+  path: string,
+  error: unknown
+): DatasetCollectionError {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || '').trim() || undefined
+      : undefined;
+  const rawMessage = error instanceof Error ? error.message : String(error);
+  const lowerCode = (code || '').toLowerCase();
+  const lowerMsg = rawMessage.toLowerCase();
+  const isPermissionDenied =
+    lowerCode === 'permission-denied' ||
+    lowerMsg.includes('permission-denied') ||
+    lowerMsg.includes('insufficient permissions');
+  return {
+    collection: collectionName,
+    path,
+    ...(code ? { code } : {}),
+    message: rawMessage,
+    isPermissionDenied,
+  };
+}
+
+export async function fetchWorkspaceDatasetDetailed(
+  uid: string
+): Promise<FetchWorkspaceDatasetResult> {
+  const errors: DatasetCollectionError[] = [];
+  const failedCollections = new Set<string>();
+
+  const safeFetch = async <T,>(
+    collectionName: string,
+    path: string,
+    fn: () => Promise<T>
+  ): Promise<{ ok: true; value: T } | { ok: false }> => {
+    try {
+      const value = await fn();
+      return { ok: true, value };
+    } catch (error) {
+      const entry = toCollectionError(collectionName, path, error);
+      errors.push(entry);
+      failedCollections.add(collectionName);
+      console.error('Firestore collection fetch error:', JSON.stringify(entry));
+      return { ok: false };
+    }
+  };
+
   const [
-    bizSnap,
-    setSnap,
-    clientsSnap,
-    invoicesSnap,
-    paymentsSnap,
-    txSnap,
-    notifSnap,
-    actSnap,
-    upiReqSnap,
+    bizRes,
+    setRes,
+    clientsRes,
+    invoicesRes,
+    paymentsRes,
+    txRes,
+    notifRes,
+    actRes,
+    upiReqRes,
   ] = await Promise.all([
-    getDoc(doc(db, 'business_profiles', uid)).catch((e) =>
-      handleFirestoreError(e, OperationType.GET, `business_profiles/${uid}`)
+    safeFetch('businessProfile', `business_profiles/${uid}`, () =>
+      getDoc(doc(db, 'business_profiles', uid))
     ),
-    getDoc(doc(db, 'application_settings', uid)).catch((e) =>
-      handleFirestoreError(e, OperationType.GET, `application_settings/${uid}`)
+    safeFetch('settings', `application_settings/${uid}`, () =>
+      getDoc(doc(db, 'application_settings', uid))
     ),
-    getDocs(query(collection(db, 'clients'), where('ownerId', '==', uid), limit(500))).catch((e) =>
-      handleFirestoreError(e, OperationType.LIST, 'clients')
+    safeFetch('clients', 'clients', () =>
+      getDocs(query(collection(db, 'clients'), where('ownerId', '==', uid), limit(500)))
     ),
-    getDocs(query(collection(db, 'invoices'), where('ownerId', '==', uid), limit(500))).catch((e) =>
-      handleFirestoreError(e, OperationType.LIST, 'invoices')
+    safeFetch('invoices', 'invoices', () =>
+      getDocs(query(collection(db, 'invoices'), where('ownerId', '==', uid), limit(500)))
     ),
-    getDocs(query(collection(db, 'payments'), where('ownerId', '==', uid), limit(500))).catch((e) =>
-      handleFirestoreError(e, OperationType.LIST, 'payments')
+    safeFetch('payments', 'payments', () =>
+      getDocs(query(collection(db, 'payments'), where('ownerId', '==', uid), limit(500)))
     ),
-    getDocs(query(collection(db, 'transactions'), where('ownerId', '==', uid), limit(500))).catch((e) =>
-      handleFirestoreError(e, OperationType.LIST, 'transactions')
+    safeFetch('transactions', 'transactions', () =>
+      getDocs(query(collection(db, 'transactions'), where('ownerId', '==', uid), limit(500)))
     ),
-    getDocs(query(collection(db, 'notifications'), where('ownerId', '==', uid), limit(200))).catch((e) =>
-      handleFirestoreError(e, OperationType.LIST, 'notifications')
+    safeFetch('notifications', 'notifications', () =>
+      getDocs(query(collection(db, 'notifications'), where('ownerId', '==', uid), limit(200)))
     ),
-    getDocs(query(collection(db, 'activity_logs'), where('ownerId', '==', uid), limit(100))).catch((e) =>
-      handleFirestoreError(e, OperationType.LIST, 'activity_logs')
+    safeFetch('activityLogs', 'activity_logs', () =>
+      getDocs(query(collection(db, 'activity_logs'), where('ownerId', '==', uid), limit(100)))
     ),
-    getDocs(
-      query(collection(db, 'upi_payment_requests'), where('userId', '==', uid), limit(200))
-    ).catch((e) => {
-      console.warn('UPI payment requests fetch skipped:', e instanceof Error ? e.message : String(e));
-      return null;
-    }),
+    safeFetch('upiPaymentRequests', 'upi_payment_requests', () =>
+      getDocs(
+        query(collection(db, 'upi_payment_requests'), where('userId', '==', uid), limit(200))
+      )
+    ),
   ]);
 
   const itemsByInvoice = new Map<string, InvoiceItem[]>();
-  if (invoicesSnap.docs.length > 0) {
+  const invoiceDocs = invoicesRes.ok ? invoicesRes.value.docs : [];
+  if (invoiceDocs.length > 0) {
     let loadedViaGroup = false;
     try {
       const groupSnap = await getDocs(
@@ -491,7 +613,7 @@ export async function fetchWorkspaceDataset(uid: string): Promise<Partial<Worksp
 
     if (!loadedViaGroup) {
       await Promise.all(
-        invoicesSnap.docs.map(async (invDoc) => {
+        invoiceDocs.map(async (invDoc) => {
           try {
             const subSnap = await getDocs(
               query(collection(db, 'invoices', invDoc.id, 'items'), limit(200))
@@ -501,7 +623,14 @@ export async function fetchWorkspaceDataset(uid: string): Promise<Partial<Worksp
             );
             itemsByInvoice.set(invDoc.id, list);
           } catch (e) {
-            handleFirestoreError(e, OperationType.LIST, `invoices/${invDoc.id}/items`);
+            const entry = toCollectionError(
+              'invoiceItems',
+              `invoices/${invDoc.id}/items`,
+              e
+            );
+            errors.push(entry);
+            failedCollections.add('invoiceItems');
+            console.error('Firestore invoice items fetch error:', JSON.stringify(entry));
           }
         })
       );
@@ -513,41 +642,86 @@ export async function fetchWorkspaceDataset(uid: string): Promise<Partial<Worksp
     itemsByInvoice.set(invId, list);
   }
 
-  return {
-    ...(bizSnap.exists()
-      ? { businessProfile: mapBusinessProfileDoc(uid, bizSnap.data() as Record<string, unknown>) }
+  const data: Partial<WorkspaceDataset> = {
+    ...(bizRes.ok && bizRes.value.exists()
+      ? { businessProfile: mapBusinessProfileDoc(uid, bizRes.value.data() as Record<string, unknown>) }
       : {}),
-    ...(setSnap.exists()
-      ? { settings: mapSettingsDoc(uid, setSnap.data() as Record<string, unknown>) }
+    ...(setRes.ok && setRes.value.exists()
+      ? { settings: mapSettingsDoc(uid, setRes.value.data() as Record<string, unknown>) }
       : {}),
-    clients: sortByCreatedDesc(
-      clientsSnap.docs.map((d) => mapClientDoc(d.id, d.data() as Record<string, unknown>))
-    ),
-    invoices: sortByCreatedDesc(
-      invoicesSnap.docs.map((d) =>
-        mapInvoiceDoc(d.id, d.data() as Record<string, unknown>, itemsByInvoice.get(d.id) || [])
-      )
-    ),
-    payments: sortByCreatedDesc(
-      paymentsSnap.docs.map((d) => mapPaymentDoc(d.id, d.data() as Record<string, unknown>))
-    ),
-    upiPaymentRequests: upiReqSnap
-      ? sortByCreatedDesc(
-          upiReqSnap.docs.map((d) =>
-            mapUpiPaymentRequestDoc(d.id, d.data() as Record<string, unknown>)
-          )
-        )
-      : [],
-    transactions: sortByCreatedDesc(
-      txSnap.docs.map((d) => mapTransactionDoc(d.id, d.data() as Record<string, unknown>))
-    ),
-    notifications: sortByCreatedDesc(
-      notifSnap.docs.map((d) => mapNotificationDoc(d.id, d.data() as Record<string, unknown>))
-    ),
-    activityLogs: sortByCreatedDesc(
-      actSnap.docs.map((d) => mapActivityLogDoc(d.id, d.data() as Record<string, unknown>))
-    ).slice(0, 100),
+    ...(clientsRes.ok
+      ? {
+          clients: sortByCreatedDesc(
+            clientsRes.value.docs.map((d) => mapClientDoc(d.id, d.data() as Record<string, unknown>))
+          ),
+        }
+      : {}),
+    ...(invoicesRes.ok
+      ? {
+          invoices: sortByCreatedDesc(
+            invoicesRes.value.docs.map((d) =>
+              mapInvoiceDoc(d.id, d.data() as Record<string, unknown>, itemsByInvoice.get(d.id) || [])
+            )
+          ),
+        }
+      : {}),
+    ...(paymentsRes.ok
+      ? {
+          payments: sortByCreatedDesc(
+            paymentsRes.value.docs.map((d) =>
+              mapPaymentDoc(d.id, d.data() as Record<string, unknown>)
+            )
+          ),
+        }
+      : {}),
+    ...(upiReqRes.ok
+      ? {
+          upiPaymentRequests: sortByCreatedDesc(
+            upiReqRes.value.docs.map((d) =>
+              mapUpiPaymentRequestDoc(d.id, d.data() as Record<string, unknown>)
+            )
+          ),
+        }
+      : {}),
+    ...(txRes.ok
+      ? {
+          transactions: sortByCreatedDesc(
+            txRes.value.docs.map((d) =>
+              mapTransactionDoc(d.id, d.data() as Record<string, unknown>)
+            )
+          ),
+        }
+      : {}),
+    ...(notifRes.ok
+      ? {
+          notifications: sortByCreatedDesc(
+            notifRes.value.docs.map((d) =>
+              mapNotificationDoc(d.id, d.data() as Record<string, unknown>)
+            )
+          ),
+        }
+      : {}),
+    ...(actRes.ok
+      ? {
+          activityLogs: sortByCreatedDesc(
+            actRes.value.docs.map((d) =>
+              mapActivityLogDoc(d.id, d.data() as Record<string, unknown>)
+            )
+          ).slice(0, 100),
+        }
+      : {}),
   };
+
+  return {
+    data,
+    errors,
+    failedCollections: Array.from(failedCollections),
+  };
+}
+
+export async function fetchWorkspaceDataset(uid: string): Promise<Partial<WorkspaceDataset>> {
+  const result = await fetchWorkspaceDatasetDetailed(uid);
+  return result.data;
 }
 
 export interface WorkspaceSnapshotPatch {
@@ -1065,35 +1239,67 @@ export async function saveInvoiceAtomicFirestore(
   beginLocalInvoiceMutation(invId);
   try {
     const existingItemIds = new Set<string>();
+    const prevItemsById = new Map<string, Record<string, unknown>>();
+    let prevInvoiceData: Record<string, unknown> | null = null;
     if (isEdit) {
       try {
-        const existingSnap = await getDocs(
-          query(collection(db, 'invoices', invId, 'items'), limit(500))
-        );
-        existingSnap.docs.forEach((d) => existingItemIds.add(d.id));
+        const [prevInvSnap, existingSnap] = await Promise.all([
+          getDoc(invRef),
+          getDocs(query(collection(db, 'invoices', invId, 'items'), limit(500))),
+        ]);
+        if (!prevInvSnap.exists()) {
+          throw new Error('Invoice record no longer exists.');
+        }
+        prevInvoiceData = prevInvSnap.data() as Record<string, unknown>;
+        if (prevInvoiceData.ownerId !== uid) {
+          throw new Error('You do not have permission to edit this invoice.');
+        }
+        if (prevInvoiceData.status === 'Cancelled') {
+          throw new Error('Cancelled invoices are locked and cannot be edited.');
+        }
+        existingSnap.docs.forEach((d) => {
+          existingItemIds.add(d.id);
+          prevItemsById.set(d.id, d.data() as Record<string, unknown>);
+        });
       } catch (error) {
+        if (
+          error instanceof Error &&
+          (error.message.includes('no longer exists') ||
+            error.message.includes('do not have permission') ||
+            error.message.includes('Cancelled invoices'))
+        ) {
+          throw error;
+        }
         handleFirestoreError(error, OperationType.LIST, `invoices/${invId}/items`);
       }
     }
 
     const nextItemIds = new Set<string>();
     const itemOps: BatchOp[] = [];
+    const itemUpsertMeta: Array<{
+      op: BatchOp;
+      kind: 'set' | 'update';
+      itemId: string;
+    }> = [];
+    const itemDeleteOps: Array<{ op: BatchOp; itemId: string }> = [];
 
     items.forEach((item, idx) => {
       const itemId = sanitizeDocId(item.id, 'item');
       nextItemIds.add(itemId);
       const itemRef = doc(db, 'invoices', invId, 'items', itemId);
       if (existingItemIds.has(itemId)) {
-        itemOps.push({
+        const op: BatchOp = {
           type: 'update',
           ref: itemRef,
           data: {
             ...toInvoiceItemUpdateDoc(item, idx),
             updatedAt: serverTimestamp(),
           },
-        });
+        };
+        itemOps.push(op);
+        itemUpsertMeta.push({ op, kind: 'update', itemId });
       } else {
-        itemOps.push({
+        const op: BatchOp = {
           type: 'set',
           ref: itemRef,
           data: {
@@ -1101,20 +1307,85 @@ export async function saveInvoiceAtomicFirestore(
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           },
-        });
+        };
+        itemOps.push(op);
+        itemUpsertMeta.push({ op, kind: 'set', itemId });
       }
     });
 
     for (const oldId of existingItemIds) {
       if (!nextItemIds.has(oldId)) {
-        itemOps.push({
+        const op: BatchOp = {
           type: 'delete',
           ref: doc(db, 'invoices', invId, 'items', oldId),
-        });
+        };
+        itemOps.push(op);
+        itemDeleteOps.push({ op, itemId: oldId });
       }
     }
 
     if (isEdit) {
+      // Preflight validate parent + every item upsert BEFORE committing any write.
+      const editCandidateForPreflight = toInvoiceCreateDoc(uid, normalizedInvoice);
+      const editInvoiceIssues = validateInvoicePayloadForRules(editCandidateForPreflight, uid);
+      if (prevInvoiceData) {
+        const prevDocType = prevInvoiceData.documentType;
+        if (
+          typeof prevDocType === 'string' &&
+          prevDocType !== editCandidateForPreflight.documentType
+        ) {
+          editInvoiceIssues.push('documentType cannot be changed on an existing record');
+        }
+      }
+      const nextGrandTotal = Number(editCandidateForPreflight.grandTotal) || 0;
+      const nextAmountPaid = Number(editCandidateForPreflight.amountPaid) || 0;
+      const nextOutstanding = Number(editCandidateForPreflight.outstandingBalance) || 0;
+      if (Math.abs(nextAmountPaid + nextOutstanding - nextGrandTotal) > 0.02) {
+        editInvoiceIssues.push('amountPaid + outstandingBalance must match grandTotal');
+      }
+      const editItemIssues: string[] = [];
+      for (const entry of itemUpsertMeta) {
+        if (entry.op.type === 'set') {
+          const itemPayload = { ...entry.op.data };
+          delete itemPayload.createdAt;
+          delete itemPayload.updatedAt;
+          validateInvoiceItemPayloadForRules(itemPayload, uid, invId).forEach((e) =>
+            editItemIssues.push(`${entry.itemId}: ${e}`)
+          );
+        } else if (entry.op.type === 'update') {
+          const itemPayload = { ...entry.op.data };
+          delete itemPayload.updatedAt;
+          const base = prevItemsById.get(entry.itemId) || {};
+          const mergedItem: Record<string, unknown> = {
+            ...base,
+            ...itemPayload,
+            ownerId: uid,
+            invoiceId: invId,
+          };
+          delete mergedItem.createdAt;
+          delete mergedItem.updatedAt;
+          validateInvoiceItemPayloadForRules(mergedItem, uid, invId).forEach((e) =>
+            editItemIssues.push(`${entry.itemId}: ${e}`)
+          );
+        }
+      }
+      const allEditPreflightIssues = [...editInvoiceIssues, ...editItemIssues];
+      if (allEditPreflightIssues.length > 0) {
+        console.error(
+          'Invoice edit preflight validation failed:',
+          JSON.stringify(
+            buildSafeInvoiceRuleDiagnostics(
+              uid,
+              invId,
+              editCandidateForPreflight,
+              itemOps.length,
+              allEditPreflightIssues
+            )
+          )
+        );
+        throw new Error(`Invalid invoice details: ${allEditPreflightIssues[0]}`);
+      }
+
       const updateBody = toInvoiceUpdateDoc(uid, normalizedInvoice);
       if (!normalizedInvoice.projectId) updateBody.projectId = deleteField();
       if (!normalizedInvoice.colorTheme) updateBody.colorTheme = deleteField();
@@ -1139,23 +1410,125 @@ export async function saveInvoiceAtomicFirestore(
           { phase: 'atomic-edit' }
         );
       } else {
-        // Large edit: validate/update parent invoice first so rule/permission errors fail cleanly
-        // without leaving line items mutated or deleted.
-        await commitBatchOps(
-          [parentUpdateOp],
-          OperationType.UPDATE,
-          `invoices/${invId}`,
-          1,
-          { phase: 'invoice-parent-edit' }
-        );
-        if (itemOps.length > 0) {
+        // Large invoice edit (> MAX_ATOMIC_INVOICE_ITEMS line item ops):
+        // Phase A: Apply ONLY upserts (set + update) in rule-safe chunks, tracking every committed op.
+        // Phase B: Update parent invoice doc.
+        // If Phase A or Phase B fails, roll back all committed Phase A upserts from pre-edit snapshots.
+        // Phase C: Delete removed obsolete items LAST so parent never references missing items.
+        const createdItemRefs: DocumentReference[] = [];
+        const updatedItemIds: string[] = [];
+
+        const rollbackCommittedUpserts = async (): Promise<string[]> => {
+          const failedPaths: string[] = [];
+          const rollbackOps: BatchOp[] = [];
+          for (const ref of createdItemRefs) {
+            rollbackOps.push({ type: 'delete', ref });
+          }
+          for (const itemId of updatedItemIds) {
+            const prevData = prevItemsById.get(itemId);
+            if (!prevData) continue;
+            const plan = buildInvoiceItemRollbackSnapshot(prevData);
+            const patch: Record<string, unknown> = {
+              ...plan.restore,
+              updatedAt: serverTimestamp(),
+            };
+            for (const key of plan.removeKeys) {
+              patch[key] = deleteField();
+            }
+            rollbackOps.push({
+              type: 'update',
+              ref: doc(db, 'invoices', invId, 'items', itemId),
+              data: patch,
+            });
+          }
+
+          for (let i = 0; i < rollbackOps.length; i += MAX_ITEM_MUTATION_BATCH_OPS) {
+            const chunk = rollbackOps.slice(i, i + MAX_ITEM_MUTATION_BATCH_OPS);
+            const batch = writeBatch(db);
+            for (const op of chunk) {
+              if (op.type === 'delete') batch.delete(op.ref);
+              else if (op.type === 'update') batch.update(op.ref, op.data);
+            }
+            try {
+              await batch.commit();
+            } catch (rbErr) {
+              console.error(
+                'Large invoice edit rollback chunk failed:',
+                chunk.map((c) => c.ref.path),
+                rbErr instanceof Error ? rbErr.message : String(rbErr)
+              );
+              chunk.forEach((c) => failedPaths.push(c.ref.path));
+            }
+          }
+          return failedPaths;
+        };
+
+        try {
+          for (let i = 0; i < itemUpsertMeta.length; i += MAX_ITEM_MUTATION_BATCH_OPS) {
+            const chunk = itemUpsertMeta.slice(i, i + MAX_ITEM_MUTATION_BATCH_OPS);
+            const batch = writeBatch(db);
+            for (const entry of chunk) {
+              if (entry.op.type === 'set') batch.set(entry.op.ref, entry.op.data);
+              else if (entry.op.type === 'update') batch.update(entry.op.ref, entry.op.data);
+            }
+            try {
+              await batch.commit();
+              for (const entry of chunk) {
+                if (entry.kind === 'set') createdItemRefs.push(entry.op.ref);
+                else updatedItemIds.push(entry.itemId);
+              }
+            } catch (error) {
+              handleFirestoreError(error, OperationType.WRITE, `invoices/${invId}/items`, {
+                phase: 'invoice-items-upsert',
+                diagnostics: { committedCount: createdItemRefs.length + updatedItemIds.length },
+              });
+            }
+          }
+
           await commitBatchOps(
-            itemOps,
-            OperationType.WRITE,
-            `invoices/${invId}/items`,
-            MAX_ITEM_MUTATION_BATCH_OPS,
-            { phase: 'invoice-items-edit' }
+            [parentUpdateOp],
+            OperationType.UPDATE,
+            `invoices/${invId}`,
+            1,
+            { phase: 'invoice-parent-edit' }
           );
+        } catch (phaseErr) {
+          const origMsg = phaseErr instanceof Error ? phaseErr.message : String(phaseErr);
+          const hasCommitted = createdItemRefs.length > 0 || updatedItemIds.length > 0;
+          if (hasCommitted) {
+            const failedRollbackPaths = await rollbackCommittedUpserts();
+            if (failedRollbackPaths.length > 0) {
+              throw new Error(
+                `Invoice edit was interrupted and partial changes could not be fully rolled back (${failedRollbackPaths.join(', ')}). Retry saving the invoice to restore consistency. Original error: ${origMsg}`
+              );
+            }
+            throw new Error(
+              `Invoice edit failed and all staged line-item changes were rolled back. Existing invoice data was preserved; you can safely retry. Original error: ${origMsg}`
+            );
+          }
+          throw phaseErr;
+        }
+
+        if (itemDeleteOps.length > 0) {
+          const remainingIds: string[] = [];
+          for (let i = 0; i < itemDeleteOps.length; i += MAX_ITEM_MUTATION_BATCH_OPS) {
+            const chunk = itemDeleteOps.slice(i, i + MAX_ITEM_MUTATION_BATCH_OPS);
+            const batch = writeBatch(db);
+            for (const entry of chunk) {
+              batch.delete(entry.op.ref);
+            }
+            try {
+              await batch.commit();
+            } catch (delErr) {
+              for (let j = i; j < itemDeleteOps.length; j += 1) {
+                remainingIds.push(itemDeleteOps[j].itemId);
+              }
+              const reason = delErr instanceof Error ? delErr.message : String(delErr);
+              throw new Error(
+                `Invoice was updated, but ${remainingIds.length} removed line item(s) could not be deleted (${remainingIds.join(', ')}). Save the invoice again to finish cleanup. (${reason})`
+              );
+            }
+          }
         }
       }
     } else {
@@ -1323,10 +1696,13 @@ export async function saveInvoiceAtomicFirestore(
 
 export async function updateInvoiceStatusFirestore(
   invoiceId: string,
-  status: InvoiceStatus
+  status: InvoiceStatus,
+  meta?: { previousStatus?: InvoiceStatus; ownerId?: string }
 ): Promise<void> {
-  assertActiveCloudSession();
+  const currentUser = assertActiveCloudSession();
   const safeId = sanitizeDocId(invoiceId, 'inv');
+  const stage = status === 'Cancelled' ? 'invoice-cancel' : 'invoice-status-update';
+  const expectedOwnerId = meta?.ownerId || '';
   markLocalInvoiceMutation(safeId);
   try {
     await updateDoc(doc(db, 'invoices', safeId), {
@@ -1334,7 +1710,24 @@ export async function updateInvoiceStatusFirestore(
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `invoices/${safeId}`);
+    handleFirestoreError(error, OperationType.UPDATE, `invoices/${safeId}`, {
+      phase: stage,
+      diagnostics: {
+        workflowStage: stage,
+        invoiceId: safeId,
+        previousStatus: meta?.previousStatus,
+        targetStatus: status,
+        expectedOwnerId: expectedOwnerId || undefined,
+        ownerMatchesUid: expectedOwnerId ? expectedOwnerId === currentUser.uid : undefined,
+        checks: {
+          hasAuthUid: Boolean(currentUser.uid),
+          notAlreadyCancelled: meta?.previousStatus ? meta.previousStatus !== 'Cancelled' : 'unknown',
+          updatedKeys: 'status,updatedAt',
+        },
+      },
+    });
+  } finally {
+    endLocalInvoiceMutation(safeId);
   }
 }
 
@@ -1420,27 +1813,25 @@ export async function importInvoicesBatchFirestore(
   const committedPaymentRefs: DocumentReference[] = [];
   const committedTxRefs: DocumentReference[] = [];
   const promotedInvoiceIds = new Set<string>();
+  const stagedPromotionIds = new Set<string>();
+  const invoiceClientById = new Map<string, string>();
+  const paymentInvoiceById = new Map<string, string>();
+  const txInvoiceById = new Map<string, string>();
+  let currentStage = 'csv-existing-client-lookup';
+
+  newInvoices.forEach((inv, idx) => {
+    invoiceClientById.set(invIds[idx], sanitizeDocId(inv.clientId, 'cli'));
+  });
+  newPayments.forEach((pay) => {
+    paymentInvoiceById.set(sanitizeDocId(pay.id, 'pay'), pay.invoiceId ? sanitizeDocId(pay.invoiceId, 'inv') : '');
+  });
+  newTransactions.forEach((tx) => {
+    txInvoiceById.set(sanitizeDocId(tx.id, 'tx'), tx.invoiceId ? sanitizeDocId(tx.invoiceId, 'inv') : '');
+  });
 
   try {
-    if (newClients.length > 0) {
-      const clientOps: BatchOp[] = newClients.map((c) => ({
-        type: 'set',
-        ref: doc(db, 'clients', sanitizeDocId(c.id, 'cli')),
-        data: {
-          ...toClientCreateDoc(uid, c),
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        },
-      }));
-      await commitTrackedBatchOps(
-        clientOps,
-        committedClientRefs,
-        OperationType.CREATE,
-        'clients'
-      );
-    }
-
-    // Verify any existing referenced client IDs actually exist in Firestore under this owner.
+    // Stage 1: Verify existing referenced clients BEFORE creating any new clients or drafts.
+    currentStage = 'csv-existing-client-lookup';
     const existingReferencedClientIds = Array.from(
       new Set(
         newInvoices
@@ -1454,8 +1845,38 @@ export async function importInvoicesBatchFirestore(
       );
     }
 
-    // Stage ALL non-Draft invoices as 'Draft' initially so both item creation and failure rollback
+    // Stage 2: Create new clients required by this import.
+    if (newClients.length > 0) {
+      currentStage = 'csv-client-create';
+      const clientOps: BatchOp[] = newClients.map((c) => ({
+        type: 'set',
+        ref: doc(db, 'clients', sanitizeDocId(c.id, 'cli')),
+        data: {
+          ...toClientCreateDoc(uid, c),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        },
+      }));
+      await commitTrackedBatchOps(
+        clientOps,
+        committedClientRefs,
+        OperationType.CREATE,
+        'clients',
+        MAX_PLAIN_BATCH_OPS,
+        {
+          phase: currentStage,
+          diagnostics: {
+            stage: currentStage,
+            ownerId: uid,
+            referencedClientIds: newClients.map((c) => sanitizeDocId(c.id, 'cli')),
+          },
+        }
+      );
+    }
+
+    // Stage 3: Stage ALL non-Draft invoices as 'Draft' initially so both item creation and failure rollback
     // (which can only delete Draft invoices under firestore.rules) succeed cleanly.
+    currentStage = 'csv-draft-invoice-create';
     const stagedPromotions: Array<{ ref: DocumentReference; status: InvoiceStatus }> = [];
     const invoiceOps: BatchOp[] = newInvoices.map((inv, idx) => {
       const invId = invIds[idx];
@@ -1465,6 +1886,7 @@ export async function importInvoicesBatchFirestore(
       if (finalStatus !== 'Draft') {
         payload.status = 'Draft';
         stagedPromotions.push({ ref: invRef, status: finalStatus });
+        stagedPromotionIds.add(invId);
       }
       return {
         type: 'set',
@@ -1483,10 +1905,21 @@ export async function importInvoicesBatchFirestore(
         committedInvoiceRefs,
         OperationType.CREATE,
         invIds.length === 1 ? `invoices/${invIds[0]}` : 'invoices',
-        MAX_INVOICE_CREATE_BATCH_OPS
+        MAX_INVOICE_CREATE_BATCH_OPS,
+        {
+          phase: currentStage,
+          diagnostics: {
+            stage: currentStage,
+            ownerId: uid,
+            referencedInvoiceIds: invIds,
+            referencedClientIds: Array.from(new Set(invoiceClientById.values())),
+          },
+        }
       );
     }
 
+    // Stage 4: Create invoice line items.
+    currentStage = 'csv-invoice-item-create';
     const itemOps: BatchOp[] = [];
     newInvoices.forEach((inv, invIdx) => {
       const invId = invIds[invIdx];
@@ -1509,11 +1942,21 @@ export async function importInvoicesBatchFirestore(
         committedItemRefs,
         OperationType.CREATE,
         'invoices/items',
-        MAX_ITEM_MUTATION_BATCH_OPS
+        MAX_ITEM_MUTATION_BATCH_OPS,
+        {
+          phase: currentStage,
+          diagnostics: {
+            stage: currentStage,
+            ownerId: uid,
+            referencedInvoiceIds: invIds,
+          },
+        }
       );
     }
 
+    // Stage 5: Create payments linked to imported invoices.
     if (newPayments.length > 0) {
+      currentStage = 'csv-payment-create';
       const paymentOps: BatchOp[] = newPayments.map((pay) => ({
         type: 'set',
         ref: doc(db, 'payments', sanitizeDocId(pay.id, 'pay')),
@@ -1528,11 +1971,24 @@ export async function importInvoicesBatchFirestore(
         committedPaymentRefs,
         OperationType.CREATE,
         'payments',
-        MAX_PAYMENT_CREATE_BATCH_OPS
+        MAX_PAYMENT_CREATE_BATCH_OPS,
+        {
+          phase: currentStage,
+          diagnostics: {
+            stage: currentStage,
+            ownerId: uid,
+            referencedClientIds: Array.from(new Set(newPayments.map((p) => sanitizeDocId(p.clientId, 'cli')))),
+            referencedInvoiceIds: Array.from(
+              new Set(newPayments.map((p) => (p.invoiceId ? sanitizeDocId(p.invoiceId, 'inv') : '')).filter(Boolean))
+            ),
+          },
+        }
       );
     }
 
+    // Stage 6: Create linked transactions.
     if (newTransactions.length > 0) {
+      currentStage = 'csv-transaction-create';
       const txOps: BatchOp[] = newTransactions.map((tx) => ({
         type: 'set',
         ref: doc(db, 'transactions', sanitizeDocId(tx.id, 'tx')),
@@ -1546,13 +2002,27 @@ export async function importInvoicesBatchFirestore(
         txOps,
         committedTxRefs,
         OperationType.CREATE,
-        'transactions'
+        'transactions',
+        MAX_TRANSACTION_CREATE_BATCH_OPS,
+        {
+          phase: currentStage,
+          diagnostics: {
+            stage: currentStage,
+            ownerId: uid,
+            referencedInvoiceIds: Array.from(
+              new Set(newTransactions.map((t) => (t.invoiceId ? sanitizeDocId(t.invoiceId, 'inv') : '')).filter(Boolean))
+            ),
+          },
+        }
       );
     }
 
+    // Stage 7: Promote staged Draft invoices to their final status in small batches (5 ops/batch)
+    // so even legacy Firestore rules with cross-document get() calls stay safely under the 20-call batch limit.
     if (stagedPromotions.length > 0) {
-      for (let i = 0; i < stagedPromotions.length; i += 50) {
-        const chunk = stagedPromotions.slice(i, i + 50);
+      currentStage = 'csv-invoice-status-promote';
+      for (let i = 0; i < stagedPromotions.length; i += MAX_INVOICE_PROMOTE_BATCH_OPS) {
+        const chunk = stagedPromotions.slice(i, i + MAX_INVOICE_PROMOTE_BATCH_OPS);
         const promoteOps: BatchOp[] = chunk.map((entry) => ({
           type: 'update',
           ref: entry.ref,
@@ -1561,7 +2031,24 @@ export async function importInvoicesBatchFirestore(
             updatedAt: serverTimestamp(),
           },
         }));
-        await commitBatchOps(promoteOps, OperationType.UPDATE, 'invoices', 50);
+        const chunkPaths = chunk.map((entry) => entry.ref.path);
+        await commitBatchOps(
+          promoteOps,
+          OperationType.UPDATE,
+          chunkPaths.length === 1 ? chunkPaths[0] : 'invoices',
+          MAX_INVOICE_PROMOTE_BATCH_OPS,
+          {
+            phase: currentStage,
+            diagnostics: {
+              stage: currentStage,
+              ownerId: uid,
+              batchSize: chunk.length,
+              totalBatchOps: stagedPromotions.length,
+              chunkPaths,
+              referencedInvoiceIds: chunk.map((entry) => entry.ref.id),
+            },
+          }
+        );
         chunk.forEach((entry) => promotedInvoiceIds.add(entry.ref.id));
       }
     }
@@ -1570,31 +2057,86 @@ export async function importInvoicesBatchFirestore(
       await incrementSettingsCounterSafe(uid, settingsPatch);
     }
   } catch (importErr) {
-    // Only roll back records that have not yet been promoted to non-Draft statuses,
-    // since firestore.rules intentionally protects finalized invoices from client deletion.
+    // Only roll back records that have not yet been promoted to non-Draft statuses
+    // (and preserve intentionally Draft invoices when some non-Draft invoices already promoted).
     if (promotedInvoiceIds.size === 0) {
       await deleteRefsBestEffort(committedTxRefs);
       await deleteRefsBestEffort(committedPaymentRefs);
       await deleteRefsBestEffort(committedItemRefs, MAX_ITEM_MUTATION_BATCH_OPS);
       await deleteRefsBestEffort(committedInvoiceRefs);
       await deleteRefsBestEffort(committedClientRefs);
-    } else {
-      const unpromotedInvoiceRefs = committedInvoiceRefs.filter(
-        (ref) => !promotedInvoiceIds.has(ref.id)
-      );
-      const unpromotedIds = new Set(unpromotedInvoiceRefs.map((ref) => ref.id));
-      const unpromotedItemRefs = committedItemRefs.filter((ref) => {
-        const parentId = ref.parent?.parent?.id;
-        return parentId ? unpromotedIds.has(parentId) : false;
-      });
-      await deleteRefsBestEffort(unpromotedItemRefs, MAX_ITEM_MUTATION_BATCH_OPS);
-      await deleteRefsBestEffort(unpromotedInvoiceRefs);
-      const baseMsg = importErr instanceof Error ? importErr.message : String(importErr);
+      if (isStructuredFirestoreError(importErr)) {
+        throw importErr;
+      }
+      if (isFirestoreSdkError(importErr)) {
+        handleFirestoreError(importErr, OperationType.WRITE, 'invoices', {
+          phase: currentStage,
+          diagnostics: {
+            firstFailingStage: currentStage,
+            ownerId: uid,
+            referencedInvoiceIds: invIds,
+          },
+        });
+      }
+      throw importErr;
+    }
+
+    const keptInvoiceIds = new Set<string>(promotedInvoiceIds);
+    committedInvoiceRefs.forEach((ref) => {
+      if (!stagedPromotionIds.has(ref.id)) {
+        keptInvoiceIds.add(ref.id);
+      }
+    });
+    const unpromotedInvoiceRefs = committedInvoiceRefs.filter(
+      (ref) => !keptInvoiceIds.has(ref.id)
+    );
+    const unpromotedIds = new Set(unpromotedInvoiceRefs.map((ref) => ref.id));
+    const keptClientIds = new Set(
+      Array.from(keptInvoiceIds)
+        .map((invId) => invoiceClientById.get(invId))
+        .filter((cid): cid is string => Boolean(cid))
+    );
+    const unpromotedItemRefs = committedItemRefs.filter((ref) => {
+      const parentId = ref.parent?.parent?.id;
+      return parentId ? unpromotedIds.has(parentId) : false;
+    });
+    const unpromotedPaymentRefs = committedPaymentRefs.filter((ref) => {
+      const invId = paymentInvoiceById.get(ref.id);
+      return invId ? unpromotedIds.has(invId) : false;
+    });
+    const unpromotedTxRefs = committedTxRefs.filter((ref) => {
+      const invId = txInvoiceById.get(ref.id);
+      return invId ? unpromotedIds.has(invId) : false;
+    });
+    const unusedClientRefs = committedClientRefs.filter(
+      (ref) => !keptClientIds.has(ref.id)
+    );
+    await deleteRefsBestEffort(unpromotedTxRefs);
+    await deleteRefsBestEffort(unpromotedPaymentRefs);
+    await deleteRefsBestEffort(unpromotedItemRefs, MAX_ITEM_MUTATION_BATCH_OPS);
+    await deleteRefsBestEffort(unpromotedInvoiceRefs);
+    await deleteRefsBestEffort(unusedClientRefs);
+
+    const partialSummary = `${promotedInvoiceIds.size} invoice(s) finalized before failure at ${currentStage}; remaining staged drafts (${unpromotedInvoiceRefs.length}), linked records, and unused clients (${unusedClientRefs.length}) rolled back`;
+    if (isStructuredFirestoreError(importErr)) {
+      const parsed = JSON.parse((importErr as Error).message) as Record<string, unknown>;
+      const prevDiag =
+        parsed.diagnostics && typeof parsed.diagnostics === 'object'
+          ? (parsed.diagnostics as Record<string, unknown>)
+          : {};
       throw new Error(
-        `Import partially completed (${promotedInvoiceIds.size} invoice${promotedInvoiceIds.size === 1 ? '' : 's'} finalized before failure). Remaining staged drafts were rolled back. Details: ${baseMsg}`
+        JSON.stringify({
+          ...parsed,
+          diagnostics: {
+            ...prevDiag,
+            firstFailingStage: prevDiag.firstFailingStage || currentStage,
+            partialSummary,
+          },
+        })
       );
     }
-    throw importErr;
+    const baseMsg = importErr instanceof Error ? importErr.message : String(importErr);
+    throw new Error(`Import partially completed (${partialSummary}). Details: ${baseMsg}`);
   } finally {
     invIds.forEach((invId) => endLocalInvoiceMutation(invId));
   }
@@ -1620,6 +2162,14 @@ export async function recordPaymentAtomicFirestore(
   const linkedInvoiceId =
     payment.invoiceId && isValidFirestoreId(payment.invoiceId) ? payment.invoiceId : null;
   const invRef = linkedInvoiceId ? doc(db, 'invoices', linkedInvoiceId) : null;
+  const safeClientId = sanitizeDocId(payment.clientId, 'cli');
+
+  let currentPhase = linkedInvoiceId ? 'record-payment-read-invoice' : 'record-payment-atomic-commit';
+  let currentOp: OperationType = linkedInvoiceId ? OperationType.GET : OperationType.WRITE;
+  let currentPath = linkedInvoiceId ? `invoices/${linkedInvoiceId}` : `payments/${payId}`;
+  const writeTargets: string[] = [];
+  let invoiceStatus: string | undefined;
+  let invoiceOwnerMatchesUid: boolean | undefined;
 
   if (linkedInvoiceId) {
     markLocalInvoiceMutation(linkedInvoiceId);
@@ -1628,13 +2178,22 @@ export async function recordPaymentAtomicFirestore(
   try {
     return await runTransaction(db, async (tx) => {
       let result: InvoiceBalanceUpdateResult | undefined;
+      writeTargets.length = 0;
 
       if (invRef && linkedInvoiceId) {
+        currentPhase = 'record-payment-read-invoice';
+        currentOp = OperationType.GET;
+        currentPath = `invoices/${linkedInvoiceId}`;
         const invSnap = await tx.get(invRef);
         if (!invSnap.exists()) {
           throw new Error('Linked invoice no longer exists.');
         }
         const invData = invSnap.data() as Record<string, unknown>;
+        invoiceOwnerMatchesUid = invData.ownerId === uid;
+        invoiceStatus = String(invData.status || '');
+        if (!invoiceOwnerMatchesUid) {
+          throw new Error('Linked invoice belongs to a different account.');
+        }
         if (invData.documentType === 'quote') {
           throw new Error('Cannot record payment against a quote.');
         }
@@ -1662,6 +2221,7 @@ export async function recordPaymentAtomicFirestore(
           currency,
         });
 
+        writeTargets.push(`UPDATE invoices/${linkedInvoiceId}`);
         tx.update(invRef, {
           amountPaid: Math.max(0, newPaid),
           outstandingBalance: Math.max(0, newOutstanding),
@@ -1677,11 +2237,17 @@ export async function recordPaymentAtomicFirestore(
         };
       }
 
+      currentPhase = 'record-payment-atomic-commit';
+      currentOp = OperationType.WRITE;
+      currentPath = `payments/${payId}`;
+
+      writeTargets.push(`CREATE payments/${payId}`);
       tx.set(payRef, {
         ...toPaymentCreateDoc(uid, payment),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      writeTargets.push(`CREATE transactions/${txId}`);
       tx.set(txRef, {
         ...toTransactionCreateDoc(uid, transaction),
         createdAt: serverTimestamp(),
@@ -1691,7 +2257,34 @@ export async function recordPaymentAtomicFirestore(
       return result;
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `payments/${payId}`);
+    if (!isFirestoreSdkError(error) && !isStructuredFirestoreError(error)) {
+      throw error;
+    }
+    handleFirestoreError(error, currentOp, currentPath, {
+      phase: currentPhase,
+      diagnostics: {
+        workflowStage: currentPhase,
+        ownerId: uid,
+        ownerMatchesUid: payment.ownerId === uid,
+        paymentId: payId,
+        transactionId: txId,
+        clientId: safeClientId,
+        invoiceId: linkedInvoiceId || '',
+        invoiceStatus,
+        writeTargets,
+        checks: {
+          hasValidClientId: isValidFirestoreId(safeClientId),
+          hasLinkedInvoice: Boolean(linkedInvoiceId),
+          invoiceOwnerMatchesUid,
+          paymentOwnerMatchesUid: payment.ownerId === uid,
+          txOwnerMatchesUid: transaction.ownerId === uid,
+        },
+      },
+    });
+  } finally {
+    if (linkedInvoiceId) {
+      endLocalInvoiceMutation(linkedInvoiceId);
+    }
   }
 }
 
@@ -1700,22 +2293,52 @@ export async function editPaymentAtomicFirestore(params: {
   patch: Partial<Pick<Payment, 'amount' | 'paymentDate' | 'method' | 'referenceNumber' | 'notes'>>;
   linkedTransactions: Transaction[];
 }): Promise<InvoiceBalanceUpdateResult | undefined> {
-  const payRef = doc(db, 'payments', params.paymentId);
+  const currentUser = assertActiveCloudSession();
+  const uid = currentUser.uid;
+  const safePayId = sanitizeDocId(params.paymentId, 'pay');
+  const payRef = doc(db, 'payments', safePayId);
+  const safeLinkedTxIds = params.linkedTransactions.map((linked) => sanitizeDocId(linked.id, 'tx'));
+
+  let currentPhase = 'edit-payment-read-payment';
+  let currentOp: OperationType = OperationType.GET;
+  let currentPath = `payments/${safePayId}`;
+  const writeTargets: string[] = [];
+  let trackedInvoiceId = '';
+  let invoiceStatus: string | undefined;
+  let paymentOwnerMatchesUid: boolean | undefined;
+  let invoiceOwnerMatchesUid: boolean | undefined;
 
   try {
     return await runTransaction(db, async (tx) => {
+      writeTargets.length = 0;
+      currentPhase = 'edit-payment-read-payment';
+      currentOp = OperationType.GET;
+      currentPath = `payments/${safePayId}`;
       const paySnap = await tx.get(payRef);
       if (!paySnap.exists()) {
         throw new Error('Payment record no longer exists.');
       }
       const payData = paySnap.data() as Record<string, unknown>;
+      paymentOwnerMatchesUid = payData.ownerId === uid;
+      if (!paymentOwnerMatchesUid) {
+        throw new Error('Payment record belongs to a different account.');
+      }
       const invoiceId = String(payData.invoiceId || '');
       const hasLinkedInvoice = Boolean(invoiceId && isValidFirestoreId(invoiceId));
+      trackedInvoiceId = hasLinkedInvoice ? invoiceId : '';
       const invRef = hasLinkedInvoice ? doc(db, 'invoices', invoiceId) : null;
-      const invSnap = invRef ? await tx.get(invRef) : null;
 
+      let invSnap = null;
+      if (invRef) {
+        currentPhase = 'edit-payment-read-invoice';
+        currentPath = `invoices/${invoiceId}`;
+        invSnap = await tx.get(invRef);
+      }
+
+      currentPhase = 'edit-payment-read-transactions';
+      currentPath = safeLinkedTxIds.length === 1 ? `transactions/${safeLinkedTxIds[0]}` : 'transactions';
       const txSnaps = await Promise.all(
-        params.linkedTransactions.map((linked) => tx.get(doc(db, 'transactions', linked.id)))
+        safeLinkedTxIds.map((txId) => tx.get(doc(db, 'transactions', txId)))
       );
 
       let result: InvoiceBalanceUpdateResult | undefined;
@@ -1725,6 +2348,11 @@ export async function editPaymentAtomicFirestore(params: {
           throw new Error('Linked invoice no longer exists.');
         }
         const invData = invSnap.data() as Record<string, unknown>;
+        invoiceOwnerMatchesUid = invData.ownerId === uid;
+        invoiceStatus = String(invData.status || '');
+        if (!invoiceOwnerMatchesUid) {
+          throw new Error('Linked invoice belongs to a different account.');
+        }
         const currentStatus = sanitizeInvoiceStatus(invData.status, 'Sent');
         if (currentStatus === 'Cancelled') {
           throw new Error('Payments linked to a cancelled invoice cannot be edited.');
@@ -1746,15 +2374,19 @@ export async function editPaymentAtomicFirestore(params: {
         }
 
         const newOutstanding = roundCurrency(Math.max(0, grandTotal - newPaid), currency);
-        const newStatus = computeInvoiceStatus({
-          currentStatus: 'Sent',
-          grandTotal,
-          amountPaid: newPaid,
-          dueDate: String(invData.dueDate || ''),
-          currency,
-        });
+        const newStatus =
+          currentStatus === 'Draft'
+            ? 'Draft'
+            : computeInvoiceStatus({
+                currentStatus: 'Sent',
+                grandTotal,
+                amountPaid: newPaid,
+                dueDate: String(invData.dueDate || ''),
+                currency,
+              });
 
         markLocalInvoiceMutation(invoiceId);
+        writeTargets.push(`UPDATE invoices/${invoiceId}`);
         tx.update(invRef, {
           amountPaid: Math.max(0, newPaid),
           outstandingBalance: Math.max(0, newOutstanding),
@@ -1770,8 +2402,13 @@ export async function editPaymentAtomicFirestore(params: {
         };
       }
 
+      currentPhase = 'edit-payment-atomic-commit';
+      currentOp = OperationType.UPDATE;
+      currentPath = `payments/${safePayId}`;
+
       const payPatch = toPaymentUpdateDoc(params.patch);
       if (Object.keys(payPatch).length > 0) {
+        writeTargets.push(`UPDATE payments/${safePayId}`);
         tx.update(payRef, {
           ...payPatch,
           updatedAt: serverTimestamp(),
@@ -1780,6 +2417,7 @@ export async function editPaymentAtomicFirestore(params: {
 
       params.linkedTransactions.forEach((linked, idx) => {
         if (!txSnaps[idx]?.exists()) return;
+        const safeTxId = safeLinkedTxIds[idx];
         const txCurrency = sanitizeCurrency(linked.currency, sanitizeCurrency(payData.currency, 'INR'));
         const nextTxAmount = roundCurrency(
           Math.max(0.01, Number(params.patch.amount ?? linked.amount) || 0.01),
@@ -1794,7 +2432,8 @@ export async function editPaymentAtomicFirestore(params: {
           'Bank Transfer'
         );
         const nextTxNotes = String(params.patch.notes ?? linked.notes ?? '').slice(0, 1000);
-        tx.update(doc(db, 'transactions', linked.id), {
+        writeTargets.push(`UPDATE transactions/${safeTxId}`);
+        tx.update(doc(db, 'transactions', safeTxId), {
           amount: nextTxAmount,
           date: nextTxDate,
           method: nextTxMethod,
@@ -1806,7 +2445,29 @@ export async function editPaymentAtomicFirestore(params: {
       return result;
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `payments/${params.paymentId}`);
+    if (!isFirestoreSdkError(error) && !isStructuredFirestoreError(error)) {
+      throw error;
+    }
+    handleFirestoreError(error, currentOp, currentPath, {
+      phase: currentPhase,
+      diagnostics: {
+        workflowStage: currentPhase,
+        ownerId: uid,
+        paymentId: safePayId,
+        invoiceId: trackedInvoiceId || undefined,
+        invoiceStatus,
+        writeTargets,
+        checks: {
+          paymentOwnerMatchesUid,
+          invoiceOwnerMatchesUid,
+          linkedTxCount: safeLinkedTxIds.length,
+        },
+      },
+    });
+  } finally {
+    if (trackedInvoiceId) {
+      endLocalInvoiceMutation(trackedInvoiceId);
+    }
   }
 }
 
@@ -1814,7 +2475,9 @@ export async function deletePaymentAtomicFirestore(params: {
   paymentId: string;
   linkedTransactionIds: string[];
 }): Promise<InvoiceBalanceUpdateResult | undefined> {
-  const payRef = doc(db, 'payments', params.paymentId);
+  assertActiveCloudSession();
+  const safePayId = sanitizeDocId(params.paymentId, 'pay');
+  const payRef = doc(db, 'payments', safePayId);
 
   try {
     return await runTransaction(db, async (tx) => {
@@ -1893,7 +2556,9 @@ export async function saveTransactionFirestore(
   tx: Transaction,
   isEdit: boolean
 ): Promise<void> {
-  const ref = doc(db, 'transactions', sanitizeDocId(tx.id, 'tx'));
+  assertActiveCloudUid(uid);
+  const safeTxId = sanitizeDocId(tx.id, 'tx');
+  const ref = doc(db, 'transactions', safeTxId);
   try {
     if (isEdit) {
       await updateDoc(ref, {
@@ -1911,12 +2576,13 @@ export async function saveTransactionFirestore(
     handleFirestoreError(
       error,
       isEdit ? OperationType.UPDATE : OperationType.CREATE,
-      `transactions/${tx.id}`
+      `transactions/${safeTxId}`
     );
   }
 }
 
 export async function deleteTransactionFirestore(txId: string): Promise<void> {
+  assertActiveCloudSession();
   const safeId = sanitizeDocId(txId, 'tx');
   try {
     await deleteDoc(doc(db, 'transactions', safeId));
@@ -1926,6 +2592,7 @@ export async function deleteTransactionFirestore(txId: string): Promise<void> {
 }
 
 export async function markNotificationReadFirestore(id: string): Promise<void> {
+  assertActiveCloudSession();
   const safeId = sanitizeDocId(id, 'notif');
   try {
     await updateDoc(doc(db, 'notifications', safeId), { read: true });
@@ -1935,6 +2602,7 @@ export async function markNotificationReadFirestore(id: string): Promise<void> {
 }
 
 export async function markAllNotificationsReadFirestore(ids: string[]): Promise<void> {
+  assertActiveCloudSession();
   const ops: BatchOp[] = ids.map((id) => ({
     type: 'update',
     ref: doc(db, 'notifications', sanitizeDocId(id, 'notif')),
@@ -1945,17 +2613,41 @@ export async function markAllNotificationsReadFirestore(ids: string[]): Promise<
   }
 }
 
+export interface ActivityLogWriteResult {
+  ok: boolean;
+  error?: string;
+}
+
 export async function appendActivityLogFirestore(
   uid: string,
   entry: Omit<ActivityLog, 'ownerId' | 'createdAt'>
-): Promise<void> {
+): Promise<ActivityLogWriteResult> {
+  const safeLogId = sanitizeDocId(entry.id, 'log');
   try {
-    await setDoc(doc(db, 'activity_logs', sanitizeDocId(entry.id, 'log')), {
+    assertActiveCloudUid(uid);
+    await setDoc(doc(db, 'activity_logs', safeLogId), {
       ...toActivityLogCreateDoc(uid, entry),
       createdAt: serverTimestamp(),
     });
+    return { ok: true };
   } catch (error) {
-    console.warn('Activity log skipped:', error instanceof Error ? error.message : String(error));
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code || '')
+        : '';
+    const detail = {
+      code: code || undefined,
+      operationType: OperationType.CREATE,
+      path: `activity_logs/${safeLogId}`,
+      phase: 'activity-log-create',
+      uid,
+      entityType: entry.entityType,
+      entityId: sanitizeDocId(entry.entityId, 'ent'),
+      error: error instanceof Error ? error.message : String(error),
+    };
+    const message = JSON.stringify(detail);
+    console.warn('Activity log write failed (primary operation preserved):', message);
+    return { ok: false, error: message };
   }
 }
 
@@ -1996,6 +2688,271 @@ export async function createUpiPaymentRequestFirestore(
     createdAt: now,
     updatedAt: now,
   };
+}
+
+export interface MarkUpiPaymentPaidAtomicResult {
+  payment: Payment;
+  transaction: Transaction | null;
+  invoiceUpdate?: InvoiceBalanceUpdateResult;
+  paymentId: string;
+  transactionId: string;
+  alreadyPaid: boolean;
+  recoveredExistingPayment: boolean;
+}
+
+/**
+ * Atomically records a verified UPI payment (payment doc + transaction doc +
+ * linked invoice balance update) and marks the UPI payment request Paid in a
+ * single Firestore transaction using deterministic IDs derived from the UPI
+ * request ID. Retrying after any transient failure converges safely and can
+ * never record the same payment twice.
+ */
+export async function markUpiPaymentRequestPaidAtomicFirestore(params: {
+  uid: string;
+  upiRequestId: string;
+  transactionReference: string;
+  payment: Payment;
+  transaction: Transaction;
+}): Promise<MarkUpiPaymentPaidAtomicResult> {
+  assertActiveCloudUid(params.uid);
+  const safeReqId = sanitizeDocId(params.upiRequestId, 'upiqr');
+  const safeRef = params.transactionReference.trim().slice(0, 120);
+  if (safeRef.length < 4) {
+    throw new Error('Please enter a valid UPI transaction reference (at least 4 characters).');
+  }
+
+  const { paymentId: deterministicPayId, transactionId: deterministicTxId } =
+    deriveDeterministicUpiPaymentIds(safeReqId);
+  const normalizedPayment: Payment = {
+    ...params.payment,
+    id: deterministicPayId,
+    ownerId: params.uid,
+    referenceNumber: safeRef,
+  };
+  const normalizedTx: Transaction = {
+    ...params.transaction,
+    id: deterministicTxId,
+    ownerId: params.uid,
+    paymentId: deterministicPayId,
+  };
+
+  const upiReqRef = doc(db, 'upi_payment_requests', safeReqId);
+  const payRef = doc(db, 'payments', deterministicPayId);
+  const txRef = doc(db, 'transactions', deterministicTxId);
+  const linkedInvoiceId =
+    normalizedPayment.invoiceId && isValidFirestoreId(normalizedPayment.invoiceId)
+      ? normalizedPayment.invoiceId
+      : null;
+  const invRef = linkedInvoiceId ? doc(db, 'invoices', linkedInvoiceId) : null;
+
+  let currentPhase = 'upi-verify-read';
+  let currentOp: OperationType = OperationType.GET;
+  let currentPath = `upi_payment_requests/${safeReqId}`;
+  const writeTargets: string[] = [];
+  let upiUserMatchesUid: boolean | undefined;
+  let upiPaymentStatus: string | undefined;
+  let invoiceOwnerMatchesUid: boolean | undefined;
+  let invoiceStatus: string | undefined;
+
+  if (linkedInvoiceId) {
+    markLocalInvoiceMutation(linkedInvoiceId);
+  }
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      writeTargets.length = 0;
+      currentPhase = 'upi-verify-read';
+      currentOp = OperationType.GET;
+      currentPath = `upi_payment_requests/${safeReqId}`;
+      const [upiReqSnap, paySnap, txSnap, invSnap] = await Promise.all([
+        tx.get(upiReqRef),
+        tx.get(payRef),
+        tx.get(txRef),
+        invRef ? tx.get(invRef) : Promise.resolve(null),
+      ]);
+
+      if (!upiReqSnap.exists()) {
+        throw new Error('UPI payment request could not be found.');
+      }
+      const upiData = upiReqSnap.data() as Record<string, unknown>;
+      upiUserMatchesUid = upiData.userId === params.uid;
+      upiPaymentStatus = String(upiData.paymentStatus || '');
+      if (!upiUserMatchesUid) {
+        throw new Error('UPI payment request belongs to a different account.');
+      }
+      const reqInvoiceId = String(upiData.invoiceId || '');
+      if (reqInvoiceId !== String(normalizedPayment.invoiceId || '')) {
+        throw new Error('Linked invoice does not match the UPI payment request.');
+      }
+
+      if (upiData.paymentStatus === 'Paid') {
+        const linkedId = String(upiData.linkedPaymentId || deterministicPayId);
+        const existingPayment = paySnap.exists()
+          ? mapPaymentDoc(paySnap.id, paySnap.data() as Record<string, unknown>)
+          : { ...normalizedPayment, id: linkedId };
+        return {
+          payment: existingPayment,
+          transaction: null,
+          paymentId: linkedId,
+          transactionId: deterministicTxId,
+          alreadyPaid: true,
+          recoveredExistingPayment: false,
+        };
+      }
+
+      if (upiData.paymentStatus === 'Cancelled') {
+        throw new Error('This UPI payment request has already been cancelled.');
+      }
+
+      if (paySnap.exists()) {
+        const payData = paySnap.data() as Record<string, unknown>;
+        if (payData.ownerId !== params.uid) {
+          throw new Error('Existing payment record belongs to a different account.');
+        }
+        currentPhase = 'upi-verify-atomic-commit';
+        currentOp = OperationType.UPDATE;
+        currentPath = `upi_payment_requests/${safeReqId}`;
+        writeTargets.push(`UPDATE upi_payment_requests/${safeReqId}`);
+        // Recovery path: payment was already recorded under the deterministic ID;
+        // do NOT duplicate it or deduct the invoice balance a second time.
+        tx.update(upiReqRef, {
+          paymentStatus: 'Paid',
+          transactionReference: safeRef,
+          linkedPaymentId: deterministicPayId,
+          updatedAt: serverTimestamp(),
+        });
+        return {
+          payment: mapPaymentDoc(paySnap.id, payData),
+          transaction: null,
+          paymentId: deterministicPayId,
+          transactionId: deterministicTxId,
+          alreadyPaid: false,
+          recoveredExistingPayment: true,
+        };
+      }
+
+      let invoiceUpdate: InvoiceBalanceUpdateResult | undefined;
+      if (invRef && linkedInvoiceId && invSnap) {
+        if (!invSnap.exists()) {
+          throw new Error('Linked invoice no longer exists.');
+        }
+        const invData = invSnap.data() as Record<string, unknown>;
+        invoiceOwnerMatchesUid = invData.ownerId === params.uid;
+        invoiceStatus = String(invData.status || '');
+        if (!invoiceOwnerMatchesUid) {
+          throw new Error('Linked invoice belongs to a different account.');
+        }
+        if (invData.documentType === 'quote') {
+          throw new Error('Cannot record payment against a quote.');
+        }
+        const currentStatus = sanitizeInvoiceStatus(invData.status, 'Sent');
+        if (currentStatus === 'Cancelled' || currentStatus === 'Draft') {
+          throw new Error(`Cannot record payment on a ${currentStatus} invoice.`);
+        }
+
+        const currency = sanitizeCurrency(invData.currency, normalizedPayment.currency);
+        const grandTotal = Math.max(0, Number(invData.grandTotal) || 0);
+        const prevPaid = Math.max(0, Number(invData.amountPaid) || 0);
+        const addedAmount = roundCurrency(
+          Math.max(0.01, Number(normalizedPayment.amount) || 0),
+          currency
+        );
+        const newPaid = roundCurrency(prevPaid + addedAmount, currency);
+
+        if (newPaid > grandTotal + 0.009) {
+          throw new Error('Payment exceeds outstanding invoice balance.');
+        }
+
+        const newOutstanding = roundCurrency(Math.max(0, grandTotal - newPaid), currency);
+        const newStatus = computeInvoiceStatus({
+          currentStatus,
+          grandTotal,
+          amountPaid: newPaid,
+          dueDate: String(invData.dueDate || ''),
+          currency,
+        });
+
+        writeTargets.push(`UPDATE invoices/${linkedInvoiceId}`);
+        tx.update(invRef, {
+          amountPaid: Math.max(0, newPaid),
+          outstandingBalance: Math.max(0, newOutstanding),
+          status: newStatus,
+          updatedAt: serverTimestamp(),
+        });
+
+        invoiceUpdate = {
+          invoiceId: linkedInvoiceId,
+          amountPaid: newPaid,
+          outstandingBalance: newOutstanding,
+          status: newStatus,
+        };
+      }
+
+      currentPhase = 'upi-verify-atomic-commit';
+      currentOp = OperationType.WRITE;
+      currentPath = `upi_payment_requests/${safeReqId}`;
+
+      writeTargets.push(`CREATE payments/${deterministicPayId}`);
+      tx.set(payRef, {
+        ...toPaymentCreateDoc(params.uid, normalizedPayment),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      if (!txSnap.exists()) {
+        writeTargets.push(`CREATE transactions/${deterministicTxId}`);
+        tx.set(txRef, {
+          ...toTransactionCreateDoc(params.uid, normalizedTx),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      writeTargets.push(`UPDATE upi_payment_requests/${safeReqId}`);
+      tx.update(upiReqRef, {
+        paymentStatus: 'Paid',
+        transactionReference: safeRef,
+        linkedPaymentId: deterministicPayId,
+        updatedAt: serverTimestamp(),
+      });
+
+      return {
+        payment: normalizedPayment,
+        transaction: txSnap.exists() ? null : normalizedTx,
+        invoiceUpdate,
+        paymentId: deterministicPayId,
+        transactionId: deterministicTxId,
+        alreadyPaid: false,
+        recoveredExistingPayment: false,
+      };
+    });
+  } catch (error) {
+    if (!isFirestoreSdkError(error) && !isStructuredFirestoreError(error)) {
+      throw error;
+    }
+    handleFirestoreError(error, currentOp, currentPath, {
+      phase: currentPhase,
+      diagnostics: {
+        workflowStage: currentPhase,
+        ownerId: params.uid,
+        upiRequestId: safeReqId,
+        linkedPaymentId: deterministicPayId,
+        transactionId: deterministicTxId,
+        clientId: sanitizeDocId(normalizedPayment.clientId, 'cli'),
+        invoiceId: linkedInvoiceId || '',
+        paymentStatus: upiPaymentStatus,
+        invoiceStatus,
+        writeTargets,
+        checks: {
+          upiUserMatchesUid,
+          invoiceOwnerMatchesUid,
+          refLengthValid: safeRef.length >= 4,
+        },
+      },
+    });
+  } finally {
+    if (linkedInvoiceId) {
+      endLocalInvoiceMutation(linkedInvoiceId);
+    }
+  }
 }
 
 export async function markUpiPaymentRequestPaidFirestore(

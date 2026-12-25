@@ -297,14 +297,28 @@ export const UpiPendingRequestsCard: React.FC<{
                 Check your bank statement or UPI app to confirm the funds were credited before recording this payment.
               </p>
 
-              {verifyError && (
-                <p
-                  role="alert"
-                  className="text-xs rounded-[10px] border border-[var(--bad)]/35 bg-[var(--bad)]/10 text-[var(--bad)] px-3 py-2"
-                >
-                  {verifyError}
-                </p>
-              )}
+              {verifyError && (() => {
+                const isStatusOnlyFailure =
+                  verifyError.toLowerCase().includes('already recorded') ||
+                  verifyError.toLowerCase().includes('status failed');
+                return (
+                  <p
+                    role="alert"
+                    className={`text-xs rounded-[10px] border px-3 py-2 ${
+                      isStatusOnlyFailure
+                        ? 'border-[var(--warn)]/40 bg-[var(--warn)]/12 text-[var(--warn)]'
+                        : 'border-[var(--bad)]/35 bg-[var(--bad)]/10 text-[var(--bad)]'
+                    }`}
+                  >
+                    {isStatusOnlyFailure && (
+                      <strong className="block font-semibold mb-0.5">
+                        Payment saved — status update needs retry
+                      </strong>
+                    )}
+                    {verifyError}
+                  </p>
+                );
+              })()}
 
               <div>
                 <label htmlFor="upi-utr-input" className={labelCls}>
